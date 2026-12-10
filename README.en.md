@@ -120,6 +120,15 @@ would you send with the least editing" while listing meaning errors. Each judge 
 meaning error counts when a majority of judges flag it. Acceptance gates are fixed before generating
 the evaluation texts.
 
+### 4.5.0 benchmark (December 2026)
+
+This release focuses on multi-section and `/swarm` draft coherence ([references/longform.md](skills/humanizer-ru/references/longform.md)), explicit name and Russian abbreviation preservation, four unscored structural advisories (`score: false` in `lint_style.py` and `/check/`), honest post-lint neural-detector heuristics ([detectors.md](skills/humanizer-ru/references/detectors.md)), and binding/unit accuracy in `check_facts.py`. All formal and blind runs spent `$0.00`:
+
+- **Gate 2 closed (`G-REGCHECK-450`):** across 6 paired runs on 7 boundary probes (`dsh:tokenharbor/deepseek-v4.1-flash:free`, [regcheck-450-2026-12-10/probes.md](eval/results/regcheck-450-2026-12-10/probes.md)), **`ours` scored `40/42`** vs **`41/42`** for `4.4.0` (one-sided exact Fisher `p = 0.50`, no regression). On new probes `pr73–pr76`: **`8/8` (100%)** in the pre-quota MiniMax run ([probes-450-2026-12-10/probes.md](eval/results/probes-450-2026-12-10/probes.md)) and **`13/16` vs `12/16`** across 4 repeats on DeepSeek.
+- **Gate 3 passed on two model families (45 controls: 6 traps + 39 human texts):** on DeepSeek V4.1 Flash ([m2-human-450-2026-12-10/summary.md](eval/results/m2-human-450-2026-12-10/summary.md)), combined similarity reached **`0.870` vs `0.828`**, traps **`0.932` vs `0.894`** with **`0/6`** errors, script errors **`3` vs `3`**, and fabricated receipts **`0/45`**. An independent `GPT-6.2 Sol` cross-check also passed Gate 3: combined similarity **`0.725` vs `0.715`**, **`0/6`** trap errors, script errors **`5` vs `7`**, and **`0/45`** fabricated receipts.
+- **Blind E2E and `/swarm` benchmarks vs `4.4.0` (cross-lab judges):** **`7–1`** for `4.5.0` across 8 blind passes on unseen single-author long drafts (`0` `check_facts` errors vs `4` on `4.4.0`); **`10–6`** across 16 `/swarm` passes (mean rank `1.38` vs `1.62`, **`8–0`** on fresh `u4_swarm_energy`); and **`4–0`** unanimous post-fix verification on `u4_swarm_energy` (`neon-ar` and `carbon-ar`, rated blind by `astra-ar` and `sol`) with `lint = 0.0` and `0` `check_facts` errors.
+- **Calibration and parity:** zero score or level shifts across `447` calibrated texts (`<= 4.44%` advisory hits on `G2`, keeping `0%` `high` rate); Python ↔ JS parity verified across **`5,639` pairs** (`0` diffs) and **`270/270`** tests passing under `REQUIRE_NODE=1`.
+
 ### 4.4.0 benchmark (November 2026)
 
 After upgrading the scripts, browser studio, references and eval pipeline — and after diagnostic runs
