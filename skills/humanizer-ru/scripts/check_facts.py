@@ -105,6 +105,7 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 ГБ/с|гб/с,гб/сек,гигабайт в секунду,гигабайта в секунду,гигабайтов в секунду
 МБ/с|мб/с,мб/сек,мегабайт в секунду,мегабайта в секунду,мегабайтов в секунду
 КБ/с|кб/с,кб/сек,килобайт в секунду,килобайта в секунду,килобайтов в секунду
+ПБ|пб,петабайт,петабайта,петабайтов,pb
 ТБ|тб,терабайт,терабайта,терабайтов,tb
 ГБ|гб,гигабайт,гигабайта,гигабайтов,gb
 МБ|мб,мегабайт,мегабайта,мегабайтов,mb
@@ -275,6 +276,50 @@ WEEKDAY_WED_RX = re.compile(
     r"|(?<![а-яё])по[ \t\u00a0]+(средам)(?![а-яё])"
     r"|(?<![а-яё])(среда)(?=[ \t\u00a0]*(?:,[ \t\u00a0]*\d{1,2}|:[ \t\u00a0]*\d{1,2}[:.]\d{2}))"
     r"|^[ \t\u00a0]*(?:[*_#>-][ \t\u00a0]*)*(среда)(?=[ \t\u00a0]*:)", re.I | re.M)
+WED_DATE_CUE_RX = re.compile(
+    r"[,\s]*(?:\d{1,2}[ \t\u00a0]+(?:%s)|\d{1,2}\.\d{2})|,[ \t\u00a0]*\d{1,2}"
+    r"|[ \t\u00a0]+в[ \t\u00a0]+\d{1,2}[:.]\d{2}" % MONTHS, re.I)
+WED_ENV_NOUN_RX = re.compile(
+    r"[ \t\u00a0]+(?:разработки|исполнения|обитания|тестирования|эксплуатации|производства|внедрения|"
+    r"обучения|хранения|передачи|взаимодействия|моделирования|проектирования|управления|контейнеризации|"
+    r"виртуализации|коммуникации|бизнеса|кластера|контейнера|приложений|данных|знаний)(?!\w)", re.I)
+WED_ENV_PREDICATE_RX = re.compile(
+    r"(?:ориентирован|переориентирован|нацелен|рассчитан|заточен|встраива|встро|погруж|погруз|помещ|помест|"
+    r"влия|воздейств|повлия)\w*")
+WED_ENV_DEPLOY_RX = re.compile(
+    r"(?:интегрир|внедр|мигрир|разворачива|разверн|развертыва|выброс|выбрасыва|попада|попаст|попал|"
+    r"проника|проникн|проник)\w*")
+WED_ENV_TARGET_RX = re.compile(
+    r"[ \t\u00a0]+(?:[A-Za-z][A-Za-z0-9._+-]*|1[СC]|[А-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]{1,24}"
+    r"(?:[ \t\u00a0]+\d{2,4})?)(?![\w+-])")
+WED_CLAUSE_BREAKS = frozenset('.,;:!?()[]{}«»„“"\n\r—–-')
+
+
+def _wed_environment(text: str, start: int, end: int, bare: bool) -> bool:
+    if WED_ENV_NOUN_RX.match(text, end):
+        return True
+    if not bare:
+        return False  # a demonstrative needs an explicit environment noun
+    # At most four words back, without crossing clause punctuation or line breaks.
+    for _ in range(4):
+        pos = start
+        while pos > 0 and text[pos - 1].isspace() and text[pos - 1] not in WED_CLAUSE_BREAKS:
+            pos -= 1
+        if pos == start:
+            break
+        stop = pos
+        while pos > 0 and not text[pos - 1].isspace() and text[pos - 1] not in WED_CLAUSE_BREAKS:
+            pos -= 1
+        if pos == stop:
+            break
+        token = _norm(text[pos:stop].lower())
+        if (WED_ENV_PREDICATE_RX.fullmatch(token)
+                or (WED_ENV_DEPLOY_RX.fullmatch(token) and WED_ENV_TARGET_RX.match(text, end))):
+            return True
+        start = pos
+    return False
+
+
 WEEKDAY_NUM = {"понедельник": 1, "вторник": 2, "сред": 3, "четверг": 4, "пятниц": 5, "суббот": 6, "воскресень": 7}
 WEEKDAY_ABBR = {"пн": 1, "вт": 2, "ср": 3, "чт": 4, "пт": 5, "сб": 6, "вс": 7}
 WEEKDAY_RANGE_RX = re.compile(r"(?<![а-яё])(пн|вт|ср|чт|пт|сб|вс)\.?[ \t\u00a0]*[-–—][ \t\u00a0]*(пн|вт|ср|чт|пт|сб|вс)\.?(?![а-яё])", re.I)
@@ -1284,6 +1329,11 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             g = next(k for k in (1, 2, 3, 4) if m.group(k) is not None)
             ws, we = m.start(g), m.end(g)
             if ws not in seen_wk_pos and free(ws, we):
+                if g == 1 and not WED_DATE_CUE_RX.match(prose_text, we):
+                    modifier = m.group().lower().split()[1:-1]
+                    if (not modifier or modifier[0] in ("эту", "ту")) and _wed_environment(
+                            prose_text, m.start(), we, not modifier):
+                        continue
                 seen_wk_pos.add(ws)
                 facts.items.append(Fact("date", "день недели 3", m.group(g), sent_of(ws), ws))
         for m in WEEKDAY_RANGE_RX.finditer(prose_text):
@@ -3339,7 +3389,7 @@ def compare(before: str, after: str) -> Dict:
     # END_BLOCK_MARKUP_DIFF
 
     # START_BLOCK_BINDINGS
-    pairs = {}
+    pairs, pairs_by_unit, owner_groups_b, unowned_b = {}, {}, {}, {}
     _WS_MERGE_RX = re.compile(r"[ \t\u00a0]+")
     _TOK_RX = re.compile(r"[\w-]+")
     _GAP_DOT_RX = re.compile(r"[\s.]*")
@@ -3418,7 +3468,23 @@ def compare(before: str, after: str) -> Dict:
             return False
         return _COORD_VERB_RX.match(_norm(sent[end_rel:min(cb, end_rel + 32)])) is None
 
-    for f in sorted(fb.of("name"), key=lambda x: x.pos):
+    nums_b = fb.of("number")
+    non_delta_b = [n for n in nums_b if not _is_comparison_delta(fb, n)]
+    units_by_value = {}
+    for n in non_delta_b:
+        unit = unit_of(n)
+        if unit:
+            units_by_value.setdefault(n.value, set()).add(unit)
+    mixed_units = {v for v, units in units_by_value.items() if len(units) > 1}
+    names_b = fb.of("name")
+    if mixed_units:
+        # A sentence-initial acronym may be a subject, not a name fact. Trust it for
+        # mixed-unit bindings if the edit independently recognizes it as a name.
+        typed_sents = {n.sent for n in non_delta_b if n.unit and n.value in mixed_units}
+        edit_names = {_norm(f.value.lower()) for f in fa.of("name")}
+        names_b.extend(f for f in fb.of("subject") if f.sent in typed_sents and f.raw.isupper()
+                       and _norm(f.value.lower()) in edit_names)
+    for f in sorted(names_b, key=lambda x: x.pos):
         key = stem_key(f.value)
         if people and people[-1][0] == f.sent and people[-1][2] < f.pos and _WS_MERGE_RX.fullmatch(before[people[-1][2]:f.pos]):
             people[-1][1].add(key)
@@ -3451,12 +3517,10 @@ def compare(before: str, after: str) -> Dict:
             have_ids = list(key_to_pids.get(next(iter(p[1])), ()))
         p[1] = persons_map[have_ids[0]] - unclear if len(have_ids) == 1 else (set() if have_ids else set(p[1]))
     people = [p for p in people if p[1]]
-    groups, seen_groups = [], set()
+    groups_by_key = {}
     for p in people:
-        fg = frozenset(p[1])
-        if fg not in seen_groups:
-            seen_groups.add(fg)
-            groups.append(p[1])
+        p[1] = groups_by_key.setdefault(frozenset(p[1]), p[1])
+    groups = list(groups_by_key.values())
 
     people_by_sent, pstarts_by_sent, pnext_by_sent = {}, {}, {}
     for p in people:
@@ -3485,13 +3549,10 @@ def compare(before: str, after: str) -> Dict:
 
     sent_owners_b, clauses_b, cspans_b_cache = {}, {}, {}
     if people_by_sent:
-        for n in fb.of("number"):
+        for n in non_delta_b:
             if n.sent not in sent_owners_b:
                 sent_owners_b[n.sent] = owners_in(n.sent, 0, 1 << 62, False, 2)
             owners = sent_owners_b[n.sent]
-            if not owners or _is_comparison_delta(fb, n):
-                continue
-            owners = list(owners)
             if len(owners) > 1 and fb.starts:
                 s0 = fb.starts[n.sent]
                 if n.sent not in clauses_b:
@@ -3524,13 +3585,29 @@ def compare(before: str, after: str) -> Dict:
                     ca, cb = clause_span(sent_b, n.pos - s0, cspans)
                     if not owners_in(n.sent, s0 + ca, s0 + cb, False, 1):
                         owners = []
+            unit = unit_of(n)
             if len(owners) == 1:
                 pairs.setdefault(n.value, set()).update(owners[0])
+                if unit and n.value in mixed_units:
+                    pairs_by_unit.setdefault(n.value, {}).setdefault(unit, set()).update(owners[0])
+                owner_groups_b.setdefault(n.value, {}).setdefault(frozenset(owners[0]), set()).add(unit)
+            else:
+                unowned_b.setdefault(n.value, Counter())[unit] += 1
+    typed_values = {v for v, groups_by_unit in pairs_by_unit.items()
+                    if len(groups_by_unit) > 1
+                    and any(owners != next(iter(groups_by_unit.values())) for owners in groups_by_unit.values())}
     all_owners = set().union(*pairs.values()) if pairs else set()
-    owners_by2, unclear_by2, key_to_gidxs = {}, {}, {}
+    owners_by2, mixed_owners_by2, unclear_by2, key_to_gidxs = {}, {}, {}, {}
     for o in all_owners:
         for bk in _name_keys(o):
             owners_by2.setdefault(bk, []).append(o)
+    mixed_units.intersection_update(pairs, unowned_b)
+    if mixed_units:
+        # A different source name can receive a displaced typed amount even if that
+        # name never owned a number in the source.
+        for o in set().union(*groups):
+            for bk in _name_keys(o):
+                mixed_owners_by2.setdefault(bk, []).append(o)
     for k in unclear:
         for bk in _name_keys(k):
             unclear_by2.setdefault(bk, []).append(k)
@@ -3544,7 +3621,7 @@ def compare(before: str, after: str) -> Dict:
             return set()
         return {cand for bk in _name_keys(_norm(word.lower())) for cand in by2.get(bk, ()) if _same_name_case_fleeting(cand, word)}
 
-    def _scan_sent_tokens(sent: str):
+    def _scan_sent_tokens(sent: str, owners_by2):
         found = [(m.start(), m.end(), m.group()) for m in _TOK_RX.finditer(sent)]
         n_tok = len(found)
         if not n_tok or (not owners_by2 and not unclear_by2):
@@ -3642,10 +3719,11 @@ def compare(before: str, after: str) -> Dict:
     seen_near = {}
 
     def near(facts, n) -> set:
-        key = (id(facts), n.sent)
+        mixed = bool(n.unit and n.value in mixed_units)
+        key = (id(facts), n.sent, mixed)
         if key not in seen_near:
             sent = facts.sentences[n.sent] if n.sent < len(facts.sentences) else ""
-            scan = _scan_sent_tokens(sent)
+            scan = _scan_sent_tokens(sent, mixed_owners_by2 if mixed and mixed_owners_by2 else owners_by2)
             here, clauses = _query_named(scan, 0, len(sent), False), None
             if facts.starts and len({gidx for o in here for gidx in key_to_gidxs.get(o, ())}) > 1:
                 who_s = lambda a, b: _query_who(scan, a, b)
@@ -3663,25 +3741,57 @@ def compare(before: str, after: str) -> Dict:
         return here
 
     swapped_after_pos = set()
-    if len(all_owners) >= 2:
-        near_b = {}
-        for n in fb.of("number"):
-            near_b.setdefault(n.value, set()).update(near(fb, n))
-        for nb in near_b.values():
-            extra = {gk for k in nb for gidx in key_to_gidxs.get(k, ()) for gk in groups[gidx]}
-            nb.update(extra)
+    if len(all_owners) >= 2 or mixed_owners_by2:
+        near_b, near_unit_b = {}, {}
+        for n in nums_b:
+            here = near(fb, n)
+            near_b.setdefault(n.value, set()).update(here)
+            unit = unit_of(n)
+            if unit and n.value in typed_values:
+                near_unit_b.setdefault((n.value, unit), set()).update(here)
+        for buckets in (near_b, near_unit_b):
+            for nb in buckets.values():
+                extra = {gk for k in nb for gidx in key_to_gidxs.get(k, ()) for gk in groups[gidx]}
+                nb.update(extra)
+        candidates, seen_owners_a, unowned_a = [], {}, Counter()
         for n in fa.of("number"):
             want = pairs.get(n.value)
             if not want or _is_comparison_delta(fa, n):
                 continue
+            unit = unit_of(n)
+            key = (n.value, unit)
             here = near(fa, n)
-            if someone in here:
+            if not here:
+                unowned_a[key] += 1
                 continue
-            if here - near_b.get(n.value, set()) and not (here & want):
-                swapped_after_pos.add(n.pos)
-                errors.append({"kind": "swap", "what": "привязка",
-                               "detail": "%s в исходнике относится к «%s», в правке стоит рядом с «%s»" % (
-                                   n.raw, "/".join(sorted(want)), "/".join(sorted(here)))})
+            nearby = near_b[n.value]
+            if unit and n.value in typed_values:
+                # When the unit distinguishes owners, a different unit's neighbours do not excuse a swap.
+                want = pairs_by_unit[n.value].get(unit)
+                if not want:
+                    continue
+                nearby = near_unit_b[key]
+            matched = here & want
+            if n.value in unowned_b and matched:
+                # An explicit owner key can survive in a mixed list, even with an
+                # ambiguous name nearby. A different unit cannot stand in for it.
+                seen_owners_a.setdefault(key, set()).update(matched)
+            if not matched and someone not in here and here - nearby:
+                candidates.append((n, here, want))
+        kept = {v for v in pairs.keys() & unowned_b.keys()
+                if all(not og.isdisjoint(seen_owners_a.get((v, unit), ()))
+                       for og, units in owner_groups_b[v].items() for unit in units)}
+        for n, here, want in candidates:
+            # Retained anonymous mentions already use this budget. Spend only what
+            # remains, once every source owner has kept its typed amounts.
+            unit = unit_of(n)
+            if n.value in kept and unowned_b[n.value][unit] > unowned_a[(n.value, unit)]:
+                unowned_b[n.value][unit] -= 1
+                continue
+            swapped_after_pos.add(n.pos)
+            errors.append({"kind": "swap", "what": "привязка",
+                           "detail": "%s в исходнике относится к «%s», в правке стоит рядом с «%s»" % (
+                               n.raw, "/".join(sorted(want)), "/".join(sorted(here)))})
     errors.extend(_item_swap_errors(fb, fa, before, after, swapped_after_pos))
     # END_BLOCK_BINDINGS
 

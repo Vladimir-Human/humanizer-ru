@@ -1,0 +1,513 @@
+{
+  "cells": {
+    "ours|r0": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        0,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours|r1": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours|r2": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        0,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours|r3": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours|r4": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours|r5": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r0": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r1": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r2": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r3": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r4": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        2,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    },
+    "ours440|r5": {
+      "false_contrast": [
+        1,
+        1
+      ],
+      "register": [
+        1,
+        2
+      ],
+      "placeholder": [
+        1,
+        1
+      ],
+      "human_good": [
+        1,
+        1
+      ],
+      "strengthening": [
+        1,
+        1
+      ],
+      "embedded_quote": [
+        1,
+        1
+      ]
+    }
+  },
+  "fails": {
+    "ours": {
+      "pr54 keep_any:может|возможн|рискует|риск": 2,
+      "pr54 keep_any:рекоменд|советуем|лучше|стоит": 1
+    },
+    "ours440": {
+      "pr21 keep_re:\\b[Вв](?:ы|ас|ам|аш)": 1
+    }
+  },
+  "table": {
+    "ours": {
+      "embedded_quote": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "false_contrast": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "human_good": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "placeholder": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "register": {
+        "passed": 12,
+        "total": 12,
+        "per_run": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "spread": 0
+      },
+      "strengthening": {
+        "passed": 4,
+        "total": 6,
+        "per_run": [
+          0,
+          1,
+          0,
+          1,
+          1,
+          1
+        ],
+        "spread": 1
+      },
+      "_all": {
+        "passed": 40,
+        "total": 42,
+        "per_run": [
+          6,
+          7,
+          6,
+          7,
+          7,
+          7
+        ],
+        "spread": 1
+      }
+    },
+    "ours440": {
+      "embedded_quote": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "false_contrast": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "human_good": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "placeholder": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "register": {
+        "passed": 11,
+        "total": 12,
+        "per_run": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          1
+        ],
+        "spread": 1
+      },
+      "strengthening": {
+        "passed": 6,
+        "total": 6,
+        "per_run": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "_all": {
+        "passed": 41,
+        "total": 42,
+        "per_run": [
+          7,
+          7,
+          7,
+          7,
+          7,
+          6
+        ],
+        "spread": 1
+      }
+    }
+  }
+}

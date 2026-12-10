@@ -394,6 +394,30 @@ class SiteBrowserUxTest(unittest.TestCase):
             finally:
                 ctx.close()
 
+    def test_check_page_advisories_do_not_offer_jumps_or_count_as_scored(self):
+        # R-LINT-STYLE: a packed sentence has an example but no inline highlight or score.
+        with _SiteServer(SITE) as srv:
+            ctx = self._new_context()
+            try:
+                page = ctx.new_page()
+                page.goto(srv.url("/check/"))
+                text = "В журнал внесли 12 коробок, 23 заявки, 34 письма, 45 актов и 56 накладных."
+                page.fill("#text-input", text)
+                page.click("#check-button")
+                status = page.locator("#form-status").text_content()
+                with self.subTest("summary"):
+                    self.assertIn("признаков не найдено", status)
+                    self.assertIn("фраз: 0, метрик за границей: 0, для сведения: 1", status)
+                with self.subTest("advisory example"):
+                    self.assertEqual(page.locator("#results mark.hl, #results button.example-jump").count(), 0)
+                    example = page.locator("#results span.example-static")
+                    self.assertEqual(example.count(), 1)
+                    self.assertIsNone(example.get_attribute("tabindex"))
+                    self.assertEqual(example.locator("span.example-line").text_content(), "стр. 1")
+                    self.assertEqual(example.locator("span.example-text").text_content(), f"«{text[:60]}»")
+            finally:
+                ctx.close()
+
     def test_sverka_interactive_ux_validation_stale_notes_and_xss(self):
         with _SiteServer(SITE) as srv:
             ctx = self._new_context(viewport=(1280, 900), permissions=["clipboard-read", "clipboard-write"])

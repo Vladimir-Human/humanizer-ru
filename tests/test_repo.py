@@ -210,6 +210,24 @@ class RepoTest(unittest.TestCase):
         # The fact-check page copies its own prompt.txt: a stale copy is caught.
         self.assertTrue(any("site/sverka/prompt.txt" in x for x in check_repo.check(self.tmp)))
 
+    def test_site_pages_require_their_runtime_assets(self):
+        # These fetch() targets are not visible to the static HTML link parser.
+        self.assertEqual(check_repo.check(self.tmp), [])
+        pages = self.tmp / "site"
+        assets = (pages / "check" / "rules.json", pages / "sverka" / "prompt.txt")
+        html = b'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">\n'
+        for asset in assets:
+            asset.parent.mkdir(parents=True)
+            asset.with_name("index.html").write_bytes(html)
+        problems = check_repo.check(self.tmp)
+        for asset in assets:
+            rel = asset.relative_to(self.tmp).as_posix()
+            with self.subTest(asset=rel):
+                self.assertTrue(any(rel in problem for problem in problems), problems)
+        shutil.copy(self.tmp / "skills" / "humanizer-ru" / "scripts" / "rules.json", assets[0])
+        assets[1].write_bytes(b"Prompt fetched at runtime.\n")
+        self.assertEqual(check_repo.check(self.tmp), [])
+
     def test_site_csp_links_version_and_sitemap_are_checked(self):
         shutil.copytree(ROOT / "site", self.tmp / "site")
         self.assertEqual(check_repo.check(self.tmp), [])
@@ -401,9 +419,14 @@ class ReferencesTest(unittest.TestCase):
         ref = "references/longform.md"
         routes = [line for line in modes.splitlines() if line.startswith("|") and ref in line]
         self.assertEqual(len(routes), 1)
-        self.assertEqual(skill.count(ref), 1, "Longform must not also be loaded on the default path")
         self.assertRegex(routes[0], r"(?i)\bявн[а-яё]*\b")
         self.assertNotIn("по умолчанию", routes[0])
+        other_mentions = [line for line in skill.splitlines() if ref in line and line != routes[0]]
+        step, = other_mentions
+        self.assertTrue(step.startswith("5. **Береги полезную структуру.**"))
+        self.assertRegex(step, rf"\(кроме явного режима «Длинный черновик»[^)]*{re.escape(ref)}\)")
+        self.assertIn("режимы **Файл** и **Длинный черновик** включает только внешний запрос пользователя",
+                      skill.split("\n## Границы\n", 1)[1])
 
     def bad(self, before, after):
         r = self.cf.compare(before, after)

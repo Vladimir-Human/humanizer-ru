@@ -130,6 +130,8 @@ CAPTIONS = (
     ("table title on the label line", f"Таблица 3: {CAPTION}"),
     ("figure caption", f"Рис. 1. {CAPTION}"),
     ("unabbreviated figure label", f"Рисунок 2 {CAPTION}"),
+    ("uppercase table label", f"ТАБЛ. 2\n{CAPTION}\n| Мера | Итог |"),
+    ("uppercase figure label", f"РИСУНОК 2: {CAPTION}"),
 )
 QUOTED_CAPTIONS = tuple((f"quote style {left}{right}", f"{PLAIN_PARA} На двери висит записка {left}{CAPTION}{right}.")
                         for left, right in ("«»", "„“", "„”", "“”", '""'))
@@ -140,6 +142,9 @@ ADVISORY_CASES = {
         ("positive", "\r\n\r\n".join((*ORDINAL_PARAS, "### Ремонт", *ENUMERATION_PARAS)),
          2.0, [(ORDINAL_PARAS[0], 1), (ENUMERATION_PARAS[0], 11)]),
         ("ordinal cases", "\n\n".join(CASE_PARAS), 1.0, [(CASE_PARAS[0], 1)]),
+        *[("emphasized opener", "\n\n".join((opener, *ORDINAL_PARAS[1:3])), 1.0, [(opener, 1)])
+          for opener in ("**На первом этапе** мастер сверяет записи в журнале с отметками на коробке.",
+                         "**Во-первых,** мастер сверяет записи в журнале с отметками на коробке.")],
         ("primary, not ordinal", "\n\n".join(
             f"{lead} помогает мастеру сверить итог замера с отметкой на крышке коробки."
             for lead in ("Первичная модель", "Первичный анализ", "Первичный обзор")), 0.0, []),
@@ -168,11 +173,16 @@ ADVISORY_CASES = {
             ("fronted section with we", "В следующей главе мы разберём даты поставок."),
             ("fronted section with passive verb", "В следующем параграфе будут рассмотрены итоги замеров."),
             ("verb before subsection", "Эти параметры следует изучить в следующем пункте."),
+            ("comparison bridge", "Перейдём к сравнению платформ."),
+            ("overview bridge", "Обратимся к обзору ограничений."),
+            ("concluding section bridge", "В заключительном разделе сформулируем выводы."),
+            ("final paragraph bridge", "В итоговом параграфе подведём итоги."),
+            ("fronted transition to a topic", "В следующей главе мы перейдём к выбору системы."),
         )],
         ("verb before shift", "Эти параметры следует изучить в следующую смену.", 0.0, []),
         ("fronted shift", "В следующую смену мы изучим эти параметры.", 0.0, []),
         *[(f"long before {heading}", f"{LONG_BRIDGE}\n\n{heading}\n{PLAIN_PARA}", 1.0, [(LONG_BRIDGE, 1)])
-          for heading in ("# График", "Глава 2", "Заключение", "Выводы")],
+          for heading in ("# График", "Глава 2", "Заключение", "Выводы", "ГЛАВА 2", "ЗАКЛЮЧЕНИЕ", "ВЫВОДЫ")],
         ("long without heading", f"{LONG_BRIDGE}\n\n{PLAIN_PARA}", 0.0, []),
         ("not the final sentence", f"{BRIDGE} {PLAIN_PARA}", 0.0, []),
         ("quoted final sentence", f"{BRIDGE} «{PLAIN_PARA}»", 0.0, []),
@@ -207,6 +217,13 @@ ADVISORY_CASES = {
         ("author-year and standard citations", "Данные сверили (Иванов и Сидоров, 2001) по журналу (ГОСТ Р ИСО 9001–2015).", 0.0, []),
         ("bracketed citations", "Мастер опечатал 6 коробок перед уходом [1; 2; 3; 4; 5].", 0.0, []),
         ("bracketed citation ranges", "Мастер опечатал 6 коробок [1, 2–3; 8—17; 20-21].", 0.0, []),
+        *[(f"citation with pages: {cite}", f"В журнале отметили 1, 2, 3 и 4 заявки {cite}.", 0.0, [])
+          for cite in ("[14, с. 52]", "[14, Стр. 52–53]", "[14, PP. 52-53]")],
+        ("citation must not split the sentence", "Мастер записал 1, 2, 3 и 4 [14, с. 52], потом 5.",
+         1.0, [("Мастер записал 1, 2, 3 и 4 [14, с. 52], потом 5.", 1)]),
+        ("grouped author-year citations", "Данные сверили (Иванов, 2020; Петров, 2021; Сидоров, 2022; Орлов, 2023; Смирнов, 2024).", 0.0, []),
+        ("lowercase heading-like prose", f"выводы экспертов: {CAPTION}", 1.0, [(f"выводы экспертов: {CAPTION}", 1)]),
+        ("skip blockquotes", f"> {PACKED_NUMBERS}\n>{PACKED_PARENS}", 0.0, []),
         *[(label, text, 0.0, []) for label, text in CAPTIONS + QUOTED_CAPTIONS],
         ("not a caption without a following table", f"Таблица 1\n\n{CAPTION}\n\n{PLAIN_PARA}", 1.0, [(CAPTION, 3)]),
         ("only the first paragraph after a table label can be a caption",
@@ -218,10 +235,12 @@ ADVISORY_CASES = {
          4.0, [(PACKED_PARENS, line) for line in (1, 3, 5)]),
         ("quotes and inline code", f"Секретарь оставил запись «{PACKED_NUMBERS}» и код `100, 101, 102, 103, 104`.", 0.0, []),
         ("skip non-prose", f"[TABLE]\n{PACKED_NUMBERS}\n[/TABLE]\n | {PACKED_PARENS} |\n"
-         f"- {PACKED_NUMBERS}\n~~~\n{PACKED_PARENS}\n~~~\n# Список литературы\n{PACKED_NUMBERS}\n"
-         f"## Примечания\n{PACKED_PARENS}", 0.0, []),
-        ("resume after bibliography at top-level heading", f"## Библиография\n{PACKED_PARENS}\n"
-         f"## Примечания\n{PACKED_NUMBERS}\n# Приложение\n{PACKED_NUMBERS}", 1.0, [(PACKED_NUMBERS, 6)]),
+         f"- {PACKED_NUMBERS}\n~~~\n{PACKED_PARENS}\n~~~\n# Список литературы\n{PACKED_NUMBERS}", 0.0, []),
+        ("resume after bibliography at Markdown headings", f"## Библиография\n{PACKED_PARENS}\n"
+         f"## Примечания\n{PACKED_NUMBERS}\n# Приложение\n{PACKED_NUMBERS}", 2.0, [(PACKED_NUMBERS, 4), (PACKED_NUMBERS, 6)]),
+        *[(f"uppercase bibliography: {heading}", f"## {heading}:\n{PACKED_NUMBERS}\n## Приложение\n{PACKED_PARENS}",
+           1.0, [(PACKED_PARENS, 4)])
+          for heading in ("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ", "СПИСОК ЛИТЕРАТУРЫ", "БИБЛИОГРАФИЯ")],
     ],
 }
 
@@ -467,7 +486,7 @@ class MetricsTest(unittest.TestCase):
         rules = _rules()
         # ZWNJ, stray ZWJ, deprecated format U+206A..206F, U+FFFC, flag+FE0F+tags, leading keycap.
         self.assertEqual(self.metric("а\u200cктуальность и а\u200dб и \u206a\ufffc и \ufe0f\u20e3", "invisible")["value"], 5.0)
-        self.assertEqual(self.metric("🏳️\U000e0067\U000e0062\U000e007f и 🏳️\u200d🌈 и 1\ufe0f\u20e3", "invisible")["value"], 0.0)
+        self.assertEqual(self.metric("🏳\ufe0f\U000e0067\U000e0062\U000e007f и 🏳\ufe0f\u200d🌈 и 1\ufe0f\u20e3", "invisible")["value"], 0.0)
         # Invisible characters inside string/template/regex literals of code fences & inline code are skipped,
         # while prose fences (body >=30% Cyrillic, ignoring info string like markdown) still flag invisibles.
         self.assertEqual(self.metric("```python\ns = 'a\u2062b'\n```\nКод `x = 'a\u2062b'` и ``s = `a\u2062b` ``.", "invisible")["value"], 0.0)
@@ -646,7 +665,7 @@ class JsParityTest(unittest.TestCase):
             bureaucratic,
             "1. **Питьевая дисциплина.** Мы пили воду каждый час.\n\n*(≈120 знаков)*",
             # Astral surrogate-pair emoji in prose + fences, dash_per_1000 / emoji_per_1000 codepoint denominator, and annotate UTF-16 slices.
-            "🥐 — 🎂 — \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f — пекарня 👨‍👩‍👧‍👦 \U000e0100!",
+            "🥐 — 🎂 — \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f — пекарня 👨\u200d👩\u200d👧\u200d👦 \U000e0100!",
             "```\n🥐🎂 \U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f\n```\n😀cиcтeмa и важно отметить после блока кода.",
             # Python vs JS \s/\S (U+FEFF, U+0085, U+001E), multiline ^/$ (\r, U+2028, U+2029), İ boundary, and score=1.25 tie-to-even render.
             "Важно\ufeffотметить. Первая.\ufeffВторая.\x85Третья.\x1eЧетвёртая. Пятая. Шестая. Седьмая. Восьмая.",
@@ -655,7 +674,7 @@ class JsParityTest(unittest.TestCase):
             # Wave 2: Turkish İ/ı parity, inner mixed/invisible inside phrase, flags+FE0F, ZWNJ/ZWJ, code literal inv, tables & blockquotes.
             "[cİte: 1] [cıte: 1] [cİte_start] https://a.ru/?utm_source=openaİ https://a.ru/?utm_source=openaı",
             "Это не просто cиcтeмa\u200bтест, а решение.",
-            "🏳️\U000e0067\U000e0062\U000e007f и а\u200cб и а\u200dб и \ufe0f\u20e3 и \u206a\ufffc",
+            "🏳\ufe0f\U000e0067\U000e0062\U000e007f и а\u200cб и а\u200dб и \ufe0f\u20e3 и \u206a\ufffc",
             "😀\n```python\ns = 'a\u2062b'\n```\nКод `x = 'a\u2062b'` и `y = c\u200bd`.",
             "```markdown\ns = 'а\u2062б'\n```\n```typescript\ncиcтeмa 500 р.\n```",
             'Он сказал: "Эксперимент "сухой" иммерсии (в данном эксперименте)". Он сказал "да", важно отметить, что она сказала "нет".',
@@ -777,7 +796,7 @@ class JsParityTest(unittest.TestCase):
             "(https://ru.wikipedia.org/wiki/Колос_(значения)?utm_source=openai), https://[::1/?utm_source=openai, "
             "авторская https://a.ru/?utm_source=newsletter&utm_campaign=may остаётся.",
             "Невидимые: сло\u200bво\u00ad\ufeff\u2060\u2061\uFFF9\U000e0105\ufe00\ufe0f\U000e0061\ue203\u034f\u061c, актуальность\u2800темы, два\u2800\u200bслова и пробел \u3164\uffa0\u115f\u1160 рядом, ZWJ без эмодзи а\u200dб и а\u200cб, "
-            "но семейный эмодзи 👨‍👩‍👧, ☕\ufe0f, 1\ufe0f\u20e3, \U0001f3f4\U000e0067\U000e0062\U000e007f и 🏳️‍🌈 целы.",
+            "но семейный эмодзи 👨\u200d👩\u200d👧, ☕\ufe0f, 1\ufe0f\u20e3, \U0001f3f4\U000e0067\U000e0062\U000e007f и 🏳\ufe0f\u200d🌈 целы.",
             "Омоглифы: Новaя cиcтeмa, c\u200bиcт\u00adeмa, Οпыт, Αнализ, ΓОСТ, ΠΡИΜΕΡ, ΦΟΡΜΑ, cтo\u0301ит и NFD cиcтeмoи\u0306 е\u0308лки дают oпыт за 100 pуб., но epicентре, cиcτeмa, IT-отдел, α-частица, вниманія, порядкѣ, "
             "`cиcтeмa [cite: 1]`, user@cиcтeмa.рф и https://example.com/cиcтeмa не тронуты.\r\nВторая строка CRLF.\r\n",
             "```python\nx = 'cиcтeмa [cite: 1] https://a.ru/?utm_source=openai'\ny = 'a\u2062b\\u200b'\n```\nВне блока: `z = 'a\u2062b'` и cиcтeмa [cite: 1].",

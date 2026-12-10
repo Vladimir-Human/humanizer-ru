@@ -558,15 +558,20 @@ def _paragraph_lengths(body: str, min_words: int) -> list:
 
 # START_BLOCK_PROSE_ADVISORIES
 PROSE_LABEL_NUMBER = r"\s+\d+(?:[.\s:]|$)"
+PROSE_TABLE_LABEL = r"(?:Таблица|ТАБЛИЦА|Табл\.|ТАБЛ\.)"
+PROSE_MARKDOWN_HEADING = r"#{1,6}\s"
+PROSE_MARKDOWN_HEADING_RX = re.compile("^" + PROSE_MARKDOWN_HEADING)
 PROSE_HEADING_RX = re.compile(
-    r"^(?:#{1,6}\s|Глава\s+\d|\d+(?:\.\d+)+\.?\s+[А-ЯЁA-Z]|(?:Заключение|Выводы)" + W_END
-    + r"|(?:Таблица|Табл\.|Рис\.|Рисунок)" + PROSE_LABEL_NUMBER + ")"
+    r"^(?:" + PROSE_MARKDOWN_HEADING + r"|(?:Глава|ГЛАВА)\s+\d|\d+(?:\.\d+)+\.?\s+[А-ЯЁA-Z]"
+    r"|(?:Заключение|ЗАКЛЮЧЕНИЕ|Выводы|ВЫВОДЫ)" + W_END
+    + "|(?:" + PROSE_TABLE_LABEL + r"|Рис\.|РИС\.|Рисунок|РИСУНОК)" + PROSE_LABEL_NUMBER + ")"
 )
-PROSE_TABLE_HEADING_RX = re.compile(r"^(?:Таблица|Табл\.)" + PROSE_LABEL_NUMBER)
-PROSE_BIBLIOGRAPHY_RX = re.compile(r"^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$")
+PROSE_TABLE_HEADING_RX = re.compile("^" + PROSE_TABLE_LABEL + PROSE_LABEL_NUMBER)
+PROSE_BIBLIOGRAPHY_RX = re.compile(
+    r"^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$", re.I)
 PROSE_TABLE_TAG_RX = re.compile(r"\[(/?)TABLE\]")
-PROSE_NONPARA_RX = re.compile(r"^(?:\||(?:[-*•+]|\d+[.)])\s)")
-PROSE_LEAD_QUOTE_RX = re.compile(r"^[\s«»„“”\"‘’']+")
+PROSE_NONPARA_RX = re.compile(r"^(?:>|\||(?:[-*•+]|\d+[.)])\s)")
+PROSE_LEAD_QUOTE_RX = re.compile(r"^[\s*«»„“”\"‘’']+")
 SERIAL_OPENER_RX = re.compile(
     r"^(?:(?:на\s+)?(?:перв(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ую|ых|ыми)|(?:втор|трет|четверт|пят|шест)[а-я]*)\s+"
     r"(?:этап|модел|сегмент|шаг|подход|уровн|групп|фактор|направлени|причин|"
@@ -578,21 +583,23 @@ SECTION_BRIDGE_RX = re.compile(
     r"(?:далее|ниже|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф|пункт))|"
     r"посвящен[аоы]?\s+(?:следующ[а-я]+\s+)?(?:глав[ае]|раздел[у]?|параграф[у]?|"
     r"вторая\s+глава|третья\s+глава|четвертая\s+глава)|"
-    r"(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору)" + W_END + r"|"
+    r"(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору|сравнению|обзору|описанию|оценке)" + W_END + r"|"
     r"рассмотрим\s+(?:далее|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф))|"
-    r"в\s+следующ[а-я]+\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+"
-    r"(?:мы\s+)?(?:рассмотрим|разберем|проанализируем|изучим|будут\s+рассмотрены)" + W_END + ")"
+    r"в\s+(?:следующ[а-я]+|заключительном|итоговом)\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+"
+    r"(?:мы\s+)?(?:перейдем\s+к\s+[^.\s][^.\n]{0,59}|(?:сформулируем|подведем|рассмотрим|"
+    r"разберем|проанализируем|изучим|будут\s+рассмотрены)" + W_END + "))"
 )
 GUILLEMET_RX = re.compile("[«»]")
 PROSE_PAREN = r"\([^()\n]*\)"
 PROSE_PAREN_RX = re.compile(PROSE_PAREN)
-PROSE_SENT_MARK_RX = re.compile(PROSE_PAREN + r"|[.!?…]+")
+BRACKET_CITATION = r"\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*(?:\s*,\s*(?:с|стр|p|pp)\.\s*\d+(?:\s*[–—-]\s*\d+)?)?\]"
+BRACKET_CITATION_RX = re.compile(BRACKET_CITATION, re.I)
+PROSE_SENT_MARK_RX = re.compile(PROSE_PAREN + "|" + BRACKET_CITATION + r"|[.!?…]+", re.I)
 PROSE_ABBR_RX = re.compile(W_START + r"(?:см|рис|табл|стр|тыс|млн|млрд|руб|коп|гг?)\Z")
 PROSE_CONT_RX = re.compile(r"[\da-zа-яё]")
 NUMERIC_COLON_RX = re.compile(r"(?<!\d)\d+:\d+")
 PACKED_NUMBER_RX = re.compile(r"(?:\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?(?:\s*%)?")
 NUMBER_SPACE_RX = re.compile(r"\s+")
-BRACKET_CITATION_RX = re.compile(r"\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*\]")
 PAREN_CITATION_RX = re.compile(
     r"\(\s*(?:[А-ЯЁA-Z][^()\n]{1,40},\s*(?:19|20)\d{2}[а-яa-z]?(?:;\s*[^()\n]+)?\s*|"
     r"(?:ГОСТ|ФЗ|ISO|ИСО|рис\.|табл\.|см\.)[^()\n]{1,35})\)"
@@ -620,7 +627,7 @@ def _prose_paragraphs(body: str, masked: str):
         for tag in PROSE_TABLE_TAG_RX.finditer(line):
             table_line = True
             table_depth = max(0, table_depth - 1) if tag[1] else table_depth + 1
-        if not table_line and line and (not bibliography or line.startswith("# ")):
+        if not table_line and line and (not bibliography or PROSE_MARKDOWN_HEADING_RX.match(line)):
             bibliography = bool(PROSE_BIBLIOGRAPHY_RX.match(line))
         skipped = table_line or bibliography or PROSE_HEADING_RX.match(line) or PROSE_NONPARA_RX.match(line)
         if line and not skipped:
@@ -665,11 +672,11 @@ def _mask_guillemets(text: str) -> str:
 
 def _prose_sentence_spans(text: str):
     # Consume whole punctuation runs before checking whitespace. Decimal points and dots inside
-    # inserts or common abbreviations are not sentence ends; a wrapped line is not one either.
+    # inserts, citations or common abbreviations are not sentence ends; a wrapped line is not one either.
     start = 0
     for mark in PROSE_SENT_MARK_RX.finditer(text):
         end = mark.end()
-        if mark[0][0] == "(" or (end < len(text) and not text[end].isspace()):
+        if mark[0][0] in "([" or (end < len(text) and not text[end].isspace()):
             continue
         if mark[0] == "." and PROSE_ABBR_RX.search(text[max(0, mark.start() - 6):mark.start()].lower()):
             after = end
@@ -692,18 +699,25 @@ def _remember_prose_example(examples: list, raw: str, line: int, start=0, end=No
 
 
 def _is_packed_sentence(sentence: str, cfg: dict) -> bool:
-    without_citations = BRACKET_CITATION_RX.sub(lambda m: " " * len(m[0]), sentence)
+    inserts = 0
+
+    def mask_citation(m):
+        nonlocal inserts
+        if PAREN_CITATION_RX.fullmatch(m[0]):
+            return " " * len(m[0])
+        if len(m[0]) - 2 >= cfg["min_paren_chars"]:
+            inserts += 1
+        return m[0]
+
+    without_citations = PROSE_PAREN_RX.sub(mask_citation, sentence)
+    if inserts and inserts >= cfg["min_parens"]:
+        return True
+    without_citations = BRACKET_CITATION_RX.sub(lambda m: " " * len(m[0]), without_citations)
     numbers = set()
     for m in PACKED_NUMBER_RX.finditer(without_citations):
         numbers.add(NUMBER_SPACE_RX.sub("", m[0]).replace(",", "."))
         if len(numbers) >= cfg["min_numbers"]:
             return True
-    inserts = 0
-    for m in PROSE_PAREN_RX.finditer(sentence):
-        if len(m[0]) - 2 >= cfg["min_paren_chars"] and not PAREN_CITATION_RX.fullmatch(m[0]):
-            inserts += 1
-            if inserts >= cfg["min_parens"]:
-                return True
     return False
 
 

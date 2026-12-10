@@ -497,15 +497,20 @@
     // START_BLOCK_PROSE_ADVISORIES
     const proseRx = (pattern, flags = "u") => new RegExp(translateRulePattern(pattern, ""), flags);
     const PROSE_LABEL_NUMBER = String.raw`\s+\p{Nd}+(?:[.\s:]|$)`;
+    const PROSE_TABLE_LABEL = String.raw`(?:Таблица|ТАБЛИЦА|Табл\.|ТАБЛ\.)`;
+    const PROSE_MARKDOWN_HEADING = String.raw`#{1,6}\s`;
+    const PROSE_MARKDOWN_HEADING_RX = proseRx("^" + PROSE_MARKDOWN_HEADING);
     const PROSE_HEADING_RX = proseRx(
-        String.raw`^(?:#{1,6}\s|Глава\s+\p{Nd}|\p{Nd}+(?:\.\p{Nd}+)+\.?\s+[А-ЯЁA-Z]|(?:Заключение|Выводы)\b` +
-        String.raw`|(?:Таблица|Табл\.|Рис\.|Рисунок)` + PROSE_LABEL_NUMBER + ")"
+        "^(?:" + PROSE_MARKDOWN_HEADING + String.raw`|(?:Глава|ГЛАВА)\s+\p{Nd}|\p{Nd}+(?:\.\p{Nd}+)+\.?\s+[А-ЯЁA-Z]` +
+        String.raw`|(?:Заключение|ЗАКЛЮЧЕНИЕ|Выводы|ВЫВОДЫ)\b` +
+        "|(?:" + PROSE_TABLE_LABEL + String.raw`|Рис\.|РИС\.|Рисунок|РИСУНОК)` + PROSE_LABEL_NUMBER + ")"
     );
-    const PROSE_TABLE_HEADING_RX = proseRx(String.raw`^(?:Таблица|Табл\.)` + PROSE_LABEL_NUMBER);
-    const PROSE_BIBLIOGRAPHY_RX = proseRx(String.raw`^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$`);
+    const PROSE_TABLE_HEADING_RX = proseRx("^" + PROSE_TABLE_LABEL + PROSE_LABEL_NUMBER);
+    const PROSE_BIBLIOGRAPHY_RX = proseRx(
+        String.raw`^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$`, "iu");
     const PROSE_TABLE_TAG_RX = /\[(\/?)TABLE\]/gu;
-    const PROSE_NONPARA_RX = proseRx(String.raw`^(?:\||(?:[-*•+]|\p{Nd}+[.)])\s)`);
-    const PROSE_LEAD_QUOTE_RX = proseRx(String.raw`^[\s«»„“”"‘’']+`);
+    const PROSE_NONPARA_RX = proseRx(String.raw`^(?:>|\||(?:[-*•+]|\p{Nd}+[.)])\s)`);
+    const PROSE_LEAD_QUOTE_RX = proseRx(String.raw`^[\s*«»„“”"‘’']+`);
     const SERIAL_OPENER_RX = proseRx(
         String.raw`^(?:(?:на\s+)?(?:перв(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ую|ых|ыми)|(?:втор|трет|четверт|пят|шест)[а-я]*)\s+` +
         String.raw`(?:этап|модел|сегмент|шаг|подход|уровн|групп|фактор|направлени|причин|` +
@@ -517,21 +522,23 @@
         String.raw`(?:далее|ниже|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф|пункт))|` +
         String.raw`посвящен[аоы]?\s+(?:следующ[а-я]+\s+)?(?:глав[ае]|раздел[у]?|параграф[у]?|` +
         String.raw`вторая\s+глава|третья\s+глава|четвертая\s+глава)|` +
-        String.raw`(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору)\b|` +
+        String.raw`(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору|сравнению|обзору|описанию|оценке)\b|` +
         String.raw`рассмотрим\s+(?:далее|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф))|` +
-        String.raw`в\s+следующ[а-я]+\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+` +
-        String.raw`(?:мы\s+)?(?:рассмотрим|разберем|проанализируем|изучим|будут\s+рассмотрены)\b)`
+        String.raw`в\s+(?:следующ[а-я]+|заключительном|итоговом)\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+` +
+        String.raw`(?:мы\s+)?(?:перейдем\s+к\s+[^.\s][^.\n]{0,59}|(?:сформулируем|подведем|рассмотрим|` +
+        String.raw`разберем|проанализируем|изучим|будут\s+рассмотрены)\b))`
     );
     const GUILLEMET_RX = /[«»]/gu;
     const PROSE_PAREN = String.raw`\([^()\n]*\)`;
     const PROSE_PAREN_RX = new RegExp(PROSE_PAREN, "gu");
-    const PROSE_SENT_MARK_RX = new RegExp(PROSE_PAREN + "|[.!?…]+", "gu");
+    const BRACKET_CITATION = String.raw`\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*(?:\s*,\s*(?:с|стр|p|pp)\.\s*\p{Nd}+(?:\s*[–—-]\s*\p{Nd}+)?)?\]`;
+    const BRACKET_CITATION_RX = proseRx(BRACKET_CITATION, "giu");
+    const PROSE_SENT_MARK_RX = proseRx(PROSE_PAREN + "|" + BRACKET_CITATION + "|[.!?…]+", "giu");
     const PROSE_ABBR_RX = new RegExp("(?<![" + W + "])(?:см|рис|табл|стр|тыс|млн|млрд|руб|коп|гг?)$", "u");
     const PROSE_CONT_RX = /^[\p{Nd}a-zа-яё]/u;
     const NUMERIC_COLON_RX = /(?<!\p{Nd})\p{Nd}+:\p{Nd}+/gu;
     const PACKED_NUMBER_RX = proseRx(String.raw`(?:\p{Nd}{1,3}(?:[ \u00a0\u2009\u202f]\p{Nd}{3}(?!\p{Nd}))+|\p{Nd}+)(?:[.,]\p{Nd}+)?(?:\s*%)?`, "gu");
     const NUMBER_SPACE_RX = new RegExp(S + "+", "gu");
-    const BRACKET_CITATION_RX = proseRx(String.raw`\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*\]`, "gu");
     const PAREN_CITATION_RX = proseRx(
         String.raw`^\(\s*(?:[А-ЯЁA-Z][^()\n]{1,40},\s*(?:19|20)\p{Nd}{2}[а-яa-z]?(?:;\s*[^()\n]+)?\s*|` +
         String.raw`(?:ГОСТ|ФЗ|ISO|ИСО|рис\.|табл\.|см\.)[^()\n]{1,35})\)$`
@@ -552,7 +559,7 @@
                 tableLine = true;
                 tableDepth = tag[1] ? Math.max(0, tableDepth - 1) : tableDepth + 1;
             }
-            if (!tableLine && line && (!bibliography || line.startsWith("# "))) {
+            if (!tableLine && line && (!bibliography || PROSE_MARKDOWN_HEADING_RX.test(line))) {
                 bibliography = PROSE_BIBLIOGRAPHY_RX.test(line);
             }
             const skipped = tableLine || bibliography || PROSE_HEADING_RX.test(line) || PROSE_NONPARA_RX.test(line);
@@ -606,7 +613,7 @@
         let start = 0;
         for (const mark of text.matchAll(PROSE_SENT_MARK_RX)) {
             const end = mark.index + mark[0].length;
-            if (mark[0][0] === "(" || (end < text.length && !PY_SPACE_SET.has(text.charCodeAt(end)))) continue;
+            if ("([".includes(mark[0][0]) || (end < text.length && !PY_SPACE_SET.has(text.charCodeAt(end)))) continue;
             if (mark[0] === "." && PROSE_ABBR_RX.test(text.slice(Math.max(0, mark.index - 6), mark.index).toLowerCase())) {
                 let after = end;
                 while (after < text.length && PY_SPACE_SET.has(text.charCodeAt(after))) after += 1;
@@ -642,19 +649,19 @@
     }
 
     function isPackedSentence(sentence, source, cfg) {
-        const withoutCitations = sentence.replace(BRACKET_CITATION_RX, s => " ".repeat(s.length));
+        let inserts = 0;
+        const withoutParenCitations = sentence.replace(PROSE_PAREN_RX, (raw, at) => {
+            const insert = proseCodePointMask(raw, source.slice(at, at + raw.length));
+            if (PAREN_CITATION_RX.test(insert)) return " ".repeat(raw.length);
+            if (Array.from(insert).length - 2 >= cfg.min_paren_chars) inserts += 1;
+            return raw;
+        });
+        if (inserts && inserts >= cfg.min_parens) return true;
+        const withoutCitations = withoutParenCitations.replace(BRACKET_CITATION_RX, s => " ".repeat(s.length));
         const numbers = new Set();
         for (const match of withoutCitations.matchAll(PACKED_NUMBER_RX)) {
             numbers.add(match[0].replace(NUMBER_SPACE_RX, "").replace(",", "."));
             if (numbers.size >= cfg.min_numbers) return true;
-        }
-        let inserts = 0;
-        for (const match of sentence.matchAll(PROSE_PAREN_RX)) {
-            const insert = proseCodePointMask(match[0], source.slice(match.index, match.index + match[0].length));
-            if (Array.from(insert).length - 2 >= cfg.min_paren_chars && !PAREN_CITATION_RX.test(insert)) {
-                inserts += 1;
-                if (inserts >= cfg.min_parens) return true;
-            }
         }
         return false;
     }

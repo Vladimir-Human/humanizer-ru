@@ -27,8 +27,10 @@ npx skills add Vladimir-Human/humanizer-ru
   highlights stock phrases, monotonous sentence and paragraph rhythm, `-ение/-ость` verbal-noun
   chains, invisible characters and Latin or Greek lookalike letters inside Cyrillic words
   (homoglyphs) that trip Antiplagiat's «Подозрительный документ» flag. Separate buttons strip chat
-  paste leftovers and lookalike letters and pass the current text over to the fact-check page. Runs
-  offline; nothing leaves the tab.
+  paste leftovers and lookalike letters and pass the current text over to the fact-check page. Like
+  `lint_style.py`, it flags repeated paragraph openers, stock transitions at the end of sections,
+  repeated colons in a paragraph, and overloaded sentences. These advisories do not affect the
+  score. Runs offline; nothing leaves the tab.
 - [Fact check in the browser](https://vladimir-human.github.io/humanizer-ru/sverka/) compares the
   source and any model's edit with the exact logic of `check_facts.py`. Missing, swapped or added
   numbers, amounts, dates, names, citations and hedges («около», «не менее») appear right away, with
@@ -44,6 +46,9 @@ Paste a Russian text and ask «очеловечь». Other modes:
 - «проверь, что выдаёт ИИ, но не правь» — findings only, text untouched;
 - «подготовь главу ВКР / статью к Антиплагиату и детектору ИИ» — clause restructuring and technical
   cleanup while preserving academic register, terms and `[14, с. 52]` references;
+- [Long-draft editing](skills/humanizer-ru/references/longform.md) — only when explicitly asked to
+  rebuild the argument, remove repetition across chapters, or merge drafts from multiple authors or
+  agents. An ordinary «очеловечь» request does not activate this mode;
 - «убери только канцелярит» (or dashes only, bold only) — single-layer edit;
 - «поправь README.md» — edits prose while leaving code, commands and links intact;
 - paste a sample of your own writing + request — matches your sentence cadence, punctuation and tone.
