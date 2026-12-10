@@ -210,6 +210,24 @@ class RepoTest(unittest.TestCase):
         # The fact-check page copies its own prompt.txt: a stale copy is caught.
         self.assertTrue(any("site/sverka/prompt.txt" in x for x in check_repo.check(self.tmp)))
 
+    def test_site_pages_require_their_runtime_assets(self):
+        # These fetch() targets are not visible to the static HTML link parser.
+        self.assertEqual(check_repo.check(self.tmp), [])
+        pages = self.tmp / "site"
+        assets = (pages / "check" / "rules.json", pages / "sverka" / "prompt.txt")
+        html = b'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">\n'
+        for asset in assets:
+            asset.parent.mkdir(parents=True)
+            asset.with_name("index.html").write_bytes(html)
+        problems = check_repo.check(self.tmp)
+        for asset in assets:
+            rel = asset.relative_to(self.tmp).as_posix()
+            with self.subTest(asset=rel):
+                self.assertTrue(any(rel in problem for problem in problems), problems)
+        shutil.copy(self.tmp / "skills" / "humanizer-ru" / "scripts" / "rules.json", assets[0])
+        assets[1].write_bytes(b"Prompt fetched at runtime.\n")
+        self.assertEqual(check_repo.check(self.tmp), [])
+
     def test_site_csp_links_version_and_sitemap_are_checked(self):
         shutil.copytree(ROOT / "site", self.tmp / "site")
         self.assertEqual(check_repo.check(self.tmp), [])
@@ -320,25 +338,24 @@ def _load_skill(name):
     return mod
 
 
-def reference_pairs(patterns: str, examples: str, genres: str = "", detectors: str = ""):
-    """Every «Было → Стало» pair of the references:
-    - one-line pairs in patterns.md (including «A» / «B» and «Стало: «A» или «B»»)
-    - multiline bullet «Было:\n...» -> «Стало: «...»» blocks in patterns.md (#15)
-    - quoted blocks in examples.md
-    - inline «Before» → «After» pairs in genres.md and detectors.md.
-    «Стало» lines that only describe the action («удалить абзац») are not pairs."""
+def reference_pairs(patterns: str, examples: str, genres: str = "", detectors: str = "", longform: str = ""):
+    """Extract labelled pairs, including alternatives, multiline bullets (patterns), blockquotes
+    (examples), and inline arrows (genres, detectors, longform). Action-only «Стало» lines in
+    patterns/examples («удалить абзац») do not supply an edited text."""
     pairs = []
-    # Single-line Было -> Стало, with optional «/ «...»» or «или [просто ]«...»» alternatives.
+    # Anchor the closing quote to the line end: the edit can contain its own quoted name.
     rx = re.compile(
         r"^Было: «(.+?)»(?: / «(.+?)»)?\n"
-        r"Стало: «(.+?)»(?:(?: / | или (?:просто )?)«(.+?)»)?",
+        r"Стало: «(.+?)»(?:(?: / | или (?:просто )?)«(.+?)»)?$",
         re.M,
     )
-    for m in rx.finditer(patterns):
-        pairs.append(("patterns: " + m.group(1)[:40], m.group(1), m.group(3)))
-        if m.group(4):
-            before2 = m.group(2) if m.group(2) else m.group(1)
-            pairs.append(("patterns: " + before2[:40], before2, m.group(4)))
+    guides = (("genres", genres), ("detectors", detectors), ("longform", longform))
+    for name, text in (("patterns", patterns), *guides):
+        for m in rx.finditer(text):
+            where = "%s:%d" % (name, text.count("\n", 0, m.start()) + 1)
+            pairs.append((where, m[1], m[3]))
+            if m[4]:
+                pairs.append((where, m[2] or m[1], m[4]))
 
     # Multiline Было:\n...\n\nСтало: «...» (e.g. patterns.md #15).
     ml_rx = re.compile(r"^Было:\n((?:[^\n]+\n)+?)\nСтало: «(.+?)»", re.M)
@@ -355,9 +372,9 @@ def reference_pairs(patterns: str, examples: str, genres: str = "", detectors: s
             pairs.append(("examples: " + sec.split("\n")[0], unquote(m.group(1)), unquote(m.group(2))))
 
     arrow_rx = re.compile(r"«([^»\n]+)»\s*→\s*«([^»\n]+)»")
-    for label, text in (("genres", genres), ("detectors", detectors)):
+    for label, text in guides:
         for before, after in arrow_rx.findall(text):
-            pairs.append(("%s: %s" % (label, before[:40]), before, after))
+            pairs.append(("%s (inline): %s" % (label, before[:40]), before, after))
     return pairs
 
 
@@ -393,6 +410,23 @@ class ReferencesTest(unittest.TestCase):
         self.examples = (ref / "examples.md").read_text(encoding="utf-8")
         self.genres = (ref / "genres.md").read_text(encoding="utf-8")
         self.detectors = (ref / "detectors.md").read_text(encoding="utf-8")
+        self.longform = (ref / "longform.md").read_text(encoding="utf-8")
+
+    def test_longform_is_an_explicit_editing_mode(self):
+        # R-LONG-DOC-COHERENCE.explicit-mode: test the shipped routing table, not a model's output.
+        skill = (ROOT / "skills/humanizer-ru/SKILL.md").read_text(encoding="utf-8")
+        modes = skill.split("\n## Режимы\n", 1)[1].split("\n## ", 1)[0]
+        ref = "references/longform.md"
+        routes = [line for line in modes.splitlines() if line.startswith("|") and ref in line]
+        self.assertEqual(len(routes), 1)
+        self.assertRegex(routes[0], r"(?i)\bявн[а-яё]*\b")
+        self.assertNotIn("по умолчанию", routes[0])
+        other_mentions = [line for line in skill.splitlines() if ref in line and line != routes[0]]
+        step, = other_mentions
+        self.assertTrue(step.startswith("5. **Береги полезную структуру.**"))
+        self.assertRegex(step, rf"\(кроме явного режима «Длинный черновик»[^)]*{re.escape(ref)}\)")
+        self.assertIn("режимы **Файл** и **Длинный черновик** включает только внешний запрос пользователя",
+                      skill.split("\n## Границы\n", 1)[1])
 
     def bad(self, before, after):
         r = self.cf.compare(before, after)
@@ -402,12 +436,13 @@ class ReferencesTest(unittest.TestCase):
         ]
 
     def test_every_example_keeps_the_facts_and_adds_none(self):
-        pairs = reference_pairs(self.patterns, self.examples, self.genres, self.detectors)
+        pairs = reference_pairs(self.patterns, self.examples, self.genres, self.detectors, self.longform)
         self.assertGreaterEqual(len(pairs), 28)
         self.assertGreaterEqual(sum(1 for p in pairs if p[0].startswith("examples")), 5)
         self.assertTrue(any(p[0].startswith("patterns (multiline)") for p in pairs))
-        self.assertTrue(any(p[0].startswith("genres:") for p in pairs))
-        self.assertTrue(any(p[0].startswith("detectors:") for p in pairs))
+        self.assertTrue(any(p[0].startswith("genres") for p in pairs))
+        self.assertTrue(any(p[0].startswith("detectors") for p in pairs))
+        self.assertTrue(any(p[0].startswith("longform") for p in pairs))
         for where, before, after in pairs:
             self.assertEqual(self.bad(before, after), [], where)
 

@@ -313,6 +313,10 @@ def check_site(root: Path, version: str, problems: list) -> None:
     site_dir = root / "site"
     if not site_dir.exists():
         return
+    # Runtime fetch() dependencies are not visible to the static link parser.
+    for page, asset in (("check", "rules.json"), ("sverka", "prompt.txt")):
+        if (site_dir / page / "index.html").exists() and not (site_dir / page / asset).is_file():
+            problems.append("site/%s/%s: нет файла, который загружает site/%s/index.html" % (page, asset, page))
     for p in sorted(site_dir.rglob("*")):
         if p.is_file() and p.suffix in (".html", ".js", ".json", ".txt", ".xml"):
             _check_text_hygiene(p, p.relative_to(root).as_posix(), problems, ban_set=BIDI_AND_SPOOF)
@@ -658,7 +662,7 @@ def check(root: Path) -> list:
     # instruction fields of chat services (4000 characters). Trees without them skip the check.
     rules = root / SKILL_DIR / "scripts" / "rules.json"
     site_rules = root / "site" / "check" / "rules.json"
-    if site_rules.exists() and rules.exists() and site_rules.read_bytes() != rules.read_bytes():
+    if site_rules.is_file() and rules.exists() and site_rules.read_bytes() != rules.read_bytes():
         problems.append("site/check/rules.json отличается от %s: скопируйте его" % (SKILL_DIR / "scripts" / "rules.json"))
     chat = root / "prompt" / "chat.md"
     if chat.exists():
@@ -672,7 +676,7 @@ def check(root: Path) -> list:
                 problems.append("prompt/chat.md: промпт длиннее 4000 знаков (%d)" % len(body))
             # The fact-check page copies the prompt from its own file (GitHub Pages serves site/ only).
             site_prompt = root / "site" / "sverka" / "prompt.txt"
-            if site_prompt.exists() and site_prompt.read_text(encoding="utf-8") != body + "\n":
+            if site_prompt.is_file() and site_prompt.read_text(encoding="utf-8") != body + "\n":
                 problems.append("site/sverka/prompt.txt отличается от промпта в prompt/chat.md: скопируйте его")
     # END_BLOCK_PORTABLE
 

@@ -586,19 +586,22 @@ END_MODULE_MAP
 
     .example { margin-top: 0.35rem; }
 
-    .example-jump {
+    .example-jump, .example-static {
       display: grid;
       grid-template-columns: 3.8rem minmax(0, 1fr);
       align-items: baseline;
       gap: 0.5rem;
+      padding: 0.45rem 0.6rem;
+      color: var(--ink);
+      text-align: left;
+    }
+
+    .example-jump {
       width: 100%;
       min-height: 2.75rem;
-      padding: 0.45rem 0.6rem;
       border: 1px solid var(--rule);
       border-radius: 4px;
       background: var(--sheet);
-      color: var(--ink);
-      text-align: left;
       cursor: pointer;
     }
 
@@ -717,7 +720,7 @@ END_MODULE_MAP
       .finding-heading { grid-template-columns: auto minmax(0, 1fr); column-gap: 0.55rem; row-gap: 0.15rem; }
       .finding-count { grid-column: 2; }
       .finding-body { margin-left: 0; margin-top: 0.55rem; }
-      .example-jump { grid-template-columns: 3.3rem minmax(0, 1fr); gap: 0.45rem; }
+      .example-jump, .example-static { grid-template-columns: 3.3rem minmax(0, 1fr); gap: 0.45rem; }
     }
     /* END_BLOCK_CSS */
   </style>
@@ -988,21 +991,23 @@ END_MODULE_MAP
         return heading;
       }
 
-      function buildExamplesList(items, ruleId, sign, name) {
+      function buildExamplesList(items, ruleId, sign, name, jump = true) {
         const list = element("ul", "examples");
         items.forEach((example, idx) => {
           const row = element("li", "example");
-          const btn = element("button", "example-jump");
-          btn.type = "button";
-          btn.dataset.ruleId = ruleId || "";
-          btn.dataset.line = String(example.line);
-          btn.append(
+          const entry = jump ? element("button", "example-jump") : element("span", "example-static");
+          if (jump) {
+            entry.type = "button";
+            entry.dataset.ruleId = ruleId || "";
+            entry.dataset.line = String(example.line);
+            const key = (ruleId || name) + ":" + example.line + ":" + idx;
+            entry.addEventListener("click", () => jumpToFinding(ruleId, sign, name, example.line, key));
+          }
+          entry.append(
             element("span", "example-line", "стр. " + example.line),
             element("span", "example-text", "«" + example.text + "»")
           );
-          const key = (ruleId || name) + ":" + example.line + ":" + idx;
-          btn.addEventListener("click", () => jumpToFinding(ruleId, sign, name, example.line, key));
-          row.append(btn);
+          row.append(entry);
           list.append(row);
         });
         return list;
@@ -1165,7 +1170,8 @@ END_MODULE_MAP
               element("p", "metric-value", "Значение: " + numbers.format(metric.value) + " · " + boundWord + ": " + numbers.format(metric.limit))
             );
             if (Array.isArray(metric.examples) && metric.examples.length) {
-              body.append(buildExamplesList(metric.examples, metric.id, metric.sign, metric.name));
+              const jump = metric.scored !== false && (metric.id === "mixed_script" || metric.id === "invisible");
+              body.append(buildExamplesList(metric.examples, metric.id, metric.sign, metric.name, jump));
             }
             body.append(element("p", "finding-hint", metric.hint));
             if (metric.scored === false) body.append(element("p", "finding-hint", "Для сведения: в балл не входит."));
@@ -1269,10 +1275,13 @@ END_MODULE_MAP
       function conciseSummary(report) {
         const level = window.RuSlop.LEVEL_TEXT[report.level] || report.level;
         const phraseTotal = report.hits.reduce((sum, h) => sum + h.count, 0);
-        const overTotal = Object.values(report.metrics).filter(m => m.over === true).length;
+        const overMetrics = Object.values(report.metrics).filter(m => m.over === true);
+        const noteTotal = overMetrics.filter(m => m.scored === false).length;
+        const overTotal = overMetrics.length - noteTotal;
         return "оценка «" + level + "», балл " + scores.format(report.score) +
           ", фраз: " + numbers.format(phraseTotal) +
-          ", метрик за границей: " + numbers.format(overTotal);
+          ", метрик за границей: " + numbers.format(overTotal) +
+          (noteTotal ? ", для сведения: " + numbers.format(noteTotal) : "");
       }
 
       function runCheckWithMessage(donePrefix) {

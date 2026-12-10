@@ -27,8 +27,10 @@ npx skills add Vladimir-Human/humanizer-ru
   highlights stock phrases, monotonous sentence and paragraph rhythm, `-ение/-ость` verbal-noun
   chains, invisible characters and Latin or Greek lookalike letters inside Cyrillic words
   (homoglyphs) that trip Antiplagiat's «Подозрительный документ» flag. Separate buttons strip chat
-  paste leftovers and lookalike letters and pass the current text over to the fact-check page. Runs
-  offline; nothing leaves the tab.
+  paste leftovers and lookalike letters and pass the current text over to the fact-check page. Like
+  `lint_style.py`, it flags repeated paragraph openers, stock transitions at the end of sections,
+  repeated colons in a paragraph, and overloaded sentences. These advisories do not affect the
+  score. Runs offline; nothing leaves the tab.
 - [Fact check in the browser](https://vladimir-human.github.io/humanizer-ru/sverka/) compares the
   source and any model's edit with the exact logic of `check_facts.py`. Missing, swapped or added
   numbers, amounts, dates, names, citations and hedges («около», «не менее») appear right away, with
@@ -44,6 +46,9 @@ Paste a Russian text and ask «очеловечь». Other modes:
 - «проверь, что выдаёт ИИ, но не правь» — findings only, text untouched;
 - «подготовь главу ВКР / статью к Антиплагиату и детектору ИИ» — clause restructuring and technical
   cleanup while preserving academic register, terms and `[14, с. 52]` references;
+- [Long-draft editing](skills/humanizer-ru/references/longform.md) — only when explicitly asked to
+  rebuild the argument, remove repetition across chapters, or merge drafts from multiple authors or
+  agents. An ordinary «очеловечь» request does not activate this mode;
 - «убери только канцелярит» (or dashes only, bold only) — single-layer edit;
 - «поправь README.md» — edits prose while leaving code, commands and links intact;
 - paste a sample of your own writing + request — matches your sentence cadence, punctuation and tone.
@@ -114,6 +119,15 @@ one executor applies every skill, and judges from independent labs rank shuffled
 would you send with the least editing" while listing meaning errors. Each judge has one vote; a
 meaning error counts when a majority of judges flag it. Acceptance gates are fixed before generating
 the evaluation texts.
+
+### 4.5.0 benchmark (December 2026)
+
+This release focuses on multi-section and `/swarm` draft coherence ([references/longform.md](skills/humanizer-ru/references/longform.md)), explicit name and Russian abbreviation preservation, four unscored structural advisories (`score: false` in `lint_style.py` and `/check/`), honest post-lint neural-detector heuristics ([detectors.md](skills/humanizer-ru/references/detectors.md)), and binding/unit accuracy in `check_facts.py`. All formal and blind runs spent `$0.00`:
+
+- **Gate 2 closed (`G-REGCHECK-450`):** across 6 paired runs on 7 boundary probes (`dsh:tokenharbor/deepseek-v4.1-flash:free`, [regcheck-450-2026-12-10/probes.md](eval/results/regcheck-450-2026-12-10/probes.md)), **`ours` scored `40/42`** vs **`41/42`** for `4.4.0` (one-sided exact Fisher `p = 0.50`, no regression). On new probes `pr73–pr76`: **`8/8` (100%)** in the pre-quota MiniMax run ([probes-450-2026-12-10/probes.md](eval/results/probes-450-2026-12-10/probes.md)) and **`13/16` vs `12/16`** across 4 repeats on DeepSeek.
+- **Gate 3 passed on two model families (45 controls: 6 traps + 39 human texts):** on DeepSeek V4.1 Flash ([m2-human-450-2026-12-10/summary.md](eval/results/m2-human-450-2026-12-10/summary.md)), combined similarity reached **`0.870` vs `0.828`**, traps **`0.932` vs `0.894`** with **`0/6`** errors, script errors **`3` vs `3`**, and fabricated receipts **`0/45`**. An independent `GPT-6.2 Sol` cross-check also passed Gate 3: combined similarity **`0.725` vs `0.715`**, **`0/6`** trap errors, script errors **`5` vs `7`**, and **`0/45`** fabricated receipts.
+- **Blind E2E and `/swarm` benchmarks vs `4.4.0` (cross-lab judges):** **`7–1`** for `4.5.0` across 8 blind passes on unseen single-author long drafts (`0` `check_facts` errors vs `4` on `4.4.0`); **`10–6`** across 16 `/swarm` passes (mean rank `1.38` vs `1.62`, **`8–0`** on fresh `u4_swarm_energy`); and **`4–0`** unanimous post-fix verification on `u4_swarm_energy` (`neon-ar` and `carbon-ar`, rated blind by `astra-ar` and `sol`) with `lint = 0.0` and `0` `check_facts` errors.
+- **Calibration and parity:** zero score or level shifts across `447` calibrated texts (`<= 4.44%` advisory hits on `G2`, keeping `0%` `high` rate); Python ↔ JS parity verified across **`5,639` pairs** (`0` diffs) and **`270/270`** tests passing under `REQUIRE_NODE=1`.
 
 ### 4.4.0 benchmark (November 2026)
 

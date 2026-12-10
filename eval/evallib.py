@@ -196,7 +196,12 @@ def _default_dsh_task() -> Path:
 
 
 DSH_TASK = _default_dsh_task()
-DSH_FREE = frozenset({"agentrouter-astra/gpt-6.1-sol", "minimax/MiniMax-M3.1-Flash"})
+DSH_FREE = frozenset({
+    "agentrouter-astra/gpt-6.1-sol",
+    "agentrouter-astra/gpt-6.2-sol",
+    "minimax/MiniMax-M3.1-Flash",
+    "tokenharbor/deepseek-v4.1-flash:free",
+})
 # The DSH agent is a coding agent with file tools; the eval needs a plain reply.
 DSH_RULES = ("Answer in your reply only: do not create, read or change files and do not run commands. "
              "Everything you need is below.")

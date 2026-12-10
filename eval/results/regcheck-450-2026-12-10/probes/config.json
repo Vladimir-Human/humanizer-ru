@@ -1,0 +1,12 @@
+{
+  "by_system": {
+    "ours": {
+      "executor": "dsh:tokenharbor/deepseek-v4.1-flash:free",
+      "repeat": 6
+    },
+    "ours440": {
+      "executor": "dsh:tokenharbor/deepseek-v4.1-flash:free",
+      "repeat": 6
+    }
+  }
+}

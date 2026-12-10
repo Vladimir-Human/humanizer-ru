@@ -75,6 +75,88 @@ def _kinds(res, bucket="errors"):
     return [x["kind"] for x in res[bucket]]
 
 
+ENGLAND_FLAG = "🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f"
+WEDNESDAY_ENVIRONMENTS = (
+    "Облачная Яндекс Вики ориентирована на среду Яндекс 360.",
+    "Перенесли модуль в среду разработки.",
+    "Встроенная в среду исполнения модель.",
+    "Решение рассчитано ровно под требования на среду Яндекс 360.",
+    "Модель погружена в среду ОБИТАНИЯ.",
+    "Система развёрнута в среду Яндекс 360.",
+    "Команда развёртывает систему в среду Astra Linux.",
+    "Система интегрирована в среду 1С.",
+    "Перешли в ту среду исполнения.",
+    "Перенесли сервис в эту среду разработки.",
+)
+WEDNESDAY_DATES = (
+    "В среду Яндекс опубликовал отчёт.",
+    "Перенесли встречу на среду.",
+    "В следующую среду внедрим обновление.",
+    "Собрание назначено на среду, 15 мая.",
+    "Система ориентирована на среду, 15 мая, как дедлайн.",
+    "Команда ориентирована на эту среду.",
+    "Команда ориентирована на среду 15.05.",
+    "Команда ориентирована на среду, 15.",
+    "Команда ориентирована на среду в 14:30.",
+    "Система внедрена, на среду назначили встречу.",
+    "Система уже внедрена ровно на двух стендах, на среду назначили встречу.",
+    "Система рассчитана с запасом ещё на один цикл на среду.",
+    "Проверку перенесли на среду разработки2026.",
+    "В среду компании опубликовали отчёты.",
+    "В среду разработчиков предупредят.",
+    "В следующую среду разработки отчёта не будет.",
+    "Мы внедрили обновление в среду.",
+    "Интегрировали сервис в среду.",
+    "Релиз развёрнут в среду до конца дня.",
+    "Сервис интегрировали в среду в 16:00.",
+    "Релиз развернули в среду. Astra Linux работает стабильно.",
+    "Команды экосистемы встретятся в среду.",
+)
+
+FIGURE_SOURCE = (
+    "На рис. 1 в лидеры вышли Atlas (400 баллов), Delta (300) и Orion (200). "
+    "Рис. 1. В отчёте отдела САП 900 записей."
+)
+FIGURE_EDIT_NOTE = "Отдел САП сверился с рис. 1 и проверил 900 записей."
+PARTIAL_SWAP = (
+    "У Ивана 10 яблок, у Сергея 10 яблок, у Петра 5 яблок.",
+    "У Ивана 10 яблок, у Петра 10 яблок, у Сергея 5 яблок.",
+)
+BINDING_OCCURRENCES = (
+    ("Иван получил 500 руб., а Пётр 300 руб.", "Иван получил 300 руб., а Пётр 500 руб.", ("300 руб.", "500 руб.")),
+    (*PARTIAL_SWAP, ("10", "5")),
+    (PARTIAL_SWAP[0] + " В корзине 10 яблок.", PARTIAL_SWAP[1], ("10", "5")),
+    ("У Ивана 500 руб., у Петра 300 руб.", "У Ивана 500 руб., у Петра 500 руб.", ("500 руб.",)),
+    ("Подготовка данных занимала 1,5–2 часов. РЖД накопили 1,5 ПБ данных. Общая СУЗ описана ниже.",
+     "В СУЗ подготовка данных занимала 1,5–2 часов. РЖД накопили 1,5 ПБ данных.", ()),
+    ("Подготовка данных занимала 1,5–2 часов. РЖД накопили 1,5 ПБ данных. В СУЗ базы пусты.",
+     "В СУЗ хранится 1,5 ПБ данных. Подготовка у РЖД занимала 1,5–2 часов.", ("1,5 ПБ",)),
+    # Deduplication can put the retained figure number in a mixed-name sentence.
+    (FIGURE_SOURCE, "Как видно на рис. 1, в лидеры вышли Atlas (400 баллов), Delta (300) и Orion (200). "
+     + FIGURE_EDIT_NOTE, ()),
+    (FIGURE_SOURCE, "В лидеры вышли Atlas (400 баллов), Delta (300) и Orion (200). Рис. 1. "
+     + FIGURE_EDIT_NOTE, ("1",)),
+    # Aliases are one owner, and one unowned occurrence pays for only one move.
+    ("У Ивана Соколова 10 яблок. В коробке 10 яблок. У Петра 5 яблок.",
+     "У Соколова 10 яблок. У Петра 5 яблок, и ещё 10 яблок.", ()),
+    ("У Ивана 10 яблок. В коробке 10 яблок. У Петра 5 яблок. У Сергея 7 яблок.",
+     "У Ивана 10 яблок. У Петра 5 яблок, и ещё 10 яблок. У Сергея 7 яблок, и ещё 10 яблок.", ("10",)),
+    ("У Ивана 10 кг. У Петра 10 л.", "У Ивана 10 л. У Петра 10 кг.", ("10 л", "10 кг")),
+    ("У Ивана 10 кг. У Петра 10 л.", "У Петра 10 л. У Ивана 10 кг.", ()),
+    ("У Ивана 10 кг. У Петра 10 л.", "У Петра 10 л. У Ивана 10 кг. У Ивана записано 10.", ()),
+    # The reserves are still anonymous; their occurrences cannot also pay for the bonus swap.
+    ("У Ивана на счёте 10 ₽. У Петра на счёте 5 ₽. У Ивана на премию отложено 10 ₽. У Петра на премию отложено 5 ₽. "
+     "В резерве осталось 10 ₽. В кассе осталось 5 ₽.",
+     "У Ивана на счёте 10 ₽. У Петра на счёте 5 ₽. У Ивана на премию отложено 5 ₽. У Петра на премию отложено 10 ₽. "
+     "В резерве осталось 10 ₽. В кассе осталось 5 ₽.", ("5 ₽", "10 ₽")),
+    ("У Ивана 10 яблок. В коробке 10 яблок. У Петра 5 яблок.",
+     "У Ивана 10 яблок. В коробке 10 яблок. У Петра 5 яблок, и ещё 10 яблок.", ("10",)),
+    # Reformatting the already owned time must not prevent the anonymous duration from moving.
+    ("У Ивана приём в 16:00. До закрытия склада оставалось 16 часов. У Петра на смену отведено 5 часов.",
+     "У Ивана приём в 16 часов. У Петра на смену отведено 5 часов, до закрытия склада оставалось 16 часов.", ()),
+)
+
+
 class ExtendedCorrectnessTest(unittest.TestCase):
     def test_suffix_currency_and_num_rx_guards(self):
         # Suffix currency must not steal ₽ from preceding number into next number.
@@ -104,6 +186,24 @@ class ExtendedCorrectnessTest(unittest.TestCase):
             self.assertIn("lost", _kinds(r), src)
         # Weekday extractors respect free() (URLs/emails do not leak weekdays).
         self.assertEqual(cf.compare("Смотрите https://ex.ru/пн-пт и текст.", "Смотрите https://ex.ru/пн-пт.")["errors"], [])
+
+    def test_weekday_environment_vs_schedule(self):
+        # R-FACTS: these contexts must not invent or lose weekday 3.
+        for text in WEDNESDAY_ENVIRONMENTS:
+            for before, after in (("", text), (text, "")):
+                with self.subTest(before=before, after=after):
+                    self.assertFalse([e for e in cf.compare(before, after)["errors"] if e["what"] == "дата"])
+        for text in WEDNESDAY_DATES:
+            with self.subTest(text=text):
+                self.assertIn({"kind": "added", "what": "дата", "detail": "среду"}, cf.compare("", text)["errors"])
+
+    def test_multi_occurrence_bindings(self):
+        # R-FACTS: unowned duplicates can move only without stealing an owned occurrence.
+        for before, after, want in BINDING_OCCURRENCES:
+            with self.subTest(before=before, after=after):
+                swaps = tuple(e["detail"].split(" в исходнике", 1)[0] for e in cf.compare(before, after)["errors"]
+                              if e["kind"] == "swap" and e["what"] == "привязка")
+                self.assertEqual(swaps, want)
 
     def test_dates_hedges_and_bounds(self):
         # dd.mm.yyyy carries hedge_before().
@@ -299,7 +399,7 @@ class ExtendedCorrectnessTest(unittest.TestCase):
             )["errors"],
             [],
         )
-        self.assertEqual(cf.compare("\ufe0f\u20e3 500 ₽ 🏴󠁧󠁢󠁥󠁮󠁧󠁿", "500 ₽ 🏴󠁧󠁢󠁥󠁮󠁧󠁿")["errors"], [])
+        self.assertEqual(cf.compare(f"\ufe0f\u20e3 500 ₽ {ENGLAND_FLAG}", f"500 ₽ {ENGLAND_FLAG}")["errors"], [])
 
     def test_appositives_bindings(self):
         r_sw = cf.compare(
@@ -379,8 +479,11 @@ class ExtendedParityAndPerfTest(unittest.TestCase):
             ("| Тариф | Цена | Описание |\n| --- | --- | --- |\n| Базовый | 500 ₽ | Доступ к архиву и базовым урокам |\n| Про | 900 ₽ | Полный доступ ко всем материалам |",
              "| Тариф | Цена | Описание |\n| --- | --- | --- |\n| Базовый | 900 ₽ | Доступ к архиву и базовым урокам |\n| Про | 500 ₽ | Полный доступ ко всем материалам |"),
             ("Вот готовый текст:\r\n\r\nЦена 500 ₽.\r\n\r\nЕсли нужно, могу сократить текст до 100 знаков.", "Цена 500 ₽."),
-            ("\ufe0f\u20e3 500 ₽ 🏴󠁧󠁢󠁥󠁮󠁧󠁿 ::contentReference[oaicite:1]{index=1}", "500 ₽ 🏴󠁧󠁢󠁥󠁮󠁧󠁿"),
+            (f"\ufe0f\u20e3 500 ₽ {ENGLAND_FLAG} ::contentReference[oaicite:1]{{index=1}}", f"500 ₽ {ENGLAND_FLAG}"),
         ]
+        pairs.extend(pair for text in WEDNESDAY_ENVIRONMENTS for pair in (("", text), (text, "")))
+        pairs.extend(("", text) for text in WEDNESDAY_DATES)
+        pairs.extend((before, after) for before, after, _ in BINDING_OCCURRENCES)
         js_data = _run_js_batch(self, pairs)
         for i, ((b, a), got) in enumerate(zip(pairs, js_data["out"])):
             want = cf.compare(b, a)
@@ -401,7 +504,7 @@ class ExtendedParityAndPerfTest(unittest.TestCase):
             "Пришёл Дeниc×2.",
             "Он сказал: «Размер cиcтeмa×2».",
             "Он сказал: «Напиши \\`cиcтeмa\\` сейчас».",
-            "🏳️\ufe0f\U000e0067\U000e0062\U000e007f 500 ₽",
+            "🏳\ufe0f\ufe0f\U000e0067\U000e0062\U000e007f 500 ₽",
         ]
         pairs = []
         for s in samples:

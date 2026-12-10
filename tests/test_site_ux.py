@@ -312,9 +312,9 @@ class SiteBrowserUxTest(unittest.TestCase):
                 self.assertGreater(page.locator("#annotated-text mark.hl-mixed").count(), 0)
                 self.assertGreater(page.locator("#annotated-text mark.hl-invisible").count(), 0)
 
-                # Collapsed all-11 metrics disclosure present with минимум/максимум
+                # All 15 metrics, including the four unscored structural advisories.
                 summary_text = page.locator("#all-metrics summary").text_content()
-                self.assertIn("11", summary_text)
+                self.assertIn("15", summary_text)
                 page.click("#all-metrics summary")
                 all_metrics_text = page.locator("#all-metrics").text_content()
                 self.assertIn("минимум", all_metrics_text)
@@ -391,6 +391,30 @@ class SiteBrowserUxTest(unittest.TestCase):
                 self.assertEqual(errs["console"], [])
                 self.assertEqual(errs["page"], [])
                 self.assertEqual(errs["external"], [])
+            finally:
+                ctx.close()
+
+    def test_check_page_advisories_do_not_offer_jumps_or_count_as_scored(self):
+        # R-LINT-STYLE: a packed sentence has an example but no inline highlight or score.
+        with _SiteServer(SITE) as srv:
+            ctx = self._new_context()
+            try:
+                page = ctx.new_page()
+                page.goto(srv.url("/check/"))
+                text = "В журнал внесли 12 коробок, 23 заявки, 34 письма, 45 актов и 56 накладных."
+                page.fill("#text-input", text)
+                page.click("#check-button")
+                status = page.locator("#form-status").text_content()
+                with self.subTest("summary"):
+                    self.assertIn("признаков не найдено", status)
+                    self.assertIn("фраз: 0, метрик за границей: 0, для сведения: 1", status)
+                with self.subTest("advisory example"):
+                    self.assertEqual(page.locator("#results mark.hl, #results button.example-jump").count(), 0)
+                    example = page.locator("#results span.example-static")
+                    self.assertEqual(example.count(), 1)
+                    self.assertIsNone(example.get_attribute("tabindex"))
+                    self.assertEqual(example.locator("span.example-line").text_content(), "стр. 1")
+                    self.assertEqual(example.locator("span.example-text").text_content(), f"«{text[:60]}»")
             finally:
                 ctx.close()
 

@@ -507,6 +507,7 @@
         [["гб/с", "гб/сек", "гигабайт в секунду", "гигабайта в секунду", "гигабайтов в секунду"], "ГБ/с"],
         [["мб/с", "мб/сек", "мегабайт в секунду", "мегабайта в секунду", "мегабайтов в секунду"], "МБ/с"],
         [["кб/с", "кб/сек", "килобайт в секунду", "килобайта в секунду", "килобайтов в секунду"], "КБ/с"],
+        [["пб", "петабайт", "петабайта", "петабайтов", "pb"], "ПБ"],
         [["тб", "терабайт", "терабайта", "терабайтов", "tb"], "ТБ"],
         [["гб", "гигабайт", "гигабайта", "гигабайтов", "gb"], "ГБ"],
         [["мб", "мегабайт", "мегабайта", "мегабайтов", "mb"], "МБ"],
@@ -679,6 +680,43 @@
         + r`|(?<![а-яё])по[ \t\u00a0]+(средам)(?![а-яё])`
         + r`|(?<![а-яё])(среда)(?=[ \t\u00a0]*(?:,[ \t\u00a0]*\d{1,2}|:[ \t\u00a0]*\d{1,2}[:.]\d{2}))`
         + r`|^[ \t\u00a0]*(?:[*_#>-][ \t\u00a0]*)*(среда)(?=[ \t\u00a0]*:)`, "im");
+    const WED_DATE_CUE_RX = compile(
+        r`[,\s]*(?:\d{1,2}[ \t\u00a0]+(?:${MONTHS})|\d{1,2}\.\d{2})|,[ \t\u00a0]*\d{1,2}`
+        + r`|[ \t\u00a0]+в[ \t\u00a0]+\d{1,2}[:.]\d{2}`, "i");
+    const WED_ENV_NOUN_RX = compile(
+        r`[ \t\u00a0]+(?:разработки|исполнения|обитания|тестирования|эксплуатации|производства|внедрения|`
+        + r`обучения|хранения|передачи|взаимодействия|моделирования|проектирования|управления|контейнеризации|`
+        + r`виртуализации|коммуникации|бизнеса|кластера|контейнера|приложений|данных|знаний)(?!\w)`, "i");
+    const WED_ENV_PREDICATE_RX = compile(
+        r`(?:ориентирован|переориентирован|нацелен|рассчитан|заточен|встраива|встро|погруж|погруз|помещ|помест|`
+        + r`влия|воздейств|повлия)\w*`);
+    const WED_ENV_DEPLOY_RX = compile(
+        r`(?:интегрир|внедр|мигрир|разворачива|разверн|развертыва|выброс|выбрасыва|попада|попаст|попал|`
+        + r`проника|проникн|проник)\w*`);
+    const WED_ENV_TARGET_RX = compile(
+        r`[ \t\u00a0]+(?:[A-Za-z][A-Za-z0-9._+-]*|1[СC]|[А-ЯЁ][A-Za-zА-Яа-яЁё0-9_-]{1,24}`
+        + r`(?:[ \t\u00a0]+\d{2,4})?)(?![\w+-])`);
+    const WED_CLAUSE_BREAKS = new Set('.,;:!?()[]{}«»„“"\n\r—–-');
+
+    function _wed_environment(text, start, end, bare) {
+        if (WED_ENV_NOUN_RX.match(text, end)) return true;
+        if (!bare) return false; // a demonstrative needs an explicit environment noun
+        // At most four words back, without crossing clause punctuation or line breaks.
+        for (let i = 0; i < 4; i += 1) {
+            let pos = start;
+            while (pos > 0 && isspace(char(text, pos - 1)) && !WED_CLAUSE_BREAKS.has(char(text, pos - 1))) pos -= 1;
+            if (pos === start) break;
+            const stop = pos;
+            while (pos > 0 && !isspace(char(text, pos - 1)) && !WED_CLAUSE_BREAKS.has(char(text, pos - 1))) pos -= 1;
+            if (pos === stop) break;
+            const token = _norm(lower(slice(text, pos, stop)));
+            if (WED_ENV_PREDICATE_RX.fullmatch(token)
+                || (WED_ENV_DEPLOY_RX.fullmatch(token) && WED_ENV_TARGET_RX.match(text, end))) return true;
+            start = pos;
+        }
+        return false;
+    }
+
     const WEEKDAY_NUM = {"понедельник": 1, "вторник": 2, "сред": 3, "четверг": 4, "пятниц": 5, "суббот": 6, "воскресень": 7};
     const WEEKDAY_ABBR = {"пн": 1, "вт": 2, "ср": 3, "чт": 4, "пт": 5, "сб": 6, "вс": 7};
     const WEEKDAY_RANGE_RX = compile(r`(?<![а-яё])(пн|вт|ср|чт|пт|сб|вс)\.?[ \t\u00a0]*[-–—][ \t\u00a0]*(пн|вт|ср|чт|пт|сб|вс)\.?(?![а-яё])`, "i");
@@ -1692,6 +1730,11 @@
             const g = [1, 2, 3, 4].find(k => m.group(k) !== null);
             const ws = m.start(g), we = m.end(g);
             if (!seen_wk_pos.has(ws) && free(ws, we)) {
+                if (g === 1 && !WED_DATE_CUE_RX.match(prose_text, we)) {
+                    const modifier = split_space(lower(m.group())).slice(1, -1);
+                    if ((!modifier.length || modifier[0] === "эту" || modifier[0] === "ту")
+                        && _wed_environment(prose_text, m.start(), we, !modifier.length)) continue;
+                }
                 seen_wk_pos.add(ws);
                 facts.items.push(new Fact("date", "день недели 3", m.group(g), sent_of(ws), ws));
             }
@@ -3901,7 +3944,7 @@
         // END_BLOCK_MARKUP_DIFF
 
         // START_BLOCK_BINDINGS
-        const pairs = new Map();
+        const pairs = new Map(), pairs_by_unit = new Map(), owner_groups_b = new Map(), unowned_b = new Map();
         const _WS_MERGE_RX = compile(r`[ \t\u00a0]+`);
         const _TOK_RX = compile(r`[\w-]+`);
         const _GAP_DOT_RX = compile(r`[\s.]*`);
@@ -3983,7 +4026,28 @@
             if (_COORD_VERB_RX.match(_norm(slice(sent, end_rel, Math.min(cb, end_rel + 32))))) return false;
             return true;
         }
-        for (const f of sorted(fb.of("name"), x => x.pos)) {
+        const nums_b = fb.of("number");
+        const non_delta_b = nums_b.filter(n => !_is_comparison_delta(fb, n));
+        const units_by_value = new Map();
+        for (const n of non_delta_b) {
+            const unit = unit_of(n);
+            if (!unit) continue;
+            if (!units_by_value.has(n.value)) units_by_value.set(n.value, new Set());
+            units_by_value.get(n.value).add(unit);
+        }
+        const mixed_units = new Set();
+        for (const [v, units] of units_by_value) if (units.size > 1) mixed_units.add(v);
+        const names_b = fb.of("name");
+        if (mixed_units.size) {
+            // A sentence-initial acronym may be a subject, not a name fact. Trust it for
+            // mixed-unit bindings if the edit independently recognizes it as a name.
+            const typed_sents = new Set(non_delta_b.filter(n => n.unit && mixed_units.has(n.value)).map(n => n.sent));
+            const edit_names = new Set(fa.of("name").map(f => _norm(lower(f.value))));
+            for (const f of fb.of("subject")) {
+                if (typed_sents.has(f.sent) && isupper(f.raw) && edit_names.has(_norm(lower(f.value)))) names_b.push(f);
+            }
+        }
+        for (const f of sorted(names_b, x => x.pos)) {
             const key = stem_key(f.value);
             if (people.length && people[people.length - 1][0] === f.sent && people[people.length - 1][2] < f.pos
                 && _WS_MERGE_RX.fullmatch(slice(before, people[people.length - 1][2], f.pos))) {
@@ -4042,15 +4106,13 @@
             p[1] = have_ids.length === 1 ? difference(persons_map.get(have_ids[0]), unclear) : (have_ids.length ? new Set() : new Set(p[1]));
         }
         people = people.filter(p => p[1].size);
-        const groups = [];
-        const seen_groups = new Set();
+        const groups_by_key = new Map();
         for (const p of people) {
             const fg = sorted(p[1]).join("\0");
-            if (!seen_groups.has(fg)) {
-                seen_groups.add(fg);
-                groups.push(p[1]);
-            }
+            if (!groups_by_key.has(fg)) groups_by_key.set(fg, p[1]);
+            p[1] = groups_by_key.get(fg);
         }
+        const groups = Array.from(groups_by_key.values());
         const people_by_sent = new Map();
         const pstarts_by_sent = new Map();
         const pnext_by_sent = new Map();
@@ -4090,11 +4152,9 @@
         const clauses_b = new Map();
         const cspans_b_cache = new Map();
         if (people_by_sent.size) {
-            for (const n of fb.of("number")) {
+            for (const n of non_delta_b) {
                 if (!sent_owners_b.has(n.sent)) sent_owners_b.set(n.sent, owners_in(n.sent, 0, 2 ** 62, false, 2));
-                const raw_owners = sent_owners_b.get(n.sent);
-                if (!raw_owners.length || _is_comparison_delta(fb, n)) continue;
-                let owners = raw_owners.slice();
+                let owners = sent_owners_b.get(n.sent);
                 if (owners.length > 1 && fb.starts.length) {
                     const s0 = fb.starts[n.sent];
                     if (!clauses_b.has(n.sent)) {
@@ -4134,16 +4194,46 @@
                         if (!owners_in(n.sent, s0 + ca, s0 + cb, false, 1).length) owners = [];
                     }
                 }
+                const unit = unit_of(n);
                 if (owners.length === 1) {
                     if (!pairs.has(n.value)) pairs.set(n.value, new Set());
                     for (const owner of owners[0]) pairs.get(n.value).add(owner);
+                    if (unit && mixed_units.has(n.value)) {
+                        if (!pairs_by_unit.has(n.value)) pairs_by_unit.set(n.value, new Map());
+                        const by_unit = pairs_by_unit.get(n.value);
+                        if (!by_unit.has(unit)) by_unit.set(unit, new Set());
+                        for (const owner of owners[0]) by_unit.get(unit).add(owner);
+                    }
+                    if (!owner_groups_b.has(n.value)) owner_groups_b.set(n.value, new Map());
+                    const og = owner_groups_b.get(n.value);
+                    if (!og.has(owners[0])) og.set(owners[0], new Set());
+                    og.get(owners[0]).add(unit);
+                } else {
+                    if (!unowned_b.has(n.value)) unowned_b.set(n.value, new Counter());
+                    const counts = unowned_b.get(n.value);
+                    counts.set(unit, counts.get(unit) + 1);
                 }
             }
         }
+        const typed_values = new Set();
+        for (const [v, groups_by_unit] of pairs_by_unit) {
+            if (groups_by_unit.size > 1) {
+                const first = groups_by_unit.values().next().value;
+                if (Array.from(groups_by_unit.values()).some(owners => !set_equal(owners, first))) typed_values.add(v);
+            }
+        }
         const all_owners = union(...pairs.values());
-        const owners_by2 = new Map();
+        const owners_by2 = new Map(), mixed_owners_by2 = new Map();
         for (const o of all_owners) {
             for (const bk of _name_keys(o)) append_to(owners_by2, bk, o);
+        }
+        for (const v of mixed_units) if (!pairs.has(v) || !unowned_b.has(v)) mixed_units.delete(v);
+        if (mixed_units.size) {
+            // A different source name can receive a displaced typed amount even if that
+            // name never owned a number in the source.
+            for (const o of union(...groups)) {
+                for (const bk of _name_keys(o)) append_to(mixed_owners_by2, bk, o);
+            }
         }
         const unclear_by2 = new Map();
         for (const k of unclear) {
@@ -4165,7 +4255,7 @@
             }
             return out;
         }
-        function _scan_sent_tokens(sent) {
+        function _scan_sent_tokens(sent, owners_by2) {
             const found = _TOK_RX.finditer(sent).map(m => [m.start(), m.end(), m.group()]);
             const n_tok = found.length;
             if (!n_tok || (!owners_by2.size && !unclear_by2.size)) return [[], [], []];
@@ -4302,11 +4392,13 @@
         }
         const seen_near = new Map();
         function near(facts, n) {
+            const mixed = Boolean(n.unit && mixed_units.has(n.value));
+            const key = n.sent * 2 + Number(mixed);
             if (!seen_near.has(facts)) seen_near.set(facts, new Map());
             const by_sent = seen_near.get(facts);
-            if (!by_sent.has(n.sent)) {
+            if (!by_sent.has(key)) {
                 const sent = n.sent < facts.sentences.length ? facts.sentences[n.sent] : "";
-                const scan = _scan_sent_tokens(sent);
+                const scan = _scan_sent_tokens(sent, mixed && mixed_owners_by2.size ? mixed_owners_by2 : owners_by2);
                 const here = _query_named(scan, 0, len(sent), false);
                 let clauses = null;
                 const here_gidxs = new Set();
@@ -4318,9 +4410,9 @@
                         clauses = [spans.map(([a]) => a), spans.map(([a, b]) => [a, b, _query_named(scan, a, b, true)])];
                     }
                 }
-                by_sent.set(n.sent, [here, clauses]);
+                by_sent.set(key, [here, clauses]);
             }
-            const [here, clauses] = by_sent.get(n.sent);
+            const [here, clauses] = by_sent.get(key);
             if (clauses) {
                 const offset = n.pos - facts.starts[n.sent];
                 const [c_starts, c_list] = clauses;
@@ -4332,31 +4424,79 @@
             return here;
         }
         const swapped_after_pos = new Set();
-        if (all_owners.size >= 2) {
-            const near_b = new Map();
-            for (const n of fb.of("number")) {
+        if (all_owners.size >= 2 || mixed_owners_by2.size) {
+            const near_b = new Map(), near_unit_b = new Map();
+            const value_unit = (v, unit) => `${v}\0${unit}`;
+            for (const n of nums_b) {
+                const here = near(fb, n);
                 if (!near_b.has(n.value)) near_b.set(n.value, new Set());
-                const nb = near_b.get(n.value);
-                for (const owner of near(fb, n)) nb.add(owner);
+                for (const owner of here) near_b.get(n.value).add(owner);
+                const unit = unit_of(n);
+                if (unit && typed_values.has(n.value)) {
+                    const key = value_unit(n.value, unit);
+                    if (!near_unit_b.has(key)) near_unit_b.set(key, new Set());
+                    for (const owner of here) near_unit_b.get(key).add(owner);
+                }
             }
-            for (const nb of near_b.values()) {
-                const extra = new Set();
-                for (const k of nb) {
-                    for (const gidx of (key_to_gidxs.get(k) || [])) {
-                        for (const gk of groups[gidx]) extra.add(gk);
+            for (const buckets of [near_b, near_unit_b]) {
+                for (const nb of buckets.values()) {
+                    const extra = new Set();
+                    for (const k of nb) {
+                        for (const gidx of (key_to_gidxs.get(k) || [])) {
+                            for (const gk of groups[gidx]) extra.add(gk);
+                        }
+                    }
+                    for (const gk of extra) nb.add(gk);
+                }
+            }
+            const candidates = [], seen_owners_a = new Map(), unowned_a = new Counter();
+            for (const n of fa.of("number")) {
+                let want = pairs.get(n.value);
+                if (!want || _is_comparison_delta(fa, n)) continue;
+                const unit = unit_of(n), key = value_unit(n.value, unit);
+                const here = near(fa, n);
+                if (!here.size) {
+                    unowned_a.set(key, unowned_a.get(key) + 1);
+                    continue;
+                }
+                let nearby = near_b.get(n.value);
+                if (unit && typed_values.has(n.value)) {
+                    // When the unit distinguishes owners, a different unit's neighbours do not excuse a swap.
+                    want = pairs_by_unit.get(n.value).get(unit);
+                    if (!want) continue;
+                    nearby = near_unit_b.get(key);
+                }
+                const matched = intersection(here, want);
+                if (unowned_b.has(n.value) && matched.size) {
+                    // An explicit owner key can survive in a mixed list, even with an
+                    // ambiguous name nearby. A different unit cannot stand in for it.
+                    if (!seen_owners_a.has(key)) seen_owners_a.set(key, new Set());
+                    for (const o of matched) seen_owners_a.get(key).add(o);
+                }
+                if (!matched.size && !here.has(someone) && difference(here, nearby).size) {
+                    candidates.push([n, here, want]);
+                }
+            }
+            const kept = new Set();
+            for (const [v, owner_units] of owner_groups_b) {
+                if (unowned_b.has(v) && Array.from(owner_units).every(([og, units]) => Array.from(units).every(unit => {
+                    const seen = seen_owners_a.get(value_unit(v, unit));
+                    return seen && Array.from(og).some(o => seen.has(o));
+                }))) kept.add(v);
+            }
+            for (const [n, here, want] of candidates) {
+                // Retained anonymous mentions already use this budget. Spend only what
+                // remains, once every source owner has kept its typed amounts.
+                const unit = unit_of(n);
+                if (kept.has(n.value)) {
+                    const counts = unowned_b.get(n.value);
+                    if (counts.get(unit) > unowned_a.get(value_unit(n.value, unit))) {
+                        counts.set(unit, counts.get(unit) - 1);
+                        continue;
                     }
                 }
-                for (const gk of extra) nb.add(gk);
-            }
-            for (const n of fa.of("number")) {
-                const want = pairs.get(n.value);
-                if (!want || !want.size || _is_comparison_delta(fa, n)) continue;
-                const here = near(fa, n);
-                if (here.has(someone)) continue;
-                if (difference(here, near_b.get(n.value) || new Set()).size && !intersection(here, want).size) {
-                    swapped_after_pos.add(n.pos);
-                    errors.push({kind: "swap", what: "привязка", detail: `${n.raw} в исходнике относится к «${sorted(want).join("/")}», в правке стоит рядом с «${sorted(here).join("/")}»`});
-                }
+                swapped_after_pos.add(n.pos);
+                errors.push({kind: "swap", what: "привязка", detail: `${n.raw} в исходнике относится к «${sorted(want).join("/")}», в правке стоит рядом с «${sorted(here).join("/")}»`});
             }
         }
         errors.push(..._item_swap_errors(fb, fa, before, after, swapped_after_pos));

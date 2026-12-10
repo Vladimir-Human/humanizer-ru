@@ -11,6 +11,7 @@
  * strip, round, populationStdev: Python str.strip, round (ties to even) and statistics.pstdev
  *     (exact), so values at a limit fall on the same side in both engines.
  * loadRules, lint, render: mirror the Python engine block of lint_style.py line by line.
+ * structuralAdvisories: prose-only metrics, with source examples, never added to the score.
  * annotate: non-overlapping UTF-16 spans of phrase hits, mixed_script subwords and invisible
  *     characters (splitting lower-priority phrases around inner mixed/invisible spans) for safe
  *     DOM highlighting in site/check/index.html.
@@ -493,6 +494,251 @@
         return out;
     }
 
+    // START_BLOCK_PROSE_ADVISORIES
+    const proseRx = (pattern, flags = "u") => new RegExp(translateRulePattern(pattern, ""), flags);
+    const PROSE_LABEL_NUMBER = String.raw`\s+\p{Nd}+(?:[.\s:]|$)`;
+    const PROSE_TABLE_LABEL = String.raw`(?:Таблица|ТАБЛИЦА|Табл\.|ТАБЛ\.)`;
+    const PROSE_MARKDOWN_HEADING = String.raw`#{1,6}\s`;
+    const PROSE_MARKDOWN_HEADING_RX = proseRx("^" + PROSE_MARKDOWN_HEADING);
+    const PROSE_HEADING_RX = proseRx(
+        "^(?:" + PROSE_MARKDOWN_HEADING + String.raw`|(?:Глава|ГЛАВА)\s+\p{Nd}|\p{Nd}+(?:\.\p{Nd}+)+\.?\s+[А-ЯЁA-Z]` +
+        String.raw`|(?:Заключение|ЗАКЛЮЧЕНИЕ|Выводы|ВЫВОДЫ)\b` +
+        "|(?:" + PROSE_TABLE_LABEL + String.raw`|Рис\.|РИС\.|Рисунок|РИСУНОК)` + PROSE_LABEL_NUMBER + ")"
+    );
+    const PROSE_TABLE_HEADING_RX = proseRx("^" + PROSE_TABLE_LABEL + PROSE_LABEL_NUMBER);
+    const PROSE_BIBLIOGRAPHY_RX = proseRx(
+        String.raw`^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$`, "iu");
+    const PROSE_TABLE_TAG_RX = /\[(\/?)TABLE\]/gu;
+    const PROSE_NONPARA_RX = proseRx(String.raw`^(?:>|\||(?:[-*•+]|\p{Nd}+[.)])\s)`);
+    const PROSE_LEAD_QUOTE_RX = proseRx(String.raw`^[\s*«»„“”"‘’']+`);
+    const SERIAL_OPENER_RX = proseRx(
+        String.raw`^(?:(?:на\s+)?(?:перв(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ую|ых|ыми)|(?:втор|трет|четверт|пят|шест)[а-я]*)\s+` +
+        String.raw`(?:этап|модел|сегмент|шаг|подход|уровн|групп|фактор|направлени|причин|` +
+        String.raw`вариант|тип|класс|сценари|блок|пункт|кейс)[а-я]*|во-первых|во-вторых|в-третьих|в-четвертых|в-пятых)\b`
+    );
+    const SECTION_BRIDGE_RX = proseRx(
+        String.raw`\b(?:(?:стоит|целесообразно|необходимо|следует)\s+` +
+        String.raw`(?:рассмотреть|разобрать|проанализировать|изучить)\s+` +
+        String.raw`(?:далее|ниже|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф|пункт))|` +
+        String.raw`посвящен[аоы]?\s+(?:следующ[а-я]+\s+)?(?:глав[ае]|раздел[у]?|параграф[у]?|` +
+        String.raw`вторая\s+глава|третья\s+глава|четвертая\s+глава)|` +
+        String.raw`(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору|сравнению|обзору|описанию|оценке)\b|` +
+        String.raw`рассмотрим\s+(?:далее|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф))|` +
+        String.raw`в\s+(?:следующ[а-я]+|заключительном|итоговом)\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+` +
+        String.raw`(?:мы\s+)?(?:перейдем\s+к\s+[^.\s][^.\n]{0,59}|(?:сформулируем|подведем|рассмотрим|` +
+        String.raw`разберем|проанализируем|изучим|будут\s+рассмотрены)\b))`
+    );
+    const GUILLEMET_RX = /[«»]/gu;
+    const PROSE_PAREN = String.raw`\([^()\n]*\)`;
+    const PROSE_PAREN_RX = new RegExp(PROSE_PAREN, "gu");
+    const BRACKET_CITATION = String.raw`\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*(?:\s*,\s*(?:с|стр|p|pp)\.\s*\p{Nd}+(?:\s*[–—-]\s*\p{Nd}+)?)?\]`;
+    const BRACKET_CITATION_RX = proseRx(BRACKET_CITATION, "giu");
+    const PROSE_SENT_MARK_RX = proseRx(PROSE_PAREN + "|" + BRACKET_CITATION + "|[.!?…]+", "giu");
+    const PROSE_ABBR_RX = new RegExp("(?<![" + W + "])(?:см|рис|табл|стр|тыс|млн|млрд|руб|коп|гг?)$", "u");
+    const PROSE_CONT_RX = /^[\p{Nd}a-zа-яё]/u;
+    const NUMERIC_COLON_RX = /(?<!\p{Nd})\p{Nd}+:\p{Nd}+/gu;
+    const PACKED_NUMBER_RX = proseRx(String.raw`(?:\p{Nd}{1,3}(?:[ \u00a0\u2009\u202f]\p{Nd}{3}(?!\p{Nd}))+|\p{Nd}+)(?:[.,]\p{Nd}+)?(?:\s*%)?`, "gu");
+    const NUMBER_SPACE_RX = new RegExp(S + "+", "gu");
+    const PAREN_CITATION_RX = proseRx(
+        String.raw`^\(\s*(?:[А-ЯЁA-Z][^()\n]{1,40},\s*(?:19|20)\p{Nd}{2}[а-яa-z]?(?:;\s*[^()\n]+)?\s*|` +
+        String.raw`(?:ГОСТ|ФЗ|ISO|ИСО|рис\.|табл\.|см\.)[^()\n]{1,35})\)$`
+    );
+
+    function* proseParagraphs(body, masked) {
+        const lines = body.split("\n");
+        const plain = masked.split("\n");
+        lines.push(""); // flush the last paragraph at EOF
+        let start = null;
+        let tableDepth = 0;
+        let bibliography = false;
+        let breakBefore = true;
+        for (let i = 0; i < lines.length; i += 1) {
+            const line = strip(lines[i]);
+            let tableLine = tableDepth > 0;
+            for (const tag of line.matchAll(PROSE_TABLE_TAG_RX)) {
+                tableLine = true;
+                tableDepth = tag[1] ? Math.max(0, tableDepth - 1) : tableDepth + 1;
+            }
+            if (!tableLine && line && (!bibliography || PROSE_MARKDOWN_HEADING_RX.test(line))) {
+                bibliography = PROSE_BIBLIOGRAPHY_RX.test(line);
+            }
+            const skipped = tableLine || bibliography || PROSE_HEADING_RX.test(line) || PROSE_NONPARA_RX.test(line);
+            if (line && !skipped) {
+                if (start === null) start = i;
+                continue;
+            }
+            if (start !== null) {
+                let following = i;
+                while (following < lines.length && !strip(lines[following])) following += 1;
+                const followingLine = following < lines.length ? strip(lines[following]) : "";
+                let tableCaption = false;
+                if (followingLine.startsWith("[TABLE]") || followingLine.startsWith("|")) {
+                    let before = start - 1;
+                    while (before >= 0 && !strip(lines[before])) before -= 1;
+                    tableCaption = before >= 0 && PROSE_TABLE_HEADING_RX.test(strip(lines[before]));
+                }
+                if (!tableCaption) {
+                    const headingAfter = PROSE_HEADING_RX.test(followingLine);
+                    yield [lines.slice(start, i).join("\n"), plain.slice(start, i).join("\n"), start + 1, breakBefore, headingAfter];
+                }
+                start = null;
+                breakBefore = tableCaption;
+            }
+            if (skipped) breakBefore = true;
+        }
+    }
+
+    function maskGuillemets(text) {
+        const parts = [];
+        let depth = 0;
+        let pos = 0;
+        let start = 0;
+        for (const match of text.matchAll(GUILLEMET_RX)) {
+            if (match[0] === "«") {
+                if (depth === 0) start = match.index;
+                depth += 1;
+            } else if (depth) {
+                depth -= 1;
+                if (depth === 0) {
+                    const end = match.index + match[0].length;
+                    parts.push(text.slice(pos, start), text.slice(start, end).replace(/[^\n]/g, " "));
+                    pos = end;
+                }
+            }
+        }
+        return parts.length ? parts.join("") + text.slice(pos) : text;
+    }
+
+    function* proseSentenceSpans(text) {
+        let start = 0;
+        for (const mark of text.matchAll(PROSE_SENT_MARK_RX)) {
+            const end = mark.index + mark[0].length;
+            if ("([".includes(mark[0][0]) || (end < text.length && !PY_SPACE_SET.has(text.charCodeAt(end)))) continue;
+            if (mark[0] === "." && PROSE_ABBR_RX.test(text.slice(Math.max(0, mark.index - 6), mark.index).toLowerCase())) {
+                let after = end;
+                while (after < text.length && PY_SPACE_SET.has(text.charCodeAt(after))) after += 1;
+                if (PROSE_CONT_RX.test(String.fromCodePoint(text.codePointAt(after) || 0))) continue;
+            }
+            yield [start, end];
+            start = end;
+        }
+        if (start < text.length) yield [start, text.length];
+    }
+
+    function rememberProseExample(examples, raw, line, start = 0, end = raw.length) {
+        if (examples.length < 3) {
+            while (start < end && PY_SPACE_SET.has(raw.charCodeAt(start))) start += 1;
+            examples.push({text: Array.from(strip(raw.slice(start, end)).replace(/\n/g, " ")).slice(0, 60).join(""),
+                           line: line + lineOf(raw, start) - 1});
+        }
+    }
+
+    function proseCodePointMask(masked, source) {
+        // Offsets stay in UTF-16 until slicing. For insert lengths use one blank per source
+        // code point, even when an astral character was replaced by two spaces earlier.
+        if (masked === source) return masked;
+        const parts = [];
+        let pos = 0;
+        for (const match of source.matchAll(/[\u{10000}-\u{10ffff}]/gu)) {
+            const at = match.index;
+            if (masked.slice(at, at + 2) !== "  ") continue;
+            parts.push(masked.slice(pos, at));
+            pos = at + 1;
+        }
+        return parts.length ? parts.join("") + masked.slice(pos) : masked;
+    }
+
+    function isPackedSentence(sentence, source, cfg) {
+        let inserts = 0;
+        const withoutParenCitations = sentence.replace(PROSE_PAREN_RX, (raw, at) => {
+            const insert = proseCodePointMask(raw, source.slice(at, at + raw.length));
+            if (PAREN_CITATION_RX.test(insert)) return " ".repeat(raw.length);
+            if (Array.from(insert).length - 2 >= cfg.min_paren_chars) inserts += 1;
+            return raw;
+        });
+        if (inserts && inserts >= cfg.min_parens) return true;
+        const withoutCitations = withoutParenCitations.replace(BRACKET_CITATION_RX, s => " ".repeat(s.length));
+        const numbers = new Set();
+        for (const match of withoutCitations.matchAll(PACKED_NUMBER_RX)) {
+            numbers.add(match[0].replace(NUMBER_SPACE_RX, "").replace(",", "."));
+            if (numbers.size >= cfg.min_numbers) return true;
+        }
+        return false;
+    }
+
+    function structuralAdvisories(body, bodyNoCodeLinks, quotes, config) {
+        const {serial_openers: serial, section_bridge: bridge, colon_per_paragraph: colon, packed_sentence: packed} = config;
+        if (!(serial || bridge || colon || packed)) return [{}, {}];
+        let run = 0, runs = 0, bridges = 0, colons = 0, paras = 0, packedSentences = 0;
+        let first;
+        const runExamples = [], bridgeExamples = [], manyColons = [], oneColon = [], packedExamples = [];
+        // Retain the multiline guillemet mask in addition to the quote spans from lint().
+        const masked = maskSpans(maskGuillemets(bodyNoCodeLinks), quotes);
+        for (const [raw, prose, line, breakBefore, headingAfter] of proseParagraphs(body, masked)) {
+            if (serial) {
+                if (breakBefore) run = 0;
+                const opener = raw.replace(PROSE_LEAD_QUOTE_RX, "").toLowerCase().replace(/ё/g, "е");
+                if (SERIAL_OPENER_RX.test(opener) && (raw.match(WORD_RX) || []).length >= 10) {
+                    if (run === 0) first = [raw, line];
+                    run += 1;
+                    if (run === serial.min_run) {
+                        runs += 1;
+                        rememberProseExample(runExamples, ...first);
+                    }
+                } else {
+                    run = 0;
+                }
+            }
+            if (colon && (prose.match(WORD_RX) || []).length >= 10) {
+                paras += 1;
+                const withoutRatios = prose.replace(NUMERIC_COLON_RX, s => " ".repeat(s.length));
+                const n = (withoutRatios.match(/:/g) || []).length - (strip(withoutRatios).endsWith(":") ? 1 : 0);
+                colons += n;
+                if (n) rememberProseExample(n >= 2 ? manyColons : oneColon, raw, line);
+            }
+            if (bridge || packed) {
+                let final = null;
+                for (const [start, end] of proseSentenceSpans(prose)) {
+                    const sentence = prose.slice(start, end);
+                    const source = raw.slice(start, end);
+                    if (packed && isPackedSentence(sentence, source, packed)) {
+                        packedSentences += 1;
+                        rememberProseExample(packedExamples, raw, line, start, end);
+                    }
+                    if (bridge && source.search(WORD_RX) !== -1) final = [start, end];
+                }
+                if (final !== null) {
+                    const [start, end] = final;
+                    const sentence = prose.slice(start, end);
+                    if (SECTION_BRIDGE_RX.test(sentence.toLowerCase().replace(/ё/g, "е")) &&
+                        (headingAfter || (sentence.match(WORD_RX) || []).length <= 25)) {
+                        bridges += 1;
+                        rememberProseExample(bridgeExamples, raw, line, start, end);
+                    }
+                }
+            }
+        }
+        const vals = {}, examples = {};
+        if (serial) {
+            vals.serial_openers = runs;
+            examples.serial_openers = runExamples;
+        }
+        if (bridge) {
+            vals.section_bridge = bridges;
+            examples.section_bridge = bridgeExamples;
+        }
+        if (colon) {
+            vals.colon_per_paragraph = paras >= colon.min_paragraphs ? colons / paras : null;
+            examples.colon_per_paragraph = manyColons.concat(oneColon).slice(0, 3);
+        }
+        if (packed) {
+            vals.packed_sentence = packedSentences;
+            examples.packed_sentence = packedExamples;
+        }
+        return [vals, examples];
+    }
+    // END_BLOCK_PROSE_ADVISORIES
+
     function countDashes(text) {
         let total = 0;
         for (const m of findAll(text, DASH_RX)) {
@@ -772,6 +1018,8 @@
             mixed_script: mixedFound.length,
             invisible: invisible
         };
+        const [advisoryVals, advisoryExamples] = structuralAdvisories(body, bodyNoCodeLinks, quotes, m);
+        Object.assign(vals, advisoryVals);
         const metrics = {};
         let overCount = 0;
         for (const [key, value] of Object.entries(vals)) {
@@ -788,6 +1036,9 @@
                 entry.examples = mixedFound.slice(0, 3).map(mm => ({
                     text: Array.from(mm[0]).slice(0, 60).join(""), line: lineOf(body, mm.index)
                 }));
+            }
+            if (advisoryExamples[key]?.length && (key !== "colon_per_paragraph" || over)) {
+                entry.examples = advisoryExamples[key];
             }
             metrics[key] = entry;
         }
