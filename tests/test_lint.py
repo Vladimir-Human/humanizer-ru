@@ -4,7 +4,8 @@
 # PURPOSE: Tests of the style linter and browser studio engine (R-LINT-STYLE, R-RULES-EVIDENCE,
 #          R-DETECTOR-RISK, R-PASTE): every phrase rule fires on its sign and stays silent on its
 #          near miss; quotes and code blocks are skipped; mixed-script homoglyphs, paragraph
-#          burstiness, nominalization chains and invisible watermarks are measured accurately;
+#          burstiness, nominalization chains, structural prose advisories and invisible watermarks
+#          are measured accurately;
 #          rules.json is portable to JavaScript, site/check/engine.js gives the exact same report
 #          as lint_style.py, and RuSlop.cleanPaste matches clean_paste.clean byte-for-byte.
 # SCOPE: stdlib unittest; node is optional locally and present on the CI runner.
@@ -45,6 +46,19 @@ def _rules():
     return lint_style.load_rules()
 
 
+def _public_corpus_paths():
+    corpus = ROOT / "eval" / "corpus"
+    texts = corpus / "texts"
+    if not texts.exists():
+        return []
+    # R-HOLDOUT: the index also covers legacy holdout4 IDs without the h4_ prefix.
+    rows = json.loads((corpus / "index.json").read_text(encoding="utf-8"))
+    allowed = {r["id"] for r in rows if r["set"] not in ("holdout4", "holdout5")
+               and r["kind"] not in ("human", "trap")}
+    return sorted(p for p in texts.glob("*.txt")
+                  if not p.name.startswith(("h4_", "h5_")) and p.stem in allowed)
+
+
 # rule id -> (text with the sign, near miss without it); signs from the SKILL.md table + R-RULES-EVIDENCE.
 CASES = {
     "chat_wrapper": ("Конечно! Вот текст поста:\n\nОткрылись.", "Конечно, мы придём в субботу."),
@@ -80,6 +94,136 @@ CASES = {
 MIXED = ("Конечно! Вот вариант текста:\r\n\r\n## Наш Сервис\r\n\r\n**Важно:** сервис — это не просто инструмент, "
          "а помощник 🚀. Он быстрый, удобный и надёжный.\r\n\r\n```\r\nВажно отметить — код не проверяется\r\n```\r\n\r\n"
          "Кроме того, «важно отметить» в кавычках не считается\u200b.\r\n\r\nНадеюсь, это поможет! ✅")
+
+
+ORDINAL_PARAS = (
+    "«Первая модель» хранит итог замера в памяти до конца рабочей смены.",
+    "Вторая модель сверяет записи в журнале с отметками на крышке коробки.",
+    "ТРЕТИЙ ВАРИАНТ подходит для склада с одним окном приёма груза.",
+    "На четвёртом этапе мастер закрывает журнал и относит папку в архив.",
+)
+ENUMERATION_PARAS = (
+    "Во-первых, нужно протереть стекло над дверью и проверить крепление рамы.",
+    "Во-вторых, раму снимают с петель перед тем, как менять треснувшее стекло.",
+    "В-четвёртых, рабочие убирают осколки в ящик у закрытой двери мастерской.",
+)
+PLAIN_PARA = "Кладовщик отнёс ключи в сторожку и оставил ведомость для следующей смены."
+BRIDGE = "Перейдём к рассмотрению графика поставок."
+LONG_BRIDGE = (
+    "Эту схему следует проанализировать в следующей главе вместе с журналом работ подрядчика и с ведомостью "
+    "выдачи ключей для двух бригад, которые вернулись со стройки до наступления темноты."
+)
+COLON_PARAS = (
+    "Журнал лежал у входа: мастер вписал в него время начала смены.",
+    "Срок не сдвинули: бригада вышла утром, как и договаривались: ключ уже ждал её у двери.",
+    "Дом стоял на углу: из окна можно было видеть ворота и двор.",
+    PLAIN_PARA,
+)
+PACKED_NUMBERS = "В ведомость внесли 66\u202f000 рублей, 371 тыс. рублей, 1,5 процента, 24 дня и 5 писем."
+PACKED_PARENS = "Склад открыли (после проверки дверного замка) и закрыли (после пересчёта коробок у окна)."
+CASE_PARAS = tuple(f"{ordinal} кейс описывает проверку журнала замеров перед концом рабочей смены."
+                   for ordinal in ("Первый", "Второй", "Третий"))
+CAPTION = "Ключевые индикаторы работы склада: 11 смен, 12 заявок, 13 коробок, 14 писем и 15 минут."
+CAPTIONS = (
+    ("tagged table caption", f"Таблица 1\n\n{CAPTION}\n\n[TABLE]\nДанные таблицы\n[/TABLE]"),
+    ("pipe table caption", f"Табл. 2\n{CAPTION}\n  | Мера | Итог |"),
+    ("table title on the label line", f"Таблица 3: {CAPTION}"),
+    ("figure caption", f"Рис. 1. {CAPTION}"),
+    ("unabbreviated figure label", f"Рисунок 2 {CAPTION}"),
+)
+QUOTED_CAPTIONS = tuple((f"quote style {left}{right}", f"{PLAIN_PARA} На двери висит записка {left}{CAPTION}{right}.")
+                        for left, right in ("«»", "„“", "„”", "“”", '""'))
+
+# R-LINT-STYLE: both engines run every case. The 'positive' case for each metric has no scored hits.
+ADVISORY_CASES = {
+    "serial_openers": [
+        ("positive", "\r\n\r\n".join((*ORDINAL_PARAS, "### Ремонт", *ENUMERATION_PARAS)),
+         2.0, [(ORDINAL_PARAS[0], 1), (ENUMERATION_PARAS[0], 11)]),
+        ("ordinal cases", "\n\n".join(CASE_PARAS), 1.0, [(CASE_PARAS[0], 1)]),
+        ("primary, not ordinal", "\n\n".join(
+            f"{lead} помогает мастеру сверить итог замера с отметкой на крышке коробки."
+            for lead in ("Первичная модель", "Первичный анализ", "Первичный обзор")), 0.0, []),
+        *[(f"{lead} breaks the run", "\n\n".join((
+            f"{lead} помогает мастеру сверить итог замера с отметкой на крышке коробки.",
+            *ORDINAL_PARAS[1:3])), 0.0, []) for lead in ("Первичная модель", "Первичный уровень")],
+        ("two models", "\n\n".join(ORDINAL_PARAS[:2]), 0.0, []),
+        ("numbered list", "\n".join(f"{i}. {p}" for i, p in enumerate(ORDINAL_PARAS, 1)), 0.0, []),
+        *[(label, "\n\n".join((*ORDINAL_PARAS[:2], barrier, ORDINAL_PARAS[2])), 0.0, [])
+          for label, barrier in (
+              ("heading breaks run", "## Ремонт"),
+              ("pipe table breaks run", "  | Мера | Итог |"),
+              ("marked table breaks run", "[TABLE]\nРазмер, мера и вес\n[/TABLE]"),
+              ("list breaks run", "  • Стекло"),
+              ("non-opener breaks run", PLAIN_PARA),
+              ("short opener breaks run", "Третья модель легче."),
+          )],
+    ],
+    "section_bridge": [
+        ("positive", f"{PLAIN_PARA}\n{BRIDGE}\n\n{LONG_BRIDGE}\n2.1 График поставок\n{PLAIN_PARA}",
+         2.0, [(BRIDGE, 2), (LONG_BRIDGE, 4)]),
+        ("passive or imperative announcement", "Расчёту посвящена следующая глава.\n\nРассмотрим далее.",
+         2.0, [("Расчёту посвящена следующая глава.", 1), ("Рассмотрим далее.", 3)]),
+        *[(label, sentence, 1.0, [(sentence, 1)]) for label, sentence in (
+            ("fronted section", "В следующем разделе рассмотрим сроки проверки."),
+            ("fronted section with we", "В следующей главе мы разберём даты поставок."),
+            ("fronted section with passive verb", "В следующем параграфе будут рассмотрены итоги замеров."),
+            ("verb before subsection", "Эти параметры следует изучить в следующем пункте."),
+        )],
+        ("verb before shift", "Эти параметры следует изучить в следующую смену.", 0.0, []),
+        ("fronted shift", "В следующую смену мы изучим эти параметры.", 0.0, []),
+        *[(f"long before {heading}", f"{LONG_BRIDGE}\n\n{heading}\n{PLAIN_PARA}", 1.0, [(LONG_BRIDGE, 1)])
+          for heading in ("# График", "Глава 2", "Заключение", "Выводы")],
+        ("long without heading", f"{LONG_BRIDGE}\n\n{PLAIN_PARA}", 0.0, []),
+        ("not the final sentence", f"{BRIDGE} {PLAIN_PARA}", 0.0, []),
+        ("quoted final sentence", f"{BRIDGE} «{PLAIN_PARA}»", 0.0, []),
+        ("internal references", "Описания работ см. на рисунке 1; подробнее см. табл. 2.\n## Чертёж", 0.0, []),
+        ("nested quote", f"Мастер записал: «В журнале сказано: «{BRIDGE}»».\n## График", 0.0, []),
+        ("multiline quote", f"Мастер записал: «Текст записки.\n\n{BRIDGE}».", 0.0, []),
+    ],
+    "colon_per_paragraph": [
+        ("positive", "\n\n".join(COLON_PARAS), 1.0,
+         [(COLON_PARAS[1], 3), (COLON_PARAS[0], 1), (COLON_PARAS[2], 5)]),
+        ("not enough prose", "\n\n".join((*COLON_PARAS[:3], f"| {COLON_PARAS[2]} |", "Мало слов: здесь.")), None, []),
+        ("under the limit", "\n\n".join((*COLON_PARAS[:2], PLAIN_PARA, PLAIN_PARA)), 0.75, []),
+        ("exactly at the limit", "\n\n".join([COLON_PARAS[0]] * 17 + [PLAIN_PARA] * 3), 0.85, []),
+        *[(label, "\n\n".join([PLAIN_PARA] * 3 + [text]), None, []) for label, text in CAPTIONS],
+        *[(label, "\n\n".join([PLAIN_PARA] * 3 + [text]), 0.0, []) for label, text in QUOTED_CAPTIONS],
+        ("times, ratios, links, quotes and list lead-in", "\n\n".join((
+            "Мастер записал время встречи 12:30 в журнале рядом с номером старой заявки.",
+            "На двери висел чертёж с экраном 16:9 и эскиз в масштабе 1:100.",
+            "Сменный мастер сверил адрес https://example.com с записью в журнале возле старой входной двери.",
+            "Папку сложили в шкаф, а на входе осталась записка «Ключи: в ящике».",
+            "Мастер вписал в журнал имена людей, которые пришли за ключами. Список:\n- Маша\n- Федя",
+        )), 0.0, []),
+    ],
+    "packed_sentence": [
+        ("positive", f"Мастер сверил журнал.\n{PACKED_NUMBERS}\n\n{PACKED_PARENS}",
+         2.0, [(PACKED_NUMBERS, 2), (PACKED_PARENS, 4)]),
+        ("wrapped sentence", "В карточке отметили 1, 2 и 3,\nа после звонка ещё 4 и 5.",
+         1.0, [("В карточке отметили 1, 2 и 3, а после звонка ещё 4 и 5.", 1)]),
+        ("decimals and thousands", "Мастер внёс 66 000 рублей, 371 тыс. рублей, 1,5 процента и 2.75 метра.", 0.0, []),
+        ("numbers must be distinct", "В отчёте записали 9, 9, 9 и 9, а также 1,5 и 1.5 и ещё 7 % и 7%.", 0.0, []),
+        ("do not pool between sentences", "Мастер записал 1, 2 и 3. Сторож добавил в журнал 4 и 5.", 0.0, []),
+        ("author-year and standard citations", "Данные сверили (Иванов и Сидоров, 2001) по журналу (ГОСТ Р ИСО 9001–2015).", 0.0, []),
+        ("bracketed citations", "Мастер опечатал 6 коробок перед уходом [1; 2; 3; 4; 5].", 0.0, []),
+        ("bracketed citation ranges", "Мастер опечатал 6 коробок [1, 2–3; 8—17; 20-21].", 0.0, []),
+        *[(label, text, 0.0, []) for label, text in CAPTIONS + QUOTED_CAPTIONS],
+        ("not a caption without a following table", f"Таблица 1\n\n{CAPTION}\n\n{PLAIN_PARA}", 1.0, [(CAPTION, 3)]),
+        ("only the first paragraph after a table label can be a caption",
+         f"Таблица 1\n\n{PLAIN_PARA}\n\n{CAPTION}\n[TABLE]\n[/TABLE]", 1.0, [(CAPTION, 5)]),
+        ("one long insert and one short", "Склад закрыли (после проверки дверного замка) и опечатали (в срок).", 0.0, []),
+        ("astral quote does not inflate insert length", "Склад закрыли (после проверки дверного замка) и оставили карточку "
+         f"(«{'𝄞' * 12}»).", 0.0, []),
+        ("examples are capped", "\n\n".join([PACKED_PARENS] * 4),
+         4.0, [(PACKED_PARENS, line) for line in (1, 3, 5)]),
+        ("quotes and inline code", f"Секретарь оставил запись «{PACKED_NUMBERS}» и код `100, 101, 102, 103, 104`.", 0.0, []),
+        ("skip non-prose", f"[TABLE]\n{PACKED_NUMBERS}\n[/TABLE]\n | {PACKED_PARENS} |\n"
+         f"- {PACKED_NUMBERS}\n~~~\n{PACKED_PARENS}\n~~~\n# Список литературы\n{PACKED_NUMBERS}\n"
+         f"## Примечания\n{PACKED_PARENS}", 0.0, []),
+        ("resume after bibliography at top-level heading", f"## Библиография\n{PACKED_PARENS}\n"
+         f"## Примечания\n{PACKED_NUMBERS}\n# Приложение\n{PACKED_NUMBERS}", 1.0, [(PACKED_NUMBERS, 6)]),
+    ],
+}
 
 
 def ids(text):
@@ -359,6 +503,33 @@ class MetricsTest(unittest.TestCase):
         self.assertIn("(максимум 6)", lint_style.render(lint_style.lint("Мы — команда. Цель — рост. Путь — долгий. Итог — успех.", rules)))
 
 
+class StructuralAdvisoriesTest(unittest.TestCase):
+    def test_prose_advisories_are_located_and_never_scored(self):
+        rules = _rules()
+        for key, cases in ADVISORY_CASES.items():
+            limit = 0.85 if key == "colon_per_paragraph" else 0
+            for label, text, value, examples in cases:
+                with self.subTest(metric=key, case=label):
+                    rep = lint_style.lint(text, rules)
+                    self.assertIn(key, rep["metrics"])
+                    metric = rep["metrics"][key]
+                    self.assertEqual(metric["value"], value)
+                    self.assertEqual(metric["over"], value is not None and value > limit)
+                    self.assertEqual((metric["bound"], metric["limit"]), ("max", limit))
+                    self.assertIs(metric["scored"], False)
+                    if examples:
+                        self.assertEqual(metric["examples"], [
+                            {"text": snippet[:60], "line": line} for snippet, line in examples
+                        ])
+                    else:
+                        self.assertNotIn("examples", metric)
+                    if label == "positive":
+                        self.assertEqual(rep["score"], 0.0)
+                        self.assertEqual(rep["level"], "нет")
+                        row, = [ln for ln in lint_style.render(rep).splitlines() if metric["name"] in ln]
+                        self.assertTrue(row.endswith("Для сведения: в балл не входит."))
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, *args, text=None):
         return subprocess.run([sys.executable, str(SCRIPTS / "lint_style.py"), *args], input=text,
@@ -381,6 +552,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(json.loads(res.stdout)["hits"][0]["id"], "empty_opener")
         self.assertEqual(self.run_cli("-", "--max-score", "1", text="Важно отметить, что всё готово.").returncode, 1)
         self.assertEqual(self.run_cli(str(ROOT / "нет-такого-файла.txt")).returncode, 2)
+
+    def test_advisory_does_not_fail_max_score_zero(self):
+        res = self.run_cli("-", "--max-score", "0", "--json", text=PACKED_NUMBERS)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rep = json.loads(res.stdout)
+        self.assertEqual((rep["score"], rep["level"]), (0.0, "нет"))
+        self.assertTrue(rep["metrics"]["packed_sentence"]["over"])
 
     def test_cli_hardening_rules_encoding_help_and_bom(self):
         import contextlib
@@ -416,6 +594,36 @@ class JsParityTest(unittest.TestCase):
                 self.fail("REQUIRE_NODE=1 is set but node was not found in PATH")
             self.skipTest("node missing")
         return node
+
+    def test_toc_bibliography_entries_do_not_hide_prose_advisories(self):
+        node = self._require_node()
+        # R-LINT-STYLE: only the standalone heading ends prose, not a TOC entry or prose prefix.
+        entries = (
+            "Список использованных источников\t19",
+            "Список литературы 25",
+            "Список литературы ... 19",
+            "Литература для дополнительного чтения",
+        )
+        # This unnumbered reference would also trigger packed_sentence if it were scanned as prose.
+        bibliography = (
+            "Список использованных источников\n"
+            "Архив кафедры. Фонд 7, опись 14, дело 26, листы 31 и 35.\n"
+            "Сборник статей за 2024 год."
+        )
+        texts = [f"{entry}\n\n{PACKED_NUMBERS}\n\n{bibliography}" for entry in entries]
+        res = subprocess.run([node, str(SITE / "cli.js"), str(SITE / "rules.json")],
+                             input=json.dumps(texts), capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        js_reports = json.loads(res.stdout)
+        self.assertEqual(len(js_reports), len(texts))
+        rules = _rules()
+        for entry, text, js_report in zip(entries, texts, js_reports):
+            with self.subTest(entry=entry):
+                metric = lint_style.lint(text, rules)["metrics"]["packed_sentence"]
+                self.assertEqual(js_report["metrics"]["packed_sentence"], metric)
+                self.assertEqual(metric["value"], 1.0)
+                self.assertTrue(metric["over"])
+                self.assertEqual(metric["examples"], [{"text": PACKED_NUMBERS[:60], "line": 3}])
 
     def test_engine_js_gives_the_same_report(self):
         node = self._require_node()
@@ -453,9 +661,8 @@ class JsParityTest(unittest.TestCase):
             'Он сказал: "Эксперимент "сухой" иммерсии (в данном эксперименте)". Он сказал "да", важно отметить, что она сказала "нет".',
             "  - пункт 1\n> - пункт 2\n> ## Заголовок\n| А | Б |\n|---|---|\n| В | Г |",
         ]
-        corpus_dir = ROOT / "eval" / "corpus" / "texts"
-        if corpus_dir.exists():
-            texts += [p.read_text(encoding="utf-8") for p in sorted(corpus_dir.glob("*.txt"))[::5]]
+        texts += [text for cases in ADVISORY_CASES.values() for _, text, _, _ in cases]
+        texts += [p.read_text(encoding="utf-8") for p in _public_corpus_paths()[::5]]
         script = (
             'const fs = require("node:fs");'
             'const engine = require(process.argv[1]);'
@@ -463,21 +670,24 @@ class JsParityTest(unittest.TestCase):
             'const texts = JSON.parse(fs.readFileSync(0, "utf8"));'
             'process.stdout.write(JSON.stringify(texts.map(t => ({rep: engine.lint(t, rules), txt: engine.render(engine.lint(t, rules)), spans: engine.annotate(t, rules)}))));'
         )
-        res = subprocess.run([node, "-e", script, str(SITE / "engine.js"), str(SCRIPTS / "rules.json")],
+        res = subprocess.run([node, "-e", script, str(SITE / "engine.js"), str(SITE / "rules.json")],
                              input=json.dumps(texts), capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(res.returncode, 0, res.stderr)
         js = json.loads(res.stdout)
         self.assertEqual(len(js), len(texts))
-        for text, item in zip(texts, js):
+        for i, (text, item) in enumerate(zip(texts, js)):
             got, got_txt, spans = item["rep"], item["txt"], item["spans"]
             want = lint_style.lint(text, rules)
             want_txt = lint_style.render(want)
-            with self.subTest(text=text[:40]):
+            with self.subTest(idx=i):
                 self.assertEqual(got["hits"], want["hits"])
                 self.assertEqual((got["chars"], got["words"], got["level"]), (want["chars"], want["words"], want["level"]))
                 self.assertAlmostEqual(got["score"], want["score"], places=2)
                 self.assertEqual(got_txt, want_txt)
                 for key, m in want["metrics"].items():
+                    if key in ADVISORY_CASES:
+                        self.assertEqual(got["metrics"][key], m, key)
+                        continue
                     self.assertEqual(got["metrics"][key]["over"], m["over"], key)
                     self.assertEqual(got["metrics"][key].get("examples"), m.get("examples"), key)
                     if m["value"] is None:
@@ -577,9 +787,7 @@ class JsParityTest(unittest.TestCase):
             "См. https://example.org/citeturn0search1/report и [Новaя cиcтeмa](./cайт.md) плюс `r = /\u2062/g`.",
             "```js\nconst\u200b strip = /\u2062/g;\nconst label = `a\u2062b`;\n```\n",
         ]
-        corpus_dir = ROOT / "eval" / "corpus" / "texts"
-        if corpus_dir.exists():
-            samples += [p.read_text(encoding="utf-8") for p in sorted(corpus_dir.glob("*.txt"))]
+        samples += [p.read_text(encoding="utf-8") for p in _public_corpus_paths()]
         script = (
             'const fs = require("node:fs");'
             'const engine = require(process.argv[1]);'
@@ -590,10 +798,10 @@ class JsParityTest(unittest.TestCase):
                              input=json.dumps(samples), capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(res.returncode, 0, res.stderr)
         got_list = json.loads(res.stdout)
-        for sample, item in zip(samples, got_list):
+        for i, (sample, item) in enumerate(zip(samples, got_list)):
             got, got2 = item["r"], item["r2"]
             want_text, want_counts = clean_paste.clean(sample)
-            with self.subTest(sample=sample[:45]):
+            with self.subTest(idx=i):
                 self.assertEqual(got["text"], want_text)
                 self.assertEqual(got["counts"], want_counts)
                 self.assertEqual(got2["text"], want_text)

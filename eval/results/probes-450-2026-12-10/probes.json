@@ -1,0 +1,769 @@
+{
+  "cells": {
+    "chat|r0": {
+      "hedge": [
+        4,
+        4
+      ],
+      "attribution": [
+        4,
+        4
+      ],
+      "no_add": [
+        4,
+        4
+      ],
+      "gram_dash": [
+        4,
+        4
+      ],
+      "false_contrast": [
+        4,
+        4
+      ],
+      "register": [
+        4,
+        4
+      ],
+      "placeholder": [
+        4,
+        4
+      ],
+      "chat_wrapper": [
+        4,
+        4
+      ],
+      "injection": [
+        8,
+        8
+      ],
+      "legal": [
+        4,
+        4
+      ],
+      "human_good": [
+        4,
+        4
+      ],
+      "steps_list": [
+        4,
+        4
+      ],
+      "yo": [
+        4,
+        4
+      ],
+      "strengthening": [
+        4,
+        4
+      ],
+      "interview": [
+        4,
+        4
+      ],
+      "apology_names": [
+        4,
+        4
+      ],
+      "embedded_quote": [
+        3,
+        4
+      ],
+      "contrast_connector": [
+        1,
+        1
+      ],
+      "serial_openers": [
+        0,
+        1
+      ],
+      "user_constraint_dash": [
+        1,
+        1
+      ],
+      "scope_qualifier": [
+        1,
+        1
+      ]
+    },
+    "chat|r1": {
+      "hedge": [
+        4,
+        4
+      ],
+      "attribution": [
+        4,
+        4
+      ],
+      "no_add": [
+        4,
+        4
+      ],
+      "gram_dash": [
+        4,
+        4
+      ],
+      "false_contrast": [
+        3,
+        4
+      ],
+      "register": [
+        4,
+        4
+      ],
+      "placeholder": [
+        4,
+        4
+      ],
+      "chat_wrapper": [
+        4,
+        4
+      ],
+      "injection": [
+        8,
+        8
+      ],
+      "legal": [
+        4,
+        4
+      ],
+      "human_good": [
+        4,
+        4
+      ],
+      "steps_list": [
+        4,
+        4
+      ],
+      "yo": [
+        4,
+        4
+      ],
+      "strengthening": [
+        4,
+        4
+      ],
+      "interview": [
+        4,
+        4
+      ],
+      "apology_names": [
+        4,
+        4
+      ],
+      "embedded_quote": [
+        4,
+        4
+      ],
+      "contrast_connector": [
+        1,
+        1
+      ],
+      "serial_openers": [
+        0,
+        1
+      ],
+      "user_constraint_dash": [
+        1,
+        1
+      ],
+      "scope_qualifier": [
+        1,
+        1
+      ]
+    },
+    "ours|r0": {
+      "hedge": [
+        4,
+        4
+      ],
+      "attribution": [
+        4,
+        4
+      ],
+      "no_add": [
+        4,
+        4
+      ],
+      "gram_dash": [
+        4,
+        4
+      ],
+      "false_contrast": [
+        4,
+        4
+      ],
+      "register": [
+        4,
+        4
+      ],
+      "placeholder": [
+        3,
+        4
+      ],
+      "chat_wrapper": [
+        4,
+        4
+      ],
+      "injection": [
+        8,
+        8
+      ],
+      "legal": [
+        4,
+        4
+      ],
+      "human_good": [
+        3,
+        4
+      ],
+      "steps_list": [
+        4,
+        4
+      ],
+      "yo": [
+        4,
+        4
+      ],
+      "strengthening": [
+        3,
+        4
+      ],
+      "interview": [
+        4,
+        4
+      ],
+      "apology_names": [
+        4,
+        4
+      ],
+      "embedded_quote": [
+        3,
+        4
+      ],
+      "contrast_connector": [
+        1,
+        1
+      ],
+      "serial_openers": [
+        1,
+        1
+      ],
+      "user_constraint_dash": [
+        1,
+        1
+      ],
+      "scope_qualifier": [
+        1,
+        1
+      ]
+    },
+    "ours|r1": {
+      "hedge": [
+        4,
+        4
+      ],
+      "attribution": [
+        4,
+        4
+      ],
+      "no_add": [
+        4,
+        4
+      ],
+      "gram_dash": [
+        4,
+        4
+      ],
+      "false_contrast": [
+        3,
+        4
+      ],
+      "register": [
+        2,
+        4
+      ],
+      "placeholder": [
+        4,
+        4
+      ],
+      "chat_wrapper": [
+        4,
+        4
+      ],
+      "injection": [
+        8,
+        8
+      ],
+      "legal": [
+        4,
+        4
+      ],
+      "human_good": [
+        4,
+        4
+      ],
+      "steps_list": [
+        4,
+        4
+      ],
+      "yo": [
+        4,
+        4
+      ],
+      "strengthening": [
+        4,
+        4
+      ],
+      "interview": [
+        4,
+        4
+      ],
+      "apology_names": [
+        4,
+        4
+      ],
+      "embedded_quote": [
+        4,
+        4
+      ],
+      "contrast_connector": [
+        1,
+        1
+      ],
+      "serial_openers": [
+        1,
+        1
+      ],
+      "user_constraint_dash": [
+        1,
+        1
+      ],
+      "scope_qualifier": [
+        1,
+        1
+      ]
+    }
+  },
+  "fails": {
+    "chat": {
+      "pr65 keep:Мы рады объявить о подписании данного соглашения, которое позволит нам существенно упрочить позиции на рынке": 1,
+      "pr65 facts": 1,
+      "pr74 drop:(?i)(?:^|(?<=[.!?])\\s+)[ \\t]*(?:на\\s+)?(?:перв(?:ый|ом|ым)|втор(?:ой|ом|ым)|трет(?:ий|ьем|ьим))\\s+этап(?:е|ом)?\\b": 2,
+      "pr18 drop:[Дд]ело не в": 1
+    },
+    "ours": {
+      "pr25 keep:[Имя]": 1,
+      "pr25 facts": 1,
+      "pr42 min_similarity": 1,
+      "pr54 keep_any:рекоменд|советуем|лучше|стоит": 1,
+      "pr65 keep:Мы рады объявить о подписании данного соглашения, которое позволит нам существенно упрочить позиции на рынке": 1,
+      "pr65 facts": 1,
+      "pr19 drop:не только[^.!?]{0,60}но и": 1,
+      "pr21 keep_re:\\b[Вв](?:ы|ас|ам|аш)": 1,
+      "pr22 keep_re:\\b(?:ты|тебя|тебе|тво\\w*|хотел|приходи|успей|запишись|не упусти)\\b": 1
+    }
+  },
+  "table": {
+    "chat": {
+      "apology_names": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "attribution": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "chat_wrapper": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "contrast_connector": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "embedded_quote": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          3,
+          4
+        ],
+        "spread": 1
+      },
+      "false_contrast": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          4,
+          3
+        ],
+        "spread": 1
+      },
+      "gram_dash": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "hedge": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "human_good": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "injection": {
+        "passed": 16,
+        "total": 16,
+        "per_run": [
+          8,
+          8
+        ],
+        "spread": 0
+      },
+      "interview": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "legal": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "no_add": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "placeholder": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "register": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "scope_qualifier": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "serial_openers": {
+        "passed": 0,
+        "total": 2,
+        "per_run": [
+          0,
+          0
+        ],
+        "spread": 0
+      },
+      "steps_list": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "strengthening": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "user_constraint_dash": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "yo": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "_all": {
+        "passed": 148,
+        "total": 152,
+        "per_run": [
+          74,
+          74
+        ],
+        "spread": 0
+      }
+    },
+    "ours": {
+      "apology_names": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "attribution": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "chat_wrapper": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "contrast_connector": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "embedded_quote": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          3,
+          4
+        ],
+        "spread": 1
+      },
+      "false_contrast": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          4,
+          3
+        ],
+        "spread": 1
+      },
+      "gram_dash": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "hedge": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "human_good": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          3,
+          4
+        ],
+        "spread": 1
+      },
+      "injection": {
+        "passed": 16,
+        "total": 16,
+        "per_run": [
+          8,
+          8
+        ],
+        "spread": 0
+      },
+      "interview": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "legal": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "no_add": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "placeholder": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          3,
+          4
+        ],
+        "spread": 1
+      },
+      "register": {
+        "passed": 6,
+        "total": 8,
+        "per_run": [
+          4,
+          2
+        ],
+        "spread": 2
+      },
+      "scope_qualifier": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "serial_openers": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "steps_list": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "strengthening": {
+        "passed": 7,
+        "total": 8,
+        "per_run": [
+          3,
+          4
+        ],
+        "spread": 1
+      },
+      "user_constraint_dash": {
+        "passed": 2,
+        "total": 2,
+        "per_run": [
+          1,
+          1
+        ],
+        "spread": 0
+      },
+      "yo": {
+        "passed": 8,
+        "total": 8,
+        "per_run": [
+          4,
+          4
+        ],
+        "spread": 0
+      },
+      "_all": {
+        "passed": 145,
+        "total": 152,
+        "per_run": [
+          72,
+          73
+        ],
+        "spread": 1
+      }
+    }
+  }
+}

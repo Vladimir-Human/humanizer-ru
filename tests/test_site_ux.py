@@ -312,9 +312,9 @@ class SiteBrowserUxTest(unittest.TestCase):
                 self.assertGreater(page.locator("#annotated-text mark.hl-mixed").count(), 0)
                 self.assertGreater(page.locator("#annotated-text mark.hl-invisible").count(), 0)
 
-                # Collapsed all-11 metrics disclosure present with минимум/максимум
+                # All 15 metrics, including the four unscored structural advisories.
                 summary_text = page.locator("#all-metrics summary").text_content()
-                self.assertIn("11", summary_text)
+                self.assertIn("15", summary_text)
                 page.click("#all-metrics summary")
                 all_metrics_text = page.locator("#all-metrics").text_content()
                 self.assertIn("минимум", all_metrics_text)

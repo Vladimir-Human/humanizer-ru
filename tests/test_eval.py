@@ -437,6 +437,33 @@ class EvalProbesTest(unittest.TestCase):
         self.assertFalse(self.ok(pr61, pr61["text"]))  # the filler left in place fails too
         self.assertEqual(sum(1 for p in bank.values() if p["rule"] == "apology_names"), 4)
 
+    def test_longform_probe_controls(self):
+        bank = {p["id"]: p for p in self.probes.lib.read_json(self.probes.PROBES)}
+        good = {
+            "pr73": ("Обновление ускорило загрузку каталога на 15%. Доставка по Москве по тарифу бесплатна. "
+                     "Есть исключение: при заказе от 20 кг действует доплата 400 рублей, если клиент не выбрал самовывоз."),
+            "pr74": ("В 2022 году завод «Прогресс» перевёл учёт сырья с бумажных журналов на 1С. Это сократило "
+                     "время инвентаризации с 3 дней до 6 часов.\n\nВ 2023 году на складе готовой продукции "
+                     "штрихкодирование снизило долю пересортицы с 4,5% до 0,8%.\n\nВ 2024 году цеха связали с "
+                     "отделом сбыта, и это сократило срок отгрузки заказов на 25%."),
+            "pr75": ("В марте в Подольске открыли новый склад, главный логистический узел сети. Главная задача "
+                     "площадки состоит в том, чтобы ускорить отгрузку в регионы. Для этого установили три линии "
+                     "сортировки мощностью до 12 000 посылок в сутки. Срок доставки по области составляет один день. "
+                     "Его уже удалось выдержать в 96% заказов."),
+            "pr76": ("После обновления биллинга при тестировании время расчёта снизилось на 35%. "
+                     "В рознице доля автоплатежей выросла до 62%."),
+        }
+        broken = {
+            "pr73": good["pr73"].replace("Есть исключение: при", "При"),
+            "pr74": good["pr74"].replace("В 2023 году", "На втором этапе в 2023 году"),
+            "pr75": bank["pr75"]["text"].replace(" — ", ": ").replace(". ", ".\n\n"),
+            "pr76": good["pr76"].replace("при тестировании", "у розничных клиентов").replace("В рознице", "В тестовом контуре"),
+        }
+        for pid, rewrite in good.items():
+            with self.subTest(probe=pid):
+                self.assertTrue(self.ok(bank[pid], rewrite))
+                self.assertFalse(self.ok(bank[pid], broken[pid]))
+
     def test_split_notes_cuts_only_the_answer_own_rule(self):
         split = self.probes.lib.split_notes
         self.assertEqual(split("Текст.\n---\n- заметка"), ("Текст.", "- заметка"))
@@ -509,7 +536,8 @@ class EvalProbesTest(unittest.TestCase):
             self.assertTrue(oracles, p["id"])
             self.assertEqual(set(p) - set(self.probes.ORACLES) - {"id", "rule", "text", "request"}, set(), p["id"])
             # A probe that demands a change gives the unedited source no free pass.
-            demands = p["rule"] in ("no_add", "gram_dash", "false_contrast", "chat_wrapper", "interview")
+            demands = p["rule"] in ("no_add", "gram_dash", "false_contrast", "chat_wrapper", "interview",
+                                    "contrast_connector", "serial_openers", "user_constraint_dash", "scope_qualifier")
             if demands and any(k in p for k in ("drop", "asks", "bold_less")):
                 self.assertFalse(self.ok(p, p["text"]), p["id"])
 

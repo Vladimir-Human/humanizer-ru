@@ -8,7 +8,7 @@ humanizer-ru — навык (Agent Skill), который переписывае
 | Путь | Что это |
 |---|---|
 | `skills/humanizer-ru/SKILL.md` | инструкция для агента, главный файл продукта |
-| `skills/humanizer-ru/references/` | `patterns.md` (примеры и границы), `examples.md` (тексты целиком), `genres.md` (жанры и ВКР/статьи), `interview.md` (вопросы автору), `detectors.md` (ИИ-детекторы и «Антиплагиат») |
+| `skills/humanizer-ru/references/` | `patterns.md` (примеры и границы), `examples.md` (тексты целиком), `genres.md` (жанры и ВКР/статьи), `longform.md` (длинные черновики и сборка глав), `interview.md` (вопросы автору), `detectors.md` (ИИ-детекторы и «Антиплагиат») |
 | `skills/humanizer-ru/scripts/` | `check_facts.py`, `clean_paste.py`, `lint_style.py`, `rules.json`: только стандартная библиотека Python 3.8+, офлайн |
 | `prompt/chat.md` | сжатый промпт для веб-чатов (до 4000 знаков между маркерами `prompt:start`/`prompt:end`, синхронизирован с `site/sverka/prompt.txt`) |
 | `site/` | офлайн-страницы на GitHub Pages (`index.html`, `check/` с `engine.js`/`rules.json`/`facts.js`, `sverka/` с `notes.js`/`prompt.txt`, `sw.js`, `llms.txt`, `robots.txt`, `sitemap.xml`); строгий CSP `default-src 'none'` |

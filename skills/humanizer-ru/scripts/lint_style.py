@@ -3,8 +3,8 @@
 # START_MODULE_CONTRACT
 # PURPOSE: Find signs of machine style and technical hygiene risks in Russian text (RuSlop):
 #          fixed phrases from the sign table of SKILL.md plus calibrated structure, stylometry and
-#          hygiene metrics (dashes, sentence and paragraph rhythm, nominalization chains, bold,
-#          headings, emoji, mixed Cyrillic/Latin subwords, invisible characters and watermarks).
+#          hygiene metrics (including unscored structural prose advisories for serial openers,
+#          section bridges, colons, and packed sentences).
 #          It evaluates style and text hygiene, never authorship: people write like this too.
 #          Used by step 7 of the skill as a self-check of the result.
 # SCOPE: deterministic, stdlib only; reads rules.json next to this file (or --rules); prints a
@@ -19,6 +19,7 @@
 # START_MODULE_MAP
 # load_rules: rules.json -> compiled phrase rules and metric settings; \b means a Cyrillic-aware
 #             word boundary (expanded the same way in site/check/engine.js).
+# _structural_advisories: count prose-only patterns and keep line-numbered examples.
 # lint: text -> report dict (hits with examples, metrics, score, level).
 # render: report dict -> Russian text.
 # main: CLI `lint_style.py file|- [--json] [--rules PATH] [--max-score X] [--encoding ENC]`.
@@ -555,6 +556,220 @@ def _paragraph_lengths(body: str, min_words: int) -> list:
     return out
 
 
+# START_BLOCK_PROSE_ADVISORIES
+PROSE_LABEL_NUMBER = r"\s+\d+(?:[.\s:]|$)"
+PROSE_HEADING_RX = re.compile(
+    r"^(?:#{1,6}\s|Глава\s+\d|\d+(?:\.\d+)+\.?\s+[А-ЯЁA-Z]|(?:Заключение|Выводы)" + W_END
+    + r"|(?:Таблица|Табл\.|Рис\.|Рисунок)" + PROSE_LABEL_NUMBER + ")"
+)
+PROSE_TABLE_HEADING_RX = re.compile(r"^(?:Таблица|Табл\.)" + PROSE_LABEL_NUMBER)
+PROSE_BIBLIOGRAPHY_RX = re.compile(r"^(?:#{1,6}\s*)?(?:Список литературы|Список использованных источников|Литература|Библиография)[ \t\u00a0]*:?\s*$")
+PROSE_TABLE_TAG_RX = re.compile(r"\[(/?)TABLE\]")
+PROSE_NONPARA_RX = re.compile(r"^(?:\||(?:[-*•+]|\d+[.)])\s)")
+PROSE_LEAD_QUOTE_RX = re.compile(r"^[\s«»„“”\"‘’']+")
+SERIAL_OPENER_RX = re.compile(
+    r"^(?:(?:на\s+)?(?:перв(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ую|ых|ыми)|(?:втор|трет|четверт|пят|шест)[а-я]*)\s+"
+    r"(?:этап|модел|сегмент|шаг|подход|уровн|групп|фактор|направлени|причин|"
+    r"вариант|тип|класс|сценари|блок|пункт|кейс)[а-я]*|во-первых|во-вторых|в-третьих|в-четвертых|в-пятых)" + W_END
+)
+SECTION_BRIDGE_RX = re.compile(
+    W_START + r"(?:(?:стоит|целесообразно|необходимо|следует)\s+"
+    r"(?:рассмотреть|разобрать|проанализировать|изучить)\s+"
+    r"(?:далее|ниже|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф|пункт))|"
+    r"посвящен[аоы]?\s+(?:следующ[а-я]+\s+)?(?:глав[ае]|раздел[у]?|параграф[у]?|"
+    r"вторая\s+глава|третья\s+глава|четвертая\s+глава)|"
+    r"(?:перейдем|обратимся)\s+к\s+(?:рассмотрению|анализу|разбору)" + W_END + r"|"
+    r"рассмотрим\s+(?:далее|в\s+следующ[а-я]+\s+(?:глав|раздел|параграф))|"
+    r"в\s+следующ[а-я]+\s+(?:глав[а-я]*|раздел[а-я]*|параграф[а-я]*)\s+"
+    r"(?:мы\s+)?(?:рассмотрим|разберем|проанализируем|изучим|будут\s+рассмотрены)" + W_END + ")"
+)
+GUILLEMET_RX = re.compile("[«»]")
+PROSE_PAREN = r"\([^()\n]*\)"
+PROSE_PAREN_RX = re.compile(PROSE_PAREN)
+PROSE_SENT_MARK_RX = re.compile(PROSE_PAREN + r"|[.!?…]+")
+PROSE_ABBR_RX = re.compile(W_START + r"(?:см|рис|табл|стр|тыс|млн|млрд|руб|коп|гг?)\Z")
+PROSE_CONT_RX = re.compile(r"[\da-zа-яё]")
+NUMERIC_COLON_RX = re.compile(r"(?<!\d)\d+:\d+")
+PACKED_NUMBER_RX = re.compile(r"(?:\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?(?:\s*%)?")
+NUMBER_SPACE_RX = re.compile(r"\s+")
+BRACKET_CITATION_RX = re.compile(r"\[[0-9]+(?:\s*[;,–—-]\s*[0-9]+)*\]")
+PAREN_CITATION_RX = re.compile(
+    r"\(\s*(?:[А-ЯЁA-Z][^()\n]{1,40},\s*(?:19|20)\d{2}[а-яa-z]?(?:;\s*[^()\n]+)?\s*|"
+    r"(?:ГОСТ|ФЗ|ISO|ИСО|рис\.|табл\.|см\.)[^()\n]{1,35})\)"
+)
+
+
+# START_CONTRACT: _prose_paragraphs
+# PURPOSE: Share boundaries between the structural advisories, preserving source lines.
+# INPUTS: body (fences blanked), masked (same lines; code, links and quotes masked).
+# OUTPUTS: (source paragraph, masked paragraph, 1-based line, structural break before, heading after).
+#          Blank lines end a paragraph but do not break runs; non-prose lines and captions do both.
+# SIDE_EFFECTS: none.
+# END_CONTRACT: _prose_paragraphs
+def _prose_paragraphs(body: str, masked: str):
+    lines = body.split("\n")
+    plain = masked.split("\n")
+    lines.append("")  # flush the last paragraph at EOF
+    start = None
+    table_depth = 0
+    bibliography = False
+    break_before = True
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        table_line = table_depth > 0
+        for tag in PROSE_TABLE_TAG_RX.finditer(line):
+            table_line = True
+            table_depth = max(0, table_depth - 1) if tag[1] else table_depth + 1
+        if not table_line and line and (not bibliography or line.startswith("# ")):
+            bibliography = bool(PROSE_BIBLIOGRAPHY_RX.match(line))
+        skipped = table_line or bibliography or PROSE_HEADING_RX.match(line) or PROSE_NONPARA_RX.match(line)
+        if line and not skipped:
+            if start is None:
+                start = i
+            continue
+        if start is not None:
+            following = i
+            while following < len(lines) and not lines[following].strip():
+                following += 1
+            following_line = lines[following].strip() if following < len(lines) else ""
+            table_caption = False
+            if following_line.startswith(("[TABLE]", "|")):
+                before = start - 1
+                while before >= 0 and not lines[before].strip():
+                    before -= 1
+                table_caption = before >= 0 and bool(PROSE_TABLE_HEADING_RX.match(lines[before].strip()))
+            if not table_caption:
+                heading_after = bool(PROSE_HEADING_RX.match(following_line))
+                yield "\n".join(lines[start:i]), "\n".join(plain[start:i]), start + 1, break_before, heading_after
+            start = None
+            break_before = table_caption
+        if skipped:
+            break_before = True
+
+
+def _mask_guillemets(text: str) -> str:
+    parts = []
+    depth = pos = start = 0
+    for m in GUILLEMET_RX.finditer(text):
+        if m[0] == "«":
+            if depth == 0:
+                start = m.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                parts.extend((text[pos:start], re.sub(r"[^\n]", " ", text[start:m.end()])))
+                pos = m.end()
+    return "".join(parts) + text[pos:] if parts else text
+
+
+def _prose_sentence_spans(text: str):
+    # Consume whole punctuation runs before checking whitespace. Decimal points and dots inside
+    # inserts or common abbreviations are not sentence ends; a wrapped line is not one either.
+    start = 0
+    for mark in PROSE_SENT_MARK_RX.finditer(text):
+        end = mark.end()
+        if mark[0][0] == "(" or (end < len(text) and not text[end].isspace()):
+            continue
+        if mark[0] == "." and PROSE_ABBR_RX.search(text[max(0, mark.start() - 6):mark.start()].lower()):
+            after = end
+            while after < len(text) and text[after].isspace():
+                after += 1
+            if PROSE_CONT_RX.match(text, after):
+                continue
+        yield start, end
+        start = end
+    if start < len(text):
+        yield start, len(text)
+
+
+def _remember_prose_example(examples: list, raw: str, line: int, start=0, end=None) -> None:
+    if len(examples) < 3:
+        part = raw[start:end]
+        left = part.lstrip()
+        line += raw.count("\n", 0, start + len(part) - len(left))
+        examples.append({"text": left.rstrip().replace("\n", " ")[:60], "line": line})
+
+
+def _is_packed_sentence(sentence: str, cfg: dict) -> bool:
+    without_citations = BRACKET_CITATION_RX.sub(lambda m: " " * len(m[0]), sentence)
+    numbers = set()
+    for m in PACKED_NUMBER_RX.finditer(without_citations):
+        numbers.add(NUMBER_SPACE_RX.sub("", m[0]).replace(",", "."))
+        if len(numbers) >= cfg["min_numbers"]:
+            return True
+    inserts = 0
+    for m in PROSE_PAREN_RX.finditer(sentence):
+        if len(m[0]) - 2 >= cfg["min_paren_chars"] and not PAREN_CITATION_RX.fullmatch(m[0]):
+            inserts += 1
+            if inserts >= cfg["min_parens"]:
+                return True
+    return False
+
+
+def _structural_advisories(body: str, body_no_code_links: str, quotes: List[Tuple[int, int]], config: dict) -> tuple:
+    # Old --rules files need not declare the new metrics.
+    serial, bridge, colon, packed = (config.get(k) for k in (
+        "serial_openers", "section_bridge", "colon_per_paragraph", "packed_sentence"
+    ))
+    if not (serial or bridge or colon or packed):
+        return {}, {}
+    run = runs = bridges = colons = paras = packed_sentences = 0
+    run_examples, bridge_examples, many_colons, one_colon, packed_examples = [], [], [], [], []
+    # Retain the multiline guillemet mask in addition to the quote spans from lint().
+    masked = _mask_spans(_mask_guillemets(body_no_code_links), quotes)
+    for raw, prose, line, break_before, heading_after in _prose_paragraphs(body, masked):
+        if serial:
+            if break_before:
+                run = 0
+            opener = PROSE_LEAD_QUOTE_RX.sub("", raw).lower().replace("ё", "е")
+            if SERIAL_OPENER_RX.match(opener) and len(WORD_RX.findall(raw)) >= 10:
+                if run == 0:
+                    first = raw, line
+                run += 1
+                if run == serial["min_run"]:
+                    runs += 1
+                    _remember_prose_example(run_examples, *first)
+            else:
+                run = 0
+        if colon and len(WORD_RX.findall(prose)) >= 10:
+            paras += 1
+            without_ratios = NUMERIC_COLON_RX.sub(lambda m: " " * len(m[0]), prose)
+            n = without_ratios.count(":") - without_ratios.rstrip().endswith(":")
+            colons += n
+            if n:
+                _remember_prose_example(many_colons if n >= 2 else one_colon, raw, line)
+        if bridge or packed:
+            final = None
+            for start, end in _prose_sentence_spans(prose):
+                sentence = prose[start:end]
+                if packed and _is_packed_sentence(sentence, packed):
+                    packed_sentences += 1
+                    _remember_prose_example(packed_examples, raw, line, start, end)
+                # A quoted final sentence still occupies the final slot, but cannot match.
+                if bridge and WORD_RX.search(raw, start, end):
+                    final = start, end
+            if final is not None:
+                start, end = final
+                sentence = prose[start:end]
+                if (SECTION_BRIDGE_RX.search(sentence.lower().replace("ё", "е"))
+                        and (heading_after or len(WORD_RX.findall(sentence)) <= 25)):
+                    bridges += 1
+                    _remember_prose_example(bridge_examples, raw, line, start, end)
+    vals, examples = {}, {}
+    if serial:
+        vals["serial_openers"], examples["serial_openers"] = float(runs), run_examples
+    if bridge:
+        vals["section_bridge"], examples["section_bridge"] = float(bridges), bridge_examples
+    if colon:
+        vals["colon_per_paragraph"] = colons / paras if paras >= colon["min_paragraphs"] else None
+        examples["colon_per_paragraph"] = (many_colons + one_colon)[:3]
+    if packed:
+        vals["packed_sentence"], examples["packed_sentence"] = float(packed_sentences), packed_examples
+    return vals, examples
+# END_BLOCK_PROSE_ADVISORIES
+
+
 def _count_dashes(text: str) -> int:
     total = 0
     for m in DASH_RX.finditer(text):
@@ -773,6 +988,8 @@ def lint(text: str, rules: dict) -> dict:
         "mixed_script": float(len(mixed_found)),
         "invisible": float(inv_count),
     }
+    advisory_vals, advisory_examples = _structural_advisories(body, body_no_code_links, quotes, m)
+    vals.update(advisory_vals)
     metrics, over_count = {}, 0
     for key, value in vals.items():
         cfg = m[key]
@@ -786,6 +1003,8 @@ def lint(text: str, rules: dict) -> dict:
                  "bound": "min" if is_min else "max", "over": over, "scored": scored}
         if key == "mixed_script" and mixed_found:
             entry["examples"] = [{"text": mm.group(0)[:60], "line": _line_of(body, mm.start())} for mm in mixed_found[:3]]
+        if advisory_examples.get(key) and (key != "colon_per_paragraph" or over):
+            entry["examples"] = advisory_examples[key]
         metrics[key] = entry
     lv = rules["levels"]
     score = round(1000.0 * weighted / max(words, lv["min_words"]) + over_count, 2)
