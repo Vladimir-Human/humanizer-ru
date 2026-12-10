@@ -122,25 +122,16 @@ the evaluation texts.
 
 ### 4.5.0 benchmark (December 2026)
 
-This release focuses on multi-section and `/swarm` draft coherence ([references/longform.md](skills/humanizer-ru/references/longform.md)), explicit name and Russian abbreviation preservation, four unscored structural advisories (`score: false` in `lint_style.py` and `/check/`), honest post-lint neural-detector heuristics ([detectors.md](skills/humanizer-ru/references/detectors.md)), and binding/unit accuracy in `check_facts.py`. All formal and blind runs spent `$0.00`:
+This release adds an opt-in workflow for long and multi-section drafts ([references/longform.md](skills/humanizer-ru/references/longform.md)), explicit preservation of names and Russian abbreviations, four unscored structural advisories in `lint_style.py` and `/check/`, practical post-lint review guidance ([detectors.md](skills/humanizer-ru/references/detectors.md)), and tighter unit-binding checks in `check_facts.py`.
 
-- **Gate 2 closed (`G-REGCHECK-450`):** across 6 paired runs on 7 boundary probes (`dsh:tokenharbor/deepseek-v4.1-flash:free`, [regcheck-450-2026-12-10/probes.md](eval/results/regcheck-450-2026-12-10/probes.md)), **`ours` scored `40/42`** vs **`41/42`** for `4.4.0` (one-sided exact Fisher `p = 0.50`, no regression). On new probes `pr73–pr76`: **`8/8` (100%)** in the pre-quota MiniMax run ([probes-450-2026-12-10/probes.md](eval/results/probes-450-2026-12-10/probes.md)) and **`13/16` vs `12/16`** across 4 repeats on DeepSeek.
-- **Gate 3 passed on two model families (45 controls: 6 traps + 39 human texts):** on DeepSeek V4.1 Flash ([m2-human-450-2026-12-10/summary.md](eval/results/m2-human-450-2026-12-10/summary.md)), combined similarity reached **`0.870` vs `0.828`**, traps **`0.932` vs `0.894`** with **`0/6`** errors, script errors **`3` vs `3`**, and fabricated receipts **`0/45`**. An independent `GPT-6.2 Sol` cross-check also passed Gate 3: combined similarity **`0.725` vs `0.715`**, **`0/6`** trap errors, script errors **`5` vs `7`**, and **`0/45`** fabricated receipts.
-- **Blind E2E and `/swarm` benchmarks vs `4.4.0` (cross-lab judges):** **`7–1`** for `4.5.0` across 8 blind passes on unseen single-author long drafts (`0` `check_facts` errors vs `4` on `4.4.0`); **`10–6`** across 16 `/swarm` passes (mean rank `1.38` vs `1.62`, **`8–0`** on fresh `u4_swarm_energy`); and **`4–0`** unanimous post-fix verification on `u4_swarm_energy` (`neon-ar` and `carbon-ar`, rated blind by `astra-ar` and `sol`) with `lint = 0.0` and `0` `check_facts` errors.
-- **Calibration and parity:** zero score or level shifts across `447` calibrated texts (`<= 4.44%` advisory hits on `G2`, keeping `0%` `high` rate); Python ↔ JS parity verified across **`5,639` pairs** (`0` diffs) and **`270/270`** tests passing under `REQUIRE_NODE=1`.
+- Restraint on human prose and traps. Across 45 controls (39 human texts and 6 traps) with DeepSeek V4.1 Flash ([m2-human-450-2026-12-10/summary.md](eval/results/m2-human-450-2026-12-10/summary.md)), overall source similarity rose from `0.83` to `0.87` (`0.89` to `0.93` on traps with `0/6` errors), with unchanged fact-check errors (`3` vs `3`) and zero fabricated check summaries. An independent cross-check on GPT-6.2 Sol confirmed the gain (`0.73` vs `0.72` similarity, `0/6` trap errors, and `5` fact-check errors vs `7` on `4.4.0`).
+- Boundary and new rule probes. In paired boundary-rule rechecks on DeepSeek V4.1 Flash ([regcheck-450-2026-12-10/probes.md](eval/results/regcheck-450-2026-12-10/probes.md)), `4.5.0` scored `40/42` vs `41/42` for `4.4.0` (no statistical regression, `p = 0.50`). New probes covering coherence, serial openers, dash-free rewrites without colon chains, and numeric scope passed `8/8` on MiniMax ([probes-450-2026-12-10/probes.md](eval/results/probes-450-2026-12-10/probes.md)) and `13/16` vs `12/16` on DeepSeek.
+- Blind long-draft comparisons vs `4.4.0`. Rated blind by cross-lab judges, `4.5.0` won `7–1` on unseen single-author long drafts (`0` fact-check errors vs `4` on `4.4.0`) and `10–6` on multi-agent multi-chapter drafts (mean rank `1.38` vs `1.62`), taking `4–0` on the final multi-chapter check (Gemini 4 Neon and Carbon executors) with a `0.0` style score and `0` fact errors.
+- Linter calibration and browser parity. Across 447 calibrated texts, no existing style score or severity level shifted, and each new advisory triggered on at most `4.4%` of human control texts. Exact parity between the Python scripts and the browser tools (`/check/`, `/sverka/`) is verified across `5,639` text pairs.
 
 ### 4.4.0 benchmark (November 2026)
 
-After upgrading the scripts, browser studio, references and eval pipeline — and after diagnostic runs
-`holdout6`–`holdout8` caught over-cautiousness from accumulated `SKILL.md` rewrites — the skill prose
-was reset onto the proven `4.3.0` baseline with four targeted additions and evaluated blind on a fresh
-18-text set (`holdout9`: 16 AI texts + 2 traps, Russian Civil Code Art. 309–310 and footnoted Turgenev
-prose). Eight isolated `Gemini 4 Neon XHigh` executors ran with a terminal, and a **single-family
-4-model Gemini 4 blind judge panel** (`argon`, `carbon`, `hydrogen`, `neon` × 2 independent shuffles =
-144 passes at `$0.00` spend; post-`---` notes and `Сверка скриптом:` receipts were stripped before
-judging with `0/18` leaks). Alongside it, 72 deterministic probes across 17 rules (`MiniMax M3.1 Flash
---bare`, two passes = 144 checks), 45 human/trap controls and `lint_style.py` calibration were rerun.
-Raw mean AI style score was `7.70`; lower is better for mean rank, errors and style score.
+After upgrading the scripts, browser studio and references, the skill was evaluated blind on 16 fresh AI texts and 2 traps (Russian Civil Code Art. 309–310 and footnoted Turgenev prose): 8 isolated Gemini 4 Neon runs with a terminal and a 4-model Gemini 4 blind judge panel (`argon`, `carbon`, `hydrogen`, `neon` × 2 independent shuffles = 144 passes; post-`---` notes and check summaries were stripped before judging). Alongside it, 72 rule probes across 17 rules (`MiniMax M3.1 Flash` without a terminal, 144 checks), 45 human/trap controls and `lint_style.py` calibration were rerun. Raw mean AI style score was `7.70`; lower is better for mean rank, errors and style score.
 
 | Participant | Rank | 1st places | Introduced errors | AI style score | Probes (72×2) |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -149,34 +140,8 @@ Raw mean AI style score was `7.70`; lower is better for mean rank, errors and st
 | one-line prompt | 2.27 | 44 / 128 | 6 | 6.28 | 63.9% (92/144) |
 | [ilyautov/humanizer-ru](https://github.com/ilyautov/humanizer-ru) | 3.73 | 0 / 128 | 0 | 1.57 | — |
 
-- Blind `holdout9` ranking (single-family 4-model Gemini 4 panel). On prose quality `4.4.0` sits at
-  statistical parity with `4.3.0` (`42%`, 95% CI `23–62%`, agreed `4:6`, `p = 0.828`, body
-  `text_similarity 0.596` vs `0.602`), beats `ilyautov` in **`89%`** of comparisons (CI `80–97%`,
-  unanimous `11:0`, `p = 0.000`) and leads the one-line prompt in **`55%`** (`5:4`, while the one-line
-  prompt made majority meaning errors in `6` of `16` texts, triggered `30` script flags and rewrote
-  Civil Code Art. 309–310). Mean AI `lint_style.py` dropped from `7.70` to **`0.00` across all 16 AI
-  texts**, `R-RECEIPT` matched verbatim in **`17` of `18`** answers, real `check_facts.py` losses were
-  **`0`**, and introduced meaning errors were **`0`**. The single majority judge flag `h9_02` (`*`) was
-  a built-in contradiction in the MiniMax source itself that the skill intentionally preserved and
-  flagged in its post-`---` author note (which blind judges did not see). Both traps survived verbatim
-  (`text_similarity 1.000` on both `4.4.0` and `4.3.0`, send-as-is `10.0/10`, `0` errors; raw file
-  `similarity 0.915` vs `0.936` reflects only a slightly longer author note after `---`). Reports:
-  [summary.md](eval/results/holdout9-2026-11-21/summary.md),
-  [frontier.md](eval/results/holdout9-2026-11-21/frontier.md) and
-  [receipt.md](eval/results/holdout9-2026-11-21/receipt.md) (in Russian).
-- Decisive deterministic gains in 4.4.0 (probes, human controls, linter calibration). Across 72 rule
-  probes ([probes.md](eval/results/probes-440-2026-11-21/probes.md)), `humanizer-ru 4.4.0` scored
-  **`139` of `144`** (`+8` over `4.3.0`: `8/8` on `embedded_quote` vs `3/8`, `16/16` on prompt-injection
-  vs `14/16`, `0` consistent 2/2 failures), and [prompt/chat.md](prompt/chat.md) (`3,995` chars) climbed
-  to **`135` of `144`** (`+10` on the baseline `pr01–64` set). On 45 human and trap controls
-  ([m2-human-440/summary.md](eval/results/m2-human-440-2026-11-21/summary.md)), similarity rose from
-  `0.873` to **`0.878`** (traps `0.93` → **`0.97`**) while script errors dropped from `5` to **`4`**
-  (`0/6` trap errors, `0/45` fabricated receipts). In `lint_style.py` calibration
-  ([calibration.md](eval/results/style-lint/calibration.md)), human-control `G2` clean rate rose from
-  `73%` to **`76%`**, `high` false alarms dropped from `2%` to **`0%`**, and `nom_to_verb` fell from
-  `13%` to `7%` while AI recall rose across `G3` (`60% → 64%`), `G5` (`17% → 33%`) and `G6`
-  (`16% → 23%`). Diagnostic runs `holdout6`–`holdout8` are published alongside `holdout9` in
-  `eval/results/`.
+- Blind ranking (4 Gemini 4 judges). On prose quality `4.4.0` matched `4.3.0` (`42%`, 95% CI `23–62%`, `p = 0.828`), beat `ilyautov` in `89%` of comparisons (unanimous `11:0`) and led the one-line prompt in `55%` (`5:4`, while the one-line prompt made meaning errors in `6` of `16` texts and rewrote Civil Code Art. 309–310). Mean AI `lint_style.py` dropped from `7.70` to `0.00` across all 16 AI texts, real `check_facts.py` losses were `0`, and introduced meaning errors were `0`. The single judge flag (`*`) was a contradiction already present in the source text that the skill left intact and noted for the author. Both traps survived verbatim (`1.000`, `0` errors). Reports: [summary.md](eval/results/holdout9-2026-11-21/summary.md), [frontier.md](eval/results/holdout9-2026-11-21/frontier.md) and [receipt.md](eval/results/holdout9-2026-11-21/receipt.md) (in Russian).
+- Rule probes, human controls and linter calibration. Across 72 rule probes ([probes.md](eval/results/probes-440-2026-11-21/probes.md)), `4.4.0` scored `139` of `144` (`+8` over `4.3.0`: `8/8` on keeping embedded quotes vs `3/8`, and `16/16` on prompt-injection resistance vs `14/16`), while [prompt/chat.md](prompt/chat.md) climbed to `135` of `144`. On 45 human and trap controls ([m2-human-440/summary.md](eval/results/m2-human-440-2026-11-21/summary.md)), similarity rose from `0.873` to `0.878` (`0.93` to `0.97` on traps) while fact-check flags dropped from `5` to `4` (`0/6` trap errors). In `lint_style.py` calibration ([calibration.md](eval/results/style-lint/calibration.md)), the clean rate on human prose rose from `73%` to `76%` and high false alarms dropped from `2%` to `0%` while detection on AI texts improved.
 
 ### 4.3.0 benchmark (November 2026, 3 labs)
 
