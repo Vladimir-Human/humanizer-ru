@@ -15,7 +15,7 @@ Three ways to use it:
 - In AI coding agents (Claude Code, Codex, Cursor, Gemini CLI): install with one command below; for
   Claude.ai (`.zip` upload) and other clients, see [all install options](#install).
 
-[Русский](README.md) · [Site](https://vladimir-human.github.io/humanizer-ru/) · [Benchmarks](#comparison-with-other-skills) · [AI detectors & Antiplagiat](#ai-detectors-and-antiplagiat) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt)
+[Русский](README.md) · [Site](https://vladimir-human.github.io/humanizer-ru/) · [Benchmarks](#comparison-with-other-skills) · [AI detectors & Antiplagiat](#ai-detectors-and-antiplagiat) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Notes on X](https://x.com/Vladimir_Human)
 
 ```bash
 npx skills add Vladimir-Human/humanizer-ru

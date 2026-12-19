@@ -15,7 +15,7 @@
 - В ИИ-агентах (Claude Code, Codex, Cursor, Gemini CLI): установите навык одной командой ниже; для
   Claude.ai (архив `.zip`) и других клиентов — [все способы установки](#установка).
 
-[English](README.en.md) · [Сайт](https://vladimir-human.github.io/humanizer-ru/) · [Замеры](#сравнение-с-другими-навыками) · [Детекторы и «Антиплагиат»](#детекторы-ии-и-антиплагиат) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt)
+[English](README.en.md) · [Сайт](https://vladimir-human.github.io/humanizer-ru/) · [Замеры](#сравнение-с-другими-навыками) · [Детекторы и «Антиплагиат»](#детекторы-ии-и-антиплагиат) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Разборы на X](https://x.com/Vladimir_Human)
 
 ```bash
 npx skills add Vladimir-Human/humanizer-ru
