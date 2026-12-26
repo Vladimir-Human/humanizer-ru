@@ -9,14 +9,14 @@ class Fact:
     pos: int
     hedge: str = ""
     unit: str = ""
-    speech: bool = False  # quote: direct speech or a quote after a colon
+    speech: bool = False  # Colon quote or direct speech.
 
 
 @dataclass
 class Facts:
     items: List[Fact] = field(default_factory=list)
     sentences: List[str] = field(default_factory=list)
-    starts: List[int] = field(default_factory=list)  # offset of each sentence in the text
+    starts: List[int] = field(default_factory=list)  # Sentence offsets.
 
     def of(self, kind: str) -> List[Fact]:
         return [f for f in self.items if f.kind == kind]

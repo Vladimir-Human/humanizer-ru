@@ -239,9 +239,16 @@ _DAY = (r"(?:\d{1,2}(?:-(?:го|му|е))?|%s(?:%s))" %
 DATE_NAMED_RX = re.compile(
     rf"(?<![.:,/])\b({_DAY})(?:[{SEP}\t]*(?:[–—-]|,|или|и|по|до)[{SEP}\t]*({_DAY}))?"
     rf"[{SEP}\t]+({MONTHS})\b(?:[{SEP}\t]+([12]\d{{3}})(?=\b|г(?:\.|од[ауе]?\b)))?", re.I)
+_DIGIT_ORD = r"\d{1,3}-(?:й|го|му|м)"
+_SPACE = rf"[{SEP}\t]+"
+_HUNDREDS = "сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот"
+_LABEL_TENS = "двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто"
+_RANK = rf"(?:{_DIGIT_ORD}|(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)}))"
+# Groups: elided ordinal (if any), final ordinal, head, case.
+LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}или{_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
 ORDERED_RX = re.compile(
-    rf"(?<![\w.,:/-])(\d{{1,3}}-(?:й|го|му|м)|{_TENS}(?:{'|'.join(_ORDINALS)}))"
-    rf"[{SEP}]+(?:этап|шаг|пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
+    rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(_ORDINALS)}))"
+    rf"[{SEP}]+(пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
 VERSION_CUE_RX = re.compile(r"\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$", re.I)
 DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))", re.I)
 YEAR_MARK_RX = re.compile(rf"[{SEP}\t]*(?:г\.|год[ауе]?\b)", re.I)
@@ -575,7 +582,7 @@ def _norm(s: str) -> str:
 
 
 def _fold_spaces(s: str) -> str:
-    # Keep scan offsets and original spans.
+    # Preserve offsets.
     return s.replace("\u00a0", " ").replace("\u202f", " ")
 
 
@@ -810,14 +817,14 @@ class Fact:
     pos: int
     hedge: str = ""
     unit: str = ""
-    speech: bool = False  # quote: direct speech or a quote after a colon
+    speech: bool = False  # Colon quote or direct speech.
 
 
 @dataclass
 class Facts:
     items: List[Fact] = field(default_factory=list)
     sentences: List[str] = field(default_factory=list)
-    starts: List[int] = field(default_factory=list)  # offset of each sentence in the text
+    starts: List[int] = field(default_factory=list)  # Sentence offsets.
 
     def of(self, kind: str) -> List[Fact]:
         return [f for f in self.items if f.kind == kind]
@@ -1033,8 +1040,11 @@ def _ordinal(raw: str) -> Tuple[int, str]:
         return int(digits), suffix.lower()
     words = raw.lower().split()
     n, suffix = _ORDINALS[words[-1]]
-    if len(words) == 2:
-        n = WORD_NUM[words[0]] + n if n < 10 else 0
+    for word in reversed(words[:-1]):
+        prefix = WORD_NUM[word]
+        if n >= (100 if prefix >= 100 else 10):
+            return 0, suffix
+        n += prefix
     return n, suffix
 
 
@@ -1574,24 +1584,63 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32]) or not unit and (
                 AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q)))
 
-    def stage_scan(s):
-        if "__" in s:
-            s = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
-                       lambda m: "**" + m[1] + "**" if "этап" in m[1].lower() else m[0], s)
-        if "\t" in s:
-            s = re.sub(rf"(?<![{SEP}\t])[{SEP}\t]+(?=этап(?:а|у|е|ом)?\b)", lambda m: m[0].replace("\t", " "), s, flags=re.I)
-        return s
+    def label_fact(p, end, value):
+        return Fact("number", str(value), text[p:end], sent_of(p), p, hedge_before(p), "номер")
 
-    stage_text = stage_scan(prose_text)
-    facts.stage_refs = {}
-    for m in re.finditer(rf"(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[{SEP}\t]+(?:№[{SEP}\t]*)?([0-9]{{1,3}})"
-                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I):
-        if free(m.start(), m.end()) and not qty_tail(m.end()):
-            facts.stage_refs[m.start(1)] = Fact("number", m[1], text[m.start():m.end()], sent_of(m.start()), m.start(),
-                                                hedge_before(m.start()), "номер")
+    low = text.lower()
+    labels = "этап" in low or "шаг" in low
+    stage_text = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
+                        lambda m: "**" + m[1] + "**" if re.search("этап|шаг", m[1], re.I) else m[0],
+                        prose_text) if labels and "__" in prose_text else prose_text
+    facts.elided, facts.stage_refs = {}, {}
+    bound_ends = set()
+    if has_cyr:
+        scan = _norm(stage_text)
+        legacy = any(w in low for w in ("пункт", "тур", "раунд"))
+        for rx in ([LABEL_RX] if labels else []) + ([ORDERED_RX] if legacy else []):
+            for m in rx.finditer(scan):
+                case = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m[4] or "").lower()]
+                for group in ((1, 2) if m[1] else (2,)):
+                    n, suffix = _ordinal(m[group])
+                    p, end = m.start(group), m.end(group) if group == 1 else m.end()
+                    if n and suffix == case and free(p, end):
+                        facts.items.append(label_fact(p, end, n))
+                        take(p, end)
+                        if group == 1:
+                            facts.elided[p] = m[3].lower()
+                        else:
+                            bound_ends.add(end)
+            flush_taken()
+        for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
+            if free(m.start(1), m.end()):
+                facts.items.append(label_fact(m.start(1), m.end(), m[2]))
+                take(m.start(1), m.end())
+                bound_ends.add(m.end())
+        flush_taken()
+
+    def quantity_after(m):
+        head = m[0].split()[0]
+        return (m.start() + len(head) in bound_ends or "№" not in m[0] and
+                re.search(r"(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[ \t\u00a0\u202f]+$",
+                          text[max(0, m.start()-32):m.start()], re.I))
+
+    alternative = re.compile(rf"{_SPACE}или{_SPACE}([0-9]{{1,3}})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)", re.I)
+    for m in re.finditer(rf"(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?{_SPACE}(?:№[{SEP}\t]*)?(\*{{0,2}})([0-9]{{1,3}})\1"
+                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I) if labels else ():
+        if free(m.start(), m.end()) and not (qty_tail(m.end()) or quantity_after(m)):
+            facts.stage_refs[m.start(2)] = label_fact(m.start(), m.end(), m[2])
+            alt = alternative.match(stage_text, m.end())
+            if alt and free(alt.start(1), alt.end()) and not qty_tail(alt.end()):
+                p = alt.start(1)
+                facts.items.append(label_fact(p, alt.end(), alt[1]))
+                facts.elided[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
+                take(p, alt.end())
+    flush_taken()
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
-        if not (m[0].lower().startswith("этап") and (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
-            take(m.start(1), m.end(1))
+        if m[0].lower().startswith(("этап", "шаг")) and (quantity_after(m) or
+                (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
+            continue
+        take(m.start(1), m.end(1))
     sp = "[ \\t\\u00a0\\u202f]"
     for m in re.finditer(r"(?m)^[ \t\u00a0\u202f\ufeff]*(?:>%s*)*(?:#{1,6}%s+)?(?:[-*+]%s+)?(?:\*\*|__|\*|_)?"
                          r"(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])" % (sp, sp, sp), text):
@@ -1599,21 +1648,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     for m in re.finditer(r"(\d)\ufe0f?\u20e3", text):
         take(m.start(1), m.end(1))
     flush_taken()
-    if has_cyr:
-        for m in re.finditer(rf"(?<!\w)на[{SEP}\t]+(([0-9]{{1,3}})[{SEP}\t]+этапе)\b", stage_text, re.I):
-            p = m.start(1)
-            if free(p, m.end()):
-                facts.items.append(Fact("number", m[2], text[p:m.end()], sent_of(p), p, hedge_before(p), "номер"))
-                take(p, m.end())
-        flush_taken()
-        for m in ORDERED_RX.finditer(stage_scan(norm_text)):
-            n, suffix = _ordinal(m.group(1))
-            if (n and suffix == {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m.group(2) or "").lower()]
-                    and free(m.start(), m.end())):
-                facts.items.append(Fact("number", str(n), text[m.start():m.end()], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), "номер"))
-                take(m.start(), m.end())
-        flush_taken()
 
     def _units_compat(u1: str, u2: str) -> bool:
         return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
@@ -2097,11 +2131,10 @@ def strip_utm(url: str) -> Tuple[str, int]:
     the '?' (when something is left) and the fragment."""
     try:
         parts = urlsplit(url)
-    except ValueError:  # a bracketed IPv6 host the link pattern cut short: leave it as is
+    except ValueError:  # Truncated IPv6.
         return url, 0
     if not parts.query:
         return url, 0
-    # HTML query separators may be escaped.
     sep = "&amp;" if "&amp;" in parts.query else "&"
     params = re.split(r"&(?:amp;)?", parts.query)
     kept = [x for x in params if not _is_assistant_utm(x)]
@@ -2409,7 +2442,7 @@ def _strip_tracking(text: str, keep_stress: bool = False) -> str:
         word = m.group(1)
         return m.group(0) if word is None else unicodedata.normalize("NFC", word.translate(HOMOGLYPH_TRANS))
 
-    # Keep citations, literals and homoglyphs inside code; clean prose only.
+    # Clean prose, not code.
     for _ in range(3):
         spans = _code_spans(text)
         parts, pos = [], 0
@@ -2478,7 +2511,6 @@ def _pair_short_dates(mine: Facts, other: Facts) -> None:
     if not known:
         return
     nm, no = Counter(f.value for f in mine.of("number")), Counter(f.value for f in other.of("number"))
-    # Reserve clock endpoints by occurrence.
     clocks = {f.pos: f.raw for f in mine.of("number") if f.unit == "время"}
     bounds = set()
     if len(clocks) >= 2 and any("." in raw for raw in clocks.values()):
@@ -2596,7 +2628,6 @@ def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]
         if not SERVICE_TAIL_RX.match(body.split("\n", 1)[0]):
             break
         if re.match(r"(?i)^\W*(?:если|могу)\b", body):
-            # Neither a delivery nor an offer owns an edit.
             offer = SERVICE_OFFER_RX.match(block)
             if not offer or not (SERVICE_ABOUT_RX.search(offer.group(1)) or SERVICE_SIZE_RX.search(offer.group(1))):
                 break
@@ -2762,7 +2793,6 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
             if not m.group().isdigit()]
     if not toks:
         return None
-    # Trim a trailing hedge preposition before binding.
     if len(toks) > 2 and toks[-1][1] in ITEM_HEDGE_PREPS and not _ITEM_SEP_RX.search(left_clean[toks[-1][3]:]):
         pre_toks = toks[:-1]
         if pre_toks[-1][1] == "чем" or any(
@@ -2930,7 +2960,6 @@ def _collect_item_data(facts: Facts, full_text: str):
                 if rem:
                     sig, disp = rem, " ".join(rem)
             reduced.append((sig, disp, nf))
-        # Reject conflicting values for one signature.
         vals_by_sig: Dict[Tuple[str, ...], set] = {}
         for sig, _, nf in reduced:
             vals_by_sig.setdefault(sig, set()).add(nf.value)
@@ -3072,7 +3101,6 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
         if len(cand_drop) > len(g_shared):
             reduced_g = [(reduce_sig(sig, disp, cand_drop)[0], reduce_sig(sig, disp, cand_drop)[1], nf)
                          for sig, disp, nf in g_items]
-            # Do not merge distinct source items.
             rg_bmap: dict = {}
             seen_rg_pairs = set()
             clashed_drop = False
@@ -3092,7 +3120,6 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
                 _bmap_put(rg_bmap, rsig, i)
         else:
             reduced_g = [(sig, disp, nf) for sig, disp, nf in g_items]
-        # Coalesce identical one-value signatures.
         entries: List[Tuple[Tuple[str, ...], str, str]] = []
         ent_bmap: dict = {}
         seen_ent_exact = set()
@@ -3241,14 +3268,11 @@ def _modal_link(words):
     cue, rest = words[i], words[:i] + words[i + 1:]
     verbs = [w for w in rest if _INFINITIVE.fullmatch(w)]
     if not verbs:
-        # Require an uncontested action noun.
         verbs = [w for w in rest if w in _ACTION_NOUNS or w.endswith(("ние", "ция"))]
         if len(verbs) != 1:
             return None
         rest[rest.index(verbs[0])] = _ACTION_NOUNS.get(verbs[0], verbs[0])
-    # Preserve ambiguous verb order.
     key = tuple(sorted(rest)) if len(verbs) == 1 else ("", *rest)
-    # Keep modality negation in scope.
     mode = _MODES[cue]
     counted = "может" if cue == "можно" or mode == "can" else ""
     if i and words[i - 1] == "не":
@@ -3267,7 +3291,6 @@ _OPEN_CLOSE = re.compile(r"(от|за)кр(?:ы(?:ть|л[аои]?|т[аоы]?|�
 
 
 def _venue_object(words, verb, place):
-    # A shop may open an account instead.
     if place + 1 < len(words) and words[place + 1] in ("меню", "доступа", "зрения", "договора"):
         return False
     if verb < place:
@@ -3279,14 +3302,12 @@ def _venue_object(words, verb, place):
 def _direction_links(words):
     if any(w in NEG_WORDS or w == "ли" for w in words):
         return
-    # Bind ordered bounds and units.
     if (sum(w in _METRICS for w in words) == 1 and
             any(w[:1].isdecimal() and p in ("на", "с", "со", "до", "в", "от") for p, w in zip(words, words[1:]))):
         hits = [(i, m) for i, w in enumerate(words) if (m := _TREND.fullmatch(w))]
         if len(hits) == 1:
             i, m = hits[0]
             yield ("trend", tuple(words[:i] + words[i + 1:])), ("up" if m.group(1) else "down", "")
-    # Exclude idioms and accounts from venues.
     venues = [i for i, w in enumerate(words) if w in _VENUES]
     if len(venues) == 1:
         hits = [(i, m) for i, w in enumerate(words) if (m := _OPEN_CLOSE.fullmatch(w))]
@@ -3337,24 +3358,22 @@ def _clause_links(text, flags, shared_neg):
 
 
 def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
-    # Report a changed negated argument once.
     def negated(facts):
         return {f.value for f in facts.of("negation") if f.hedge == "не" and f.unit != "polar_li"
                 and re.fullmatch(r"[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?", f.value)}
 
-    # Consume matched cues only.
     used_b, used_a, changes = Counter(), Counter(), {}
     if before != after:
         flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
                  if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
-        # Check rebinding; negation checks loss.
+        # Rebinding here; loss elsewhere.
         if re.search(r"\bнельзя\b", after, re.I):
             flags.add("ban")
         shared_neg = negated(fb) & negated(fa)
         rows = _link_changes(_clause_links(before, flags, shared_neg), _clause_links(after, flags, shared_neg))
         for (topic, _), old, new, src, edit, n in rows:
             if topic == "mode" and {old[0], new[0]} == {"can", "allow"}:
-                continue  # ability vs permission is ambiguous; keep the generic check
+                continue  # Ambiguous modality.
             used_b[old[1]] += n
             used_a[new[1]] += n
             if old[0] != new[0]:
@@ -3371,7 +3390,7 @@ def _additive_pairs(src: str, dst: str) -> int:
         if left:
             form = r"\s+".join(map(re.escape, left + ["и", m.group(2)]))
             forms[r"(?<!\w)" + form + r"(?![\w-])"] += 1
-    # A surviving phrase cannot credit another clause.
+    # Do not credit other clauses.
     return sum(min(n, max(0, len(re.findall(rx, dst)) - len(re.findall(rx, src)))) for rx, n in forms.items())
 # END_BLOCK_LOCAL_LINKS
 
@@ -3383,13 +3402,12 @@ _LETTER_LABEL = re.compile(r"\b(?:план|вариант|пункт|разде�
 
 @dataclass
 class _PersonGroup:
-    key: Tuple[str, ...]  # given name (or initials) first; empty for an ambiguous group
+    key: Tuple[str, ...]  # Initials first; empty if ambiguous.
     raw: str
     parts: List[Fact]
 
 
 def _name_with_initials(text: str, pos: int, word: str) -> str:
-    # Anchor split initials at the surname.
     if not _PERSON_PART.fullmatch(word):
         return ""
     surname = re.search(r"(?:ов|ев|ёв|ин|ын|ский|ская|енко)[ауы]?$", word)
@@ -3408,7 +3426,7 @@ def _name_with_initials(text: str, pos: int, word: str) -> str:
 
 
 def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
-    # Unknown names compete for dates only.
+    # Dates only for unknowns.
     groups = []
     for f in facts.of("name"):
         if groups:
@@ -3428,7 +3446,6 @@ def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
         elif len(group) > 3 or not all(_PERSON_PART.fullmatch(n.raw) for n in group):
             key = ()
         elif len(group) == 2 and key[1] in FIRST_NAME_FORMS and re.fullmatch(r"[а-я]{3,}[ое]в(?:[ау]|ым|ой)?", key[0]):
-            # Derived surnames may precede given names.
             key = key[::-1]
         elif (key[0] not in FIRST_NAME_FORMS or (len(group) > 1 and last.raw in FIRST_NAMES)
               or (len(group) == 3 and not re.search(r"(?:ич|вна|ична)$", key[1]))):
@@ -3491,7 +3508,7 @@ def _date_links(facts, people):
             owner = owners[bisect.bisect_left(starts, a)]
             if not owner.key:
                 continue
-            # Incidental names do not begin assignments.
+            # Incidental name, not assignee.
             first = owner.parts[0]
             head = first.pos - owner.raw.index(first.raw) - s0
             prefix = sent[a:max(a, min(head, days[i]))].strip().lower()
@@ -3501,7 +3518,7 @@ def _date_links(facts, people):
             yield owner.key, (d.value, years.get(d.pos, "")), (owner.raw, d.raw)
 
 
-# Require a sole legal name and unambiguous adjacent field.
+# Adjacent legal name only.
 _INN = re.compile(
     r'^[ \t\u00a0\u202f]*((?:ООО|АО|ОАО|ПАО|ЗАО)[ \t\u00a0\u202f]+(?:«[^«»|\r\n]+»|"[^"|\r\n]+"))'
     r'[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?'
@@ -3542,7 +3559,6 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
             edited = {tuple(raw): value for _, value, raw in right}
         delta = list(_link_changes(left, right))
         if kind == "tax_binding":
-            # Report disjoint swaps, not ambiguous chains.
             mates = {row[1]: (row[2], row[5]) for row in delta}
             if not delta or len(mates) != len(delta) or any(
                     mates.get(row[2]) != (row[1], row[5]) for row in delta):
@@ -3553,7 +3569,6 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
             x, y = delta
             if x[5] != y[5]:
                 continue
-            # Day/month and year may move separately.
             if not _calendar_exchange(original[tuple(x[3])], edited[tuple(x[4])],
                                       original[tuple(y[3])], edited[tuple(y[4])]):
                 continue
@@ -3633,7 +3648,6 @@ def _term_groups(text: str, facts: Facts) -> dict:
     for f in facts.of("number"):
         if f.unit == "время":
             zone = ZONE_RX.match(text, f.pos + len(f.raw))
-            # Name comparison covers abbreviations.
             if zone and zone.group(1) and zone.group(1)[0].isupper():
                 continue
             name = (zone.group(1) or zone.group(2)).lower() if zone else ""
@@ -3659,7 +3673,7 @@ def _term_groups(text: str, facts: Facts) -> dict:
             if not noun:
                 continue
             obj, end = _norm(noun.group().strip().lower()), noun.end()
-        # An opening date is not a daily rate.
+        # Exclude opening dates.
         period = _PERIOD_AFTER.match(text, end) or _PERIOD_BEFORE.search(left[:limit.start()].rstrip())
         if period:
             name = (period.group(1) or period.group(2)).lower()
@@ -3890,13 +3904,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             if f.pos + len(f.raw.split()[0]) in used:
                 continue
             if "№" not in f.raw and heading(fs, f):
-                if not budget[f.value]:
+                if f.raw.lower().startswith("шаг") or not budget[f.value]:
                     continue
                 budget[f.value] -= 1
             refs[p] = f
         fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
         fs.items.extend(refs.values())
-        shared.append(Counter(f.value for f in refs.values()))
+        shared.append(Counter(f.value for f in refs.values() if f.raw.lower().startswith("этап")))
     shared = shared[0] & shared[1]
     paired_years.append(_separate_common_years(fb, fa, before, after))
     _pair_short_dates(fb, fa)
@@ -3911,7 +3925,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
-    # Retain author facts.
     suspect = {a for a, b, _ in offers if any(
         a <= f.pos < b and f.kind != "subject" and not is_counter(before, f) and not (
             f.kind == "name" and re.search(r"(?i)\bв формате\s+(?:\w+\s+)?$", before[a:f.pos])) for f in fb.items)}
@@ -3923,9 +3936,8 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         held = sum(1 for f in eligible if any(a <= f.pos < b for a, b in service_spans))
         if sum(b - a for a, b in service_spans) > 0.4 * len(before) and held > 0.4 * len(fb.items):
             service_spans, tail_spans, offers = [], [], []
-    # Remove footer counts first.
+    # Footer counts first.
     if service_spans:
-        # Subtract retained counts.
         missing_counters = Counter(f.value for f in fb.of("number") if is_counter(before, f))
         missing_counters.subtract(f.value for f in fa.of("number") if is_counter(after, f))
         body = []
@@ -3989,7 +4001,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    # Tallies may be prose.
+    # Prose tallies.
     uncertain = {}
     for _, end, _ in offers:
         tally = SERVICE_TALLY_RX.match(before, end)
@@ -4007,10 +4019,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             k = f.value
             if f.unit == "номер":
                 post = f.raw.lower().startswith("этап")
-                if post and shared_refs.get(k):
+                noun = facts.elided.get(f.pos, f.raw.lower().split()[-1])
+                if noun.startswith("шаг") or f.raw.lower().startswith("шаг"):
+                    k = "step:" + k
+                elif post and shared_refs.get(k):
                     shared_refs[k] -= 1
                     k = "ref:" + k
-                elif post or f.raw.lower().split()[-1].startswith("этап"):
+                elif post or noun.startswith("этап"):
                     k = "stage:" + k
             d.setdefault(k, []).append(f)
         return d
@@ -4043,7 +4058,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         for value, items in bb.items():
             missing = len(items) - len(ba.get(value, []))
             if missing > 0 and kind == "number" and uncertain:
-                # Preserve other typed values.
                 possible = [f for f in items if not f.unit and f.pos in uncertain]
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
                         f.unit for f in ba.get(value, [])):
@@ -4060,7 +4074,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                     continue
                 errors.append({"kind": "lost", "what": label, "detail": items[0].raw})
             elif missing > 0:
-                # Keep lost units.
                 gone = lost_unit(items, ba[value]) if kind == "number" else None
                 if gone is not None:
                     errors.append({"kind": "lost", "what": label, "detail": gone.raw})
@@ -4097,7 +4110,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 elif units_b and not units_a:
                     checks.append({"kind": "unit", "what": "единица",
                                    "detail": "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)})
-            # Discount missing numbers.
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
             gone = max(0, len(items) - len(ba[value]))
@@ -4107,11 +4119,10 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 have = sum(n for h, n in now.items() if hedge_class(h) == cls)
                 if have < need and not (have and need - have <= gone):
                     lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
-            # Dashes mark bounds.
             for h in sorted(lost.difference(_RANGE_BOUNDS)):
                 checks.append({"kind": "hedge", "what": "оговорка",
                                "detail": _hedge_detail(h, items, ba[value])})
-            # Loss is not reversal.
+            # Loss != reversal.
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):
@@ -4121,7 +4132,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 dst = next(f for f in ba[value] if hedge_direction(f.hedge) == HEDGE_OPPOSITE[d])
                 errors.append({"kind": "inverted", "what": "оговорка",
                                "detail": "«%s %s» → «%s %s»" % (src.hedge, src.raw, dst.hedge, dst.raw)})
-    # Both values survive reversal.
+    # Both values remain.
     ratios_b = {f.value for f in fb.of("ratio")}
     ratios_a = {f.value for f in fa.of("ratio")}
     seen_r = set()
@@ -4138,7 +4149,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_NUMBERS_DIFF
 
     # START_BLOCK_MONTHS_DIFF
-    # A date can preserve a month.
     def months(facts: Facts, skip_service: bool = False) -> set:
         return {f.value for f in facts.of("month") if not (skip_service and in_service("month", f))} | {
             str(int(f.value[3:])) for f in facts.of("date")
@@ -4210,7 +4220,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             continue
         if f.pos in changed_b or _has_name_match(f.value, fn, after_exact, after_by2):
             continue
-        # Accept expanded acronyms.
         if f.value.isupper() and 2 <= len(f.value) <= 4:
             if after_init_ngrams is None:
                 init_chars = [w[0].lower() for w in after_words if w]
@@ -4267,7 +4276,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         return idx_map
 
     def _anchor(needle, index):
-        # Use the rarest prefix.
         offset, hits = 0, index.get(_qkey(needle[0]), ())
         for j in range(1, len(needle)):
             if not hits:
@@ -4315,7 +4323,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                    all(_same_qword(quotes_a[qi][pi - k + j], needle[j], exact) for j in range(n)) for qi, pi in hits)
 
     def _excerpts(src: str, dst: str) -> Tuple[str, str]:
-        # Keep two context words per side.
         x, y = _fold_spaces(src).split(" "), _fold_spaces(dst).split(" ")
         left = right = 0
         n = min(len(x), len(y))
@@ -4331,7 +4338,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             return ("… " if left else "") + text[start:len(text) - tail] + (" …" if right else "")
         return clip(src), clip(dst)
 
-    # Repeated words cannot identify speakers.
+    # No repeated anchors.
     speech_b, speech_a = {}, {}
     added_excerpt = None
     seen, st_b_idx = set(), {}
@@ -4378,7 +4385,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
 
     def punctuation(s: str) -> List[str]:
-        # Keep empty gaps for comma position.
+        # Keep empty comma gaps.
         return re.findall(r"[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])", _quote_scan(s))
 
     for key, dst in speech_a.items():
@@ -4389,7 +4396,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_QUOTES_DIFF
 
     # START_BLOCK_CODE_DIFF
-    # Require code, not missing delimiters.
+    # Require code, not delimiters.
     code_a = {f.value for f in fa.of("code")}
     flat_a = " ".join(after.split())
     for f in fb.of("code"):
@@ -4428,7 +4435,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                     can = r"(?<![а-яё])можно(?![а-яё])"
                     can_more_opt = len(re.findall(can, after_norm)) > len(re.findall(can, before_norm))
                 if can_more_opt:
-                    # A rephrased ban merits review.
                     item = {"kind": "inverted", "what": "отрицание", "detail": "«нельзя» пропало, а «можно» появилось"}
                     (errors if len(fa.of("negation")) < len(fb.of("negation")) else checks).append(item)
                     continue
@@ -4454,14 +4460,12 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                         continue
                 item = {"kind": "inverted", "what": "отрицание",
                         "detail": "«%s» в правке стоит без отрицания" % f.raw}
-                # An alternative can retain the refusal.
+                # Alternative may retain refusal.
                 (checks if f.unit == "contrast" or idx_a.all_instead(word) else errors).append(item)
         else:
-            # Negation may be prefixed.
             if idx_a.ne_prefix_count(word) <= idx_b.ne_prefix_count(word):
                 checks.append({"kind": "negation", "what": "отрицание",
                                "detail": "«%s» не найдено, проверь, что смысл сохранён" % f.raw})
-    # Check new negation.
     seen = set()
     for f in fa.of("negation"):
         word = f.value
@@ -4473,13 +4477,12 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         if src_hits and idx_b.none_negated(word) and idx_a.all_negated(word):
             if f.unit == "polar_li" and idx_b.all_questions(src_hits):
                 continue
-            # Review ambiguous negated senses.
             checks.append({"kind": "inverted", "what": "отрицание",
                            "detail": "«%s» в правке стоит с отрицанием" % f.raw})
     # END_BLOCK_NEGATIONS_DIFF
 
     # START_BLOCK_MODALITY_DIFF
-    # Ignore editing-offer modality.
+    # Ignore offer modality.
     modal_before = _mask_spans(prose_before, sorted((a, lead) for a, _, lead in offers))
     prose_before_norm = _fold_spaces(before_norm if modal_before == before else _norm(modal_before.lower()))
     prose_after_norm = _fold_spaces(after_norm if prose_after == after else _norm(prose_after.lower()))
@@ -4489,7 +4492,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         pat = r"(?<![а-яё])(?:%s)(?![а-яё])" % rx
         cues_b, cues_a = re.findall(pat, prose_before_norm), re.findall(pat, prose_after_norm)
         nb, na = len(cues_b), len(cues_a)
-        # Count residuals.
         if nb == na or nb - used_b[label] == na - used_a[label]:
             continue
         if label == "только" and (
@@ -4518,7 +4520,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_MODALITY_DIFF
 
     # START_BLOCK_MARKUP_DIFF
-    # Require structure; review emphasis; ignore autolinks.
+    # Structure required; review emphasis.
     emphasis = {"b", "strong", "i", "em", "mark", "u"}
     tags_b = Counter(t.lower() for t in HTML_TAG_RX.findall(prose_before))
     if sum(tags_b.values()) >= 2:
@@ -4622,7 +4624,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     mixed_units = {v for v, units in units_by_value.items() if len(units) > 1}
     names_b = fb.of("name")
     if mixed_units:
-        # Mixed-unit subjects need a recognized acronym.
+        # Need acronym for mixed units.
         typed_sents = {n.sent for n in non_delta_b if n.unit and n.value in mixed_units}
         edit_names = {_norm(f.value.lower()) for f in fa.of("name")}
         names_b.extend(f for f in fb.of("subject") if f.sent in typed_sents and f.raw.isupper()
@@ -4746,7 +4748,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             owners_by2.setdefault(bk, []).append(o)
     mixed_units.intersection_update(pairs, unowned_b)
     if mixed_units:
-        # New recipients may lack source amounts.
         for o in set().union(*groups):
             for bk in _name_keys(o):
                 mixed_owners_by2.setdefault(bk, []).append(o)
@@ -4908,14 +4909,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 continue
             nearby = near_b[n.value]
             if unit and n.value in typed_values:
-                # Use units to distinguish neighbours.
                 want = pairs_by_unit[n.value].get(unit)
                 if not want:
                     continue
                 nearby = near_unit_b[key]
             matched = here & want
             if n.value in unowned_b and matched:
-                # Prefer explicit same-unit owners.
+                # Prefer explicit typed owners.
                 seen_owners_a.setdefault(key, set()).update(matched)
             if not matched and someone not in here and here - nearby:
                 candidates.append((n, here, want))
@@ -4923,7 +4923,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 if all(not og.isdisjoint(seen_owners_a.get((v, unit), ()))
                        for og, units in owner_groups_b[v].items() for unit in units)}
         for n, here, want in candidates:
-            # Reserve each owner's typed amounts first.
+            # Reserve typed amounts first.
             unit = unit_of(n)
             if n.value in kept and unowned_b[n.value][unit] > unowned_a[(n.value, unit)]:
                 unowned_b[n.value][unit] -= 1
@@ -4937,7 +4937,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         checks.extend(_binding_checks(fb, fa, prose_before, prose_after, people_b, people_a))
     # END_BLOCK_BINDINGS
 
-    # Exclude service lines.
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)
@@ -4963,7 +4962,6 @@ def _dedupe(items: List[Dict]) -> List[Dict]:
 KIND_RU = {"lost": "потеряно", "added": "появилось", "unit": "изменилась", "swap": "перепутано",
            "inverted": "перевёрнуто", "changed": "изменено",
            "fewer": "реже", "hedge": "потеряна", "negation": "проверь"}
-# Agree the Russian verb with its noun.
 KIND_FEM = {"потеряно": "потеряна", "появилось": "появилась", "перевёрнуто": "перевёрнута",
                "перепутано": "перепутана"}
 KIND_MASC = {"потеряно": "потерян", "появилось": "появился", "перевёрнуто": "перевёрнут",
@@ -5066,7 +5064,7 @@ def receipt_hint(result: Dict) -> str:
 
 def _read(path: str, encoding: str = "utf-8-sig") -> str:
     if path == "-":
-        # Decode stdin bytes explicitly on Windows, not via its console code page.
+        # Use bytes on Windows.
         buf = getattr(sys.stdin, "buffer", None)
         if buf is not None:
             return buf.read().decode(encoding)

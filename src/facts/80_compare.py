@@ -192,13 +192,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             if f.pos + len(f.raw.split()[0]) in used:
                 continue
             if "№" not in f.raw and heading(fs, f):
-                if not budget[f.value]:
+                if f.raw.lower().startswith("шаг") or not budget[f.value]:
                     continue
                 budget[f.value] -= 1
             refs[p] = f
         fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
         fs.items.extend(refs.values())
-        shared.append(Counter(f.value for f in refs.values()))
+        shared.append(Counter(f.value for f in refs.values() if f.raw.lower().startswith("этап")))
     shared = shared[0] & shared[1]
     paired_years.append(_separate_common_years(fb, fa, before, after))
     _pair_short_dates(fb, fa)
@@ -213,7 +213,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
-    # Retain author facts.
     suspect = {a for a, b, _ in offers if any(
         a <= f.pos < b and f.kind != "subject" and not is_counter(before, f) and not (
             f.kind == "name" and re.search(r"(?i)\bв формате\s+(?:\w+\s+)?$", before[a:f.pos])) for f in fb.items)}
@@ -225,9 +224,8 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         held = sum(1 for f in eligible if any(a <= f.pos < b for a, b in service_spans))
         if sum(b - a for a, b in service_spans) > 0.4 * len(before) and held > 0.4 * len(fb.items):
             service_spans, tail_spans, offers = [], [], []
-    # Remove footer counts first.
+    # Footer counts first.
     if service_spans:
-        # Subtract retained counts.
         missing_counters = Counter(f.value for f in fb.of("number") if is_counter(before, f))
         missing_counters.subtract(f.value for f in fa.of("number") if is_counter(after, f))
         body = []
@@ -291,7 +289,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    # Tallies may be prose.
+    # Prose tallies.
     uncertain = {}
     for _, end, _ in offers:
         tally = SERVICE_TALLY_RX.match(before, end)
@@ -309,10 +307,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             k = f.value
             if f.unit == "номер":
                 post = f.raw.lower().startswith("этап")
-                if post and shared_refs.get(k):
+                noun = facts.elided.get(f.pos, f.raw.lower().split()[-1])
+                if noun.startswith("шаг") or f.raw.lower().startswith("шаг"):
+                    k = "step:" + k
+                elif post and shared_refs.get(k):
                     shared_refs[k] -= 1
                     k = "ref:" + k
-                elif post or f.raw.lower().split()[-1].startswith("этап"):
+                elif post or noun.startswith("этап"):
                     k = "stage:" + k
             d.setdefault(k, []).append(f)
         return d
@@ -345,7 +346,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         for value, items in bb.items():
             missing = len(items) - len(ba.get(value, []))
             if missing > 0 and kind == "number" and uncertain:
-                # Preserve other typed values.
                 possible = [f for f in items if not f.unit and f.pos in uncertain]
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
                         f.unit for f in ba.get(value, [])):
@@ -362,7 +362,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                     continue
                 errors.append({"kind": "lost", "what": label, "detail": items[0].raw})
             elif missing > 0:
-                # Keep lost units.
                 gone = lost_unit(items, ba[value]) if kind == "number" else None
                 if gone is not None:
                     errors.append({"kind": "lost", "what": label, "detail": gone.raw})
@@ -399,7 +398,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 elif units_b and not units_a:
                     checks.append({"kind": "unit", "what": "единица",
                                    "detail": "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)})
-            # Discount missing numbers.
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
             gone = max(0, len(items) - len(ba[value]))
@@ -409,11 +407,10 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 have = sum(n for h, n in now.items() if hedge_class(h) == cls)
                 if have < need and not (have and need - have <= gone):
                     lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
-            # Dashes mark bounds.
             for h in sorted(lost.difference(_RANGE_BOUNDS)):
                 checks.append({"kind": "hedge", "what": "оговорка",
                                "detail": _hedge_detail(h, items, ba[value])})
-            # Loss is not reversal.
+            # Loss != reversal.
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):
@@ -423,7 +420,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 dst = next(f for f in ba[value] if hedge_direction(f.hedge) == HEDGE_OPPOSITE[d])
                 errors.append({"kind": "inverted", "what": "оговорка",
                                "detail": "«%s %s» → «%s %s»" % (src.hedge, src.raw, dst.hedge, dst.raw)})
-    # Both values survive reversal.
+    # Both values remain.
     ratios_b = {f.value for f in fb.of("ratio")}
     ratios_a = {f.value for f in fa.of("ratio")}
     seen_r = set()
@@ -440,7 +437,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_NUMBERS_DIFF
 
     # START_BLOCK_MONTHS_DIFF
-    # A date can preserve a month.
     def months(facts: Facts, skip_service: bool = False) -> set:
         return {f.value for f in facts.of("month") if not (skip_service and in_service("month", f))} | {
             str(int(f.value[3:])) for f in facts.of("date")
@@ -512,7 +508,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             continue
         if f.pos in changed_b or _has_name_match(f.value, fn, after_exact, after_by2):
             continue
-        # Accept expanded acronyms.
         if f.value.isupper() and 2 <= len(f.value) <= 4:
             if after_init_ngrams is None:
                 init_chars = [w[0].lower() for w in after_words if w]
@@ -569,7 +564,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         return idx_map
 
     def _anchor(needle, index):
-        # Use the rarest prefix.
         offset, hits = 0, index.get(_qkey(needle[0]), ())
         for j in range(1, len(needle)):
             if not hits:
@@ -617,7 +611,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                    all(_same_qword(quotes_a[qi][pi - k + j], needle[j], exact) for j in range(n)) for qi, pi in hits)
 
     def _excerpts(src: str, dst: str) -> Tuple[str, str]:
-        # Keep two context words per side.
         x, y = _fold_spaces(src).split(" "), _fold_spaces(dst).split(" ")
         left = right = 0
         n = min(len(x), len(y))
@@ -633,7 +626,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             return ("… " if left else "") + text[start:len(text) - tail] + (" …" if right else "")
         return clip(src), clip(dst)
 
-    # Repeated words cannot identify speakers.
+    # No repeated anchors.
     speech_b, speech_a = {}, {}
     added_excerpt = None
     seen, st_b_idx = set(), {}
@@ -680,7 +673,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
 
     def punctuation(s: str) -> List[str]:
-        # Keep empty gaps for comma position.
+        # Keep empty comma gaps.
         return re.findall(r"[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])", _quote_scan(s))
 
     for key, dst in speech_a.items():
@@ -691,7 +684,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_QUOTES_DIFF
 
     # START_BLOCK_CODE_DIFF
-    # Require code, not missing delimiters.
+    # Require code, not delimiters.
     code_a = {f.value for f in fa.of("code")}
     flat_a = " ".join(after.split())
     for f in fb.of("code"):
@@ -730,7 +723,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                     can = r"(?<![а-яё])можно(?![а-яё])"
                     can_more_opt = len(re.findall(can, after_norm)) > len(re.findall(can, before_norm))
                 if can_more_opt:
-                    # A rephrased ban merits review.
                     item = {"kind": "inverted", "what": "отрицание", "detail": "«нельзя» пропало, а «можно» появилось"}
                     (errors if len(fa.of("negation")) < len(fb.of("negation")) else checks).append(item)
                     continue
@@ -756,14 +748,12 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                         continue
                 item = {"kind": "inverted", "what": "отрицание",
                         "detail": "«%s» в правке стоит без отрицания" % f.raw}
-                # An alternative can retain the refusal.
+                # Alternative may retain refusal.
                 (checks if f.unit == "contrast" or idx_a.all_instead(word) else errors).append(item)
         else:
-            # Negation may be prefixed.
             if idx_a.ne_prefix_count(word) <= idx_b.ne_prefix_count(word):
                 checks.append({"kind": "negation", "what": "отрицание",
                                "detail": "«%s» не найдено, проверь, что смысл сохранён" % f.raw})
-    # Check new negation.
     seen = set()
     for f in fa.of("negation"):
         word = f.value
@@ -775,13 +765,12 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         if src_hits and idx_b.none_negated(word) and idx_a.all_negated(word):
             if f.unit == "polar_li" and idx_b.all_questions(src_hits):
                 continue
-            # Review ambiguous negated senses.
             checks.append({"kind": "inverted", "what": "отрицание",
                            "detail": "«%s» в правке стоит с отрицанием" % f.raw})
     # END_BLOCK_NEGATIONS_DIFF
 
     # START_BLOCK_MODALITY_DIFF
-    # Ignore editing-offer modality.
+    # Ignore offer modality.
     modal_before = _mask_spans(prose_before, sorted((a, lead) for a, _, lead in offers))
     prose_before_norm = _fold_spaces(before_norm if modal_before == before else _norm(modal_before.lower()))
     prose_after_norm = _fold_spaces(after_norm if prose_after == after else _norm(prose_after.lower()))
@@ -791,7 +780,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         pat = r"(?<![а-яё])(?:%s)(?![а-яё])" % rx
         cues_b, cues_a = re.findall(pat, prose_before_norm), re.findall(pat, prose_after_norm)
         nb, na = len(cues_b), len(cues_a)
-        # Count residuals.
         if nb == na or nb - used_b[label] == na - used_a[label]:
             continue
         if label == "только" and (
@@ -820,7 +808,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     # END_BLOCK_MODALITY_DIFF
 
     # START_BLOCK_MARKUP_DIFF
-    # Require structure; review emphasis; ignore autolinks.
+    # Structure required; review emphasis.
     emphasis = {"b", "strong", "i", "em", "mark", "u"}
     tags_b = Counter(t.lower() for t in HTML_TAG_RX.findall(prose_before))
     if sum(tags_b.values()) >= 2:
@@ -924,7 +912,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     mixed_units = {v for v, units in units_by_value.items() if len(units) > 1}
     names_b = fb.of("name")
     if mixed_units:
-        # Mixed-unit subjects need a recognized acronym.
+        # Need acronym for mixed units.
         typed_sents = {n.sent for n in non_delta_b if n.unit and n.value in mixed_units}
         edit_names = {_norm(f.value.lower()) for f in fa.of("name")}
         names_b.extend(f for f in fb.of("subject") if f.sent in typed_sents and f.raw.isupper()
@@ -1048,7 +1036,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             owners_by2.setdefault(bk, []).append(o)
     mixed_units.intersection_update(pairs, unowned_b)
     if mixed_units:
-        # New recipients may lack source amounts.
         for o in set().union(*groups):
             for bk in _name_keys(o):
                 mixed_owners_by2.setdefault(bk, []).append(o)
@@ -1210,14 +1197,13 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 continue
             nearby = near_b[n.value]
             if unit and n.value in typed_values:
-                # Use units to distinguish neighbours.
                 want = pairs_by_unit[n.value].get(unit)
                 if not want:
                     continue
                 nearby = near_unit_b[key]
             matched = here & want
             if n.value in unowned_b and matched:
-                # Prefer explicit same-unit owners.
+                # Prefer explicit typed owners.
                 seen_owners_a.setdefault(key, set()).update(matched)
             if not matched and someone not in here and here - nearby:
                 candidates.append((n, here, want))
@@ -1225,7 +1211,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 if all(not og.isdisjoint(seen_owners_a.get((v, unit), ()))
                        for og, units in owner_groups_b[v].items() for unit in units)}
         for n, here, want in candidates:
-            # Reserve each owner's typed amounts first.
+            # Reserve typed amounts first.
             unit = unit_of(n)
             if n.value in kept and unowned_b[n.value][unit] > unowned_a[(n.value, unit)]:
                 unowned_b[n.value][unit] -= 1
@@ -1239,7 +1225,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         checks.extend(_binding_checks(fb, fa, prose_before, prose_after, people_b, people_a))
     # END_BLOCK_BINDINGS
 
-    # Exclude service lines.
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)

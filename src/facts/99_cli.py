@@ -2,7 +2,7 @@
 
 def _read(path: str, encoding: str = "utf-8-sig") -> str:
     if path == "-":
-        # Decode stdin bytes explicitly on Windows, not via its console code page.
+        # Use bytes on Windows.
         buf = getattr(sys.stdin, "buffer", None)
         if buf is not None:
             return buf.read().decode(encoding)

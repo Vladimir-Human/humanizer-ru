@@ -640,9 +640,16 @@
     const DATE_NAMED_RX = compile(
         r`(?<![.:,/])\b(${_DAY})(?:[${SEP}\t]*(?:[–—-]|,|или|и|по|до)[${SEP}\t]*(${_DAY}))?` +
         r`[${SEP}\t]+(${MONTHS})\b(?:[${SEP}\t]+([12]\d{3})(?=\b|г(?:\.|од[ауе]?\b)))?`, "i");
+    const rankGap = r`[${SEP}\t]+`;
+    const rankDigit = r`\d{1,3}-(?:й|го|му|м)`;
+    const rankHundreds = r`сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот`;
+    const rankTens = r`двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто`;
+    const rankWords = Object.keys(_ORDINALS).join("|");
+    const rank = r`(?:${rankDigit}|(?:(?:${rankHundreds})${rankGap})?(?:(?:${rankTens})${rankGap})?(?:${rankWords}))`;
+    const LABEL_RX = compile(r`(?<![\w.,:/-])(?:(${rank})${rankGap}или${rankGap})?(${rank})${rankGap}(этап|шаг)(а|у|е|ом)?\b`, "i");
     const ORDERED_RX = compile(
-        r`(?<![\w.,:/-])(\d{1,3}-(?:й|го|му|м)|${_TENS}(?:${Object.keys(_ORDINALS).join("|")}))` +
-        r`[${SEP}]+(?:этап|шаг|пункт|тур|раунд)(а|у|е|ом)?\b`, "i");
+        r`(?<![\w.,:/-])(\d{1,3}-(?:й|го|му|м)|${_TENS}(?:${rankWords}))` +
+        r`[${SEP}]+(?:пункт|тур|раунд)(а|у|е|ом)?\b`, "i");
     const VERSION_CUE_RX = compile(r`\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$`, "i");
     const DATE_DOT_RX = compile(r`\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))`, "i");
     const YEAR_MARK_RX = compile(r`[${SEP}\t]*(?:г\.|год[ауе]?\b)`, "i");
@@ -1461,7 +1468,11 @@
         }
         const words = split_space(lower(raw));
         let [n, suffix] = _ORDINALS[words[words.length - 1]];
-        if (words.length === 2) n = n < 10 ? WORD_NUM[words[0]] + n : 0;
+        for (let i = words.length - 2; i >= 0; --i) {
+            const part = WORD_NUM[words[i]];
+            if (n >= (part >= 100 ? 100 : 10)) return [0, suffix];
+            n += part;
+        }
         return [n, suffix];
     }
     function _calendar_day(day, month, year = "") {
@@ -1968,46 +1979,72 @@
             return _match_unit(text, q) || SCALE_RX.match(" " + slice(text, q, q + 32)) || (!unit && (AMOUNT_TAIL_RX.match(text, end) ||
                 compile(r`[‰‱]|[+−–—-]\s*[0-9]`).match(text, q)));
         }
+        const labelText = lower(text), labels = labelText.includes("этап") || labelText.includes("шаг");
         function stageScan(s) {
-            if (s.includes("__")) s = compile(r`(?<!\w)__([^_\r\n]{1,80})__(?!\w)`).sub(
-                m => lower(m.group(1)).includes("этап") ? "**" + m.group(1) + "**" : m.group(), s);
-            if (s.includes("\t")) s = compile(r`(?<![${SEP}\t])[${SEP}\t]+(?=этап(?:а|у|е|ом)?\b)`, "i").sub(
-                m => m.group().replace(/\t/g, " "), s);
-            return s;
+            return labels && s.includes("__") ? compile(r`(?<!\w)__([^_\r\n]{1,80})__(?!\w)`).sub(
+                m => /этап|шаг/iu.test(m.group(1)) ? "**" + m.group(1) + "**" : m.group(), s) : s;
         }
-        const stageProse = stageScan(prose_text);
+        const stageProse = stageScan(prose_text), boundEnds = new Set();
         facts.stage_refs = new Map();
-        for (const m of finditer(r`(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[${SEP}\t]+(?:№[${SEP}\t]*)?([0-9]{1,3})(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, stageProse, "i")) {
-            if (free(m.start(), m.end()) && !qty_tail(m.end())) {
-                facts.stage_refs.set(m.start(1), new Fact("number", m.group(1), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+        facts.elided = new Map();
+        if (has_cyr) {
+            const stages = _norm(stageProse);
+            const labelScans = (labels ? [LABEL_RX] : []).concat(["пункт", "тур", "раунд"].some(w => labelText.includes(w)) ? [ORDERED_RX] : []);
+            for (const rx of labelScans) {
+                for (const m of rx.finditer(stages)) {
+                    const label = rx === LABEL_RX;
+                    const need = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(label ? 4 : 2) || "")];
+                    for (const g of (label ? [1, 2] : [1])) {
+                        if (!m.group(g)) continue;
+                        const [n, suffix] = _ordinal(m.group(g)), p = m.start(g);
+                        const first = label && g === 1, end = first ? m.end(g) : m.end();
+                        if (!n || suffix !== need || !free(p, end)) continue;
+                        facts.items.push(new Fact("number", String(n), slice(text, p, end), sent_of(p), p, hedge_before(p), "номер"));
+                        if (first) facts.elided.set(p, lower(m.group(3)));
+                        else boundEnds.add(end);
+                        take(p, end);
+                    }
+                }
+                flush_taken();
+            }
+            if (labels) for (const m of finditer(r`(?<!\w)на[${SEP}\t]+(([0-9]{1,3})[${SEP}\t]+этапе)\b`, stageProse, "i")) {
+                const p = m.start(1);
+                if (free(p, m.end())) {
+                    facts.items.push(new Fact("number", m.group(2), slice(text, p, m.end()), sent_of(p), p, hedge_before(p), "номер"));
+                    boundEnds.add(m.end());
+                    take(p, m.end());
+                }
+            }
+            flush_taken();
+        }
+        function quantityAfter(m) {
+            return boundEnds.has(m.start() + len(split_space(m.group())[0])) ||
+                (!m.group().includes("№") && compile(r`(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[${SEP}\t]+$`, "i")
+                    .search(slice(text, Math.max(0, m.start() - 32), m.start())));
+        }
+        if (labels) for (const m of finditer(r`(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?[${SEP}\t]+(?:№[${SEP}\t]*)?(\*{0,2})([0-9]{1,3})\1(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, stageProse, "i")) {
+            if (free(m.start(), m.end()) && !qty_tail(m.end()) && !quantityAfter(m)) {
+                facts.stage_refs.set(m.start(2), new Fact("number", m.group(2), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+                const q = compile(r`[${SEP}\t]+или[${SEP}\t]+([0-9]{1,3})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)`, "i").match(stageProse, m.end());
+                if (q && free(q.start(1), q.end(1)) && !qty_tail(q.end(1))) {
+                    const p = q.start(1);
+                    facts.items.push(new Fact("number", q.group(1), slice(text, p, q.end(1)), sent_of(p), p, hedge_before(p), "номер"));
+                    facts.elided.set(p, lower(m.group()).startsWith("шаг") ? "шаг" : "этап");
+                    take(p, q.end(1));
+                }
             }
         }
+        flush_taken();
         for (const m of finditer(r`(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)`, text, "i")) {
             const n = NUM_RX.match(text, m.start(1));
-            if (!(lower(m.group()).startsWith("этап") && n && qty_tail(n.end(), true))) take(m.start(1), m.end(1));
+            if (!((lower(m.group()).startsWith("этап") || lower(m.group()).startsWith("шаг")) &&
+                (quantityAfter(m) || (n && qty_tail(n.end(), true))))) take(m.start(1), m.end(1));
         }
         const sp = r`[ \t\u00a0\u202f]`;
         for (const m of finditer(r`^[ \t\u00a0\u202f\ufeff]*(?:>${sp}*)*(?:#{1,6}${sp}+)?(?:[-*+]${sp}+)?(?:\*\*|__|\*|_)?(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])`, text, "m")) take(m.start(1), m.end(1));
         for (const m of finditer(r`(\d)\ufe0f?\u20e3`, text)) take(m.start(1), m.end(1));
         flush_taken();
-        if (has_cyr) {
-            for (const m of finditer(r`(?<!\w)на[${SEP}\t]+(([0-9]{1,3})[${SEP}\t]+этапе)\b`, stageProse, "i")) {
-                const p = m.start(1);
-                if (free(p, m.end())) {
-                    facts.items.push(new Fact("number", m.group(2), slice(text, p, m.end()), sent_of(p), p, hedge_before(p), "номер"));
-                    take(p, m.end());
-                }
-            }
-            flush_taken();
-            for (const m of ORDERED_RX.finditer(stageScan(norm_text))) {
-                const [n, suffix] = _ordinal(m.group(1));
-                if (n && suffix === {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(2) || "")] && free(m.start(), m.end())) {
-                    facts.items.push(new Fact("number", String(n), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
-                    take(m.start(), m.end());
-                }
-            }
-            flush_taken();
-        }
+
         function _units_compat(u1, u2) {
             return u1 === u2 || (u1 === "¥" && (u2 === "JPY" || u2 === "CNY")) || (u2 === "¥" && (u1 === "JPY" || u1 === "CNY"));
         }
@@ -4450,6 +4487,7 @@
             for (const [p, f] of facts.stage_refs) {
                 if (used.has(f.pos + len(split_space(f.raw)[0]))) continue;
                 if (!f.raw.includes("№") && heading(facts, f)) {
+                    if (lower(f.raw).startsWith("шаг")) continue;
                     const spare = budget.get(f.value) || 0;
                     if (!spare) continue;
                     budget.set(f.value, spare - 1);
@@ -4458,7 +4496,7 @@
             }
             facts.items = facts.items.filter(f => !(f.kind === "number" && !f.unit && refs.has(f.pos)));
             for (const f of refs.values()) facts.items.push(f);
-            refCounts.push(new Counter(Array.from(refs.values(), f => f.value)));
+            refCounts.push(new Counter(Array.from(refs.values()).filter(f => lower(f.raw).startsWith("этап")).map(f => f.value)));
         }
         const [b, a] = refCounts;
         const shared = new Map();
@@ -4611,11 +4649,13 @@
             for (const f of facts.of(kind)) {
                 let key = f.value;
                 if (f.unit === "номер") {
-                    if (lower(f.raw).startsWith("этап")) {
+                    const raw = lower(f.raw), noun = facts.elided.get(f.pos) || split_space(raw).slice(-1)[0];
+                    if (raw.startsWith("шаг") || noun.startsWith("шаг")) key = "step:" + f.value;
+                    else if (raw.startsWith("этап")) {
                         const n = remaining.get(f.value) || 0;
                         key = (n ? "ref:" : "stage:") + f.value;
                         if (n) remaining.set(f.value, n - 1);
-                    } else if (split_space(lower(f.raw)).slice(-1)[0].startsWith("этап")) key = "stage:" + f.value;
+                    } else if (noun.startsWith("этап")) key = "stage:" + f.value;
                 }
                 append_to(out, key, f);
             }

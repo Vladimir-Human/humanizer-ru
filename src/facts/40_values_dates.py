@@ -6,8 +6,11 @@ def _ordinal(raw: str) -> Tuple[int, str]:
         return int(digits), suffix.lower()
     words = raw.lower().split()
     n, suffix = _ORDINALS[words[-1]]
-    if len(words) == 2:
-        n = WORD_NUM[words[0]] + n if n < 10 else 0
+    for word in reversed(words[:-1]):
+        prefix = WORD_NUM[word]
+        if n >= (100 if prefix >= 100 else 10):
+            return 0, suffix
+        n += prefix
     return n, suffix
 
 

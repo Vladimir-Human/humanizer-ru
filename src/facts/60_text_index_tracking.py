@@ -214,11 +214,10 @@ def strip_utm(url: str) -> Tuple[str, int]:
     the '?' (when something is left) and the fragment."""
     try:
         parts = urlsplit(url)
-    except ValueError:  # a bracketed IPv6 host the link pattern cut short: leave it as is
+    except ValueError:  # Truncated IPv6.
         return url, 0
     if not parts.query:
         return url, 0
-    # HTML query separators may be escaped.
     sep = "&amp;" if "&amp;" in parts.query else "&"
     params = re.split(r"&(?:amp;)?", parts.query)
     kept = [x for x in params if not _is_assistant_utm(x)]
@@ -526,7 +525,7 @@ def _strip_tracking(text: str, keep_stress: bool = False) -> str:
         word = m.group(1)
         return m.group(0) if word is None else unicodedata.normalize("NFC", word.translate(HOMOGLYPH_TRANS))
 
-    # Keep citations, literals and homoglyphs inside code; clean prose only.
+    # Clean prose, not code.
     for _ in range(3):
         spans = _code_spans(text)
         parts, pos = [], 0

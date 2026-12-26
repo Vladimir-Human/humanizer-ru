@@ -306,24 +306,63 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32]) or not unit and (
                 AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q)))
 
-    def stage_scan(s):
-        if "__" in s:
-            s = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
-                       lambda m: "**" + m[1] + "**" if "этап" in m[1].lower() else m[0], s)
-        if "\t" in s:
-            s = re.sub(rf"(?<![{SEP}\t])[{SEP}\t]+(?=этап(?:а|у|е|ом)?\b)", lambda m: m[0].replace("\t", " "), s, flags=re.I)
-        return s
+    def label_fact(p, end, value):
+        return Fact("number", str(value), text[p:end], sent_of(p), p, hedge_before(p), "номер")
 
-    stage_text = stage_scan(prose_text)
-    facts.stage_refs = {}
-    for m in re.finditer(rf"(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[{SEP}\t]+(?:№[{SEP}\t]*)?([0-9]{{1,3}})"
-                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I):
-        if free(m.start(), m.end()) and not qty_tail(m.end()):
-            facts.stage_refs[m.start(1)] = Fact("number", m[1], text[m.start():m.end()], sent_of(m.start()), m.start(),
-                                                hedge_before(m.start()), "номер")
+    low = text.lower()
+    labels = "этап" in low or "шаг" in low
+    stage_text = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
+                        lambda m: "**" + m[1] + "**" if re.search("этап|шаг", m[1], re.I) else m[0],
+                        prose_text) if labels and "__" in prose_text else prose_text
+    facts.elided, facts.stage_refs = {}, {}
+    bound_ends = set()
+    if has_cyr:
+        scan = _norm(stage_text)
+        legacy = any(w in low for w in ("пункт", "тур", "раунд"))
+        for rx in ([LABEL_RX] if labels else []) + ([ORDERED_RX] if legacy else []):
+            for m in rx.finditer(scan):
+                case = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m[4] or "").lower()]
+                for group in ((1, 2) if m[1] else (2,)):
+                    n, suffix = _ordinal(m[group])
+                    p, end = m.start(group), m.end(group) if group == 1 else m.end()
+                    if n and suffix == case and free(p, end):
+                        facts.items.append(label_fact(p, end, n))
+                        take(p, end)
+                        if group == 1:
+                            facts.elided[p] = m[3].lower()
+                        else:
+                            bound_ends.add(end)
+            flush_taken()
+        for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
+            if free(m.start(1), m.end()):
+                facts.items.append(label_fact(m.start(1), m.end(), m[2]))
+                take(m.start(1), m.end())
+                bound_ends.add(m.end())
+        flush_taken()
+
+    def quantity_after(m):
+        head = m[0].split()[0]
+        return (m.start() + len(head) in bound_ends or "№" not in m[0] and
+                re.search(r"(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[ \t\u00a0\u202f]+$",
+                          text[max(0, m.start()-32):m.start()], re.I))
+
+    alternative = re.compile(rf"{_SPACE}или{_SPACE}([0-9]{{1,3}})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)", re.I)
+    for m in re.finditer(rf"(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?{_SPACE}(?:№[{SEP}\t]*)?(\*{{0,2}})([0-9]{{1,3}})\1"
+                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I) if labels else ():
+        if free(m.start(), m.end()) and not (qty_tail(m.end()) or quantity_after(m)):
+            facts.stage_refs[m.start(2)] = label_fact(m.start(), m.end(), m[2])
+            alt = alternative.match(stage_text, m.end())
+            if alt and free(alt.start(1), alt.end()) and not qty_tail(alt.end()):
+                p = alt.start(1)
+                facts.items.append(label_fact(p, alt.end(), alt[1]))
+                facts.elided[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
+                take(p, alt.end())
+    flush_taken()
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
-        if not (m[0].lower().startswith("этап") and (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
-            take(m.start(1), m.end(1))
+        if m[0].lower().startswith(("этап", "шаг")) and (quantity_after(m) or
+                (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
+            continue
+        take(m.start(1), m.end(1))
     sp = "[ \\t\\u00a0\\u202f]"
     for m in re.finditer(r"(?m)^[ \t\u00a0\u202f\ufeff]*(?:>%s*)*(?:#{1,6}%s+)?(?:[-*+]%s+)?(?:\*\*|__|\*|_)?"
                          r"(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])" % (sp, sp, sp), text):
@@ -331,21 +370,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     for m in re.finditer(r"(\d)\ufe0f?\u20e3", text):
         take(m.start(1), m.end(1))
     flush_taken()
-    if has_cyr:
-        for m in re.finditer(rf"(?<!\w)на[{SEP}\t]+(([0-9]{{1,3}})[{SEP}\t]+этапе)\b", stage_text, re.I):
-            p = m.start(1)
-            if free(p, m.end()):
-                facts.items.append(Fact("number", m[2], text[p:m.end()], sent_of(p), p, hedge_before(p), "номер"))
-                take(p, m.end())
-        flush_taken()
-        for m in ORDERED_RX.finditer(stage_scan(norm_text)):
-            n, suffix = _ordinal(m.group(1))
-            if (n and suffix == {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m.group(2) or "").lower()]
-                    and free(m.start(), m.end())):
-                facts.items.append(Fact("number", str(n), text[m.start():m.end()], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), "номер"))
-                take(m.start(), m.end())
-        flush_taken()
 
     def _units_compat(u1: str, u2: str) -> bool:
         return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))

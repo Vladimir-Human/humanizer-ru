@@ -5,7 +5,7 @@ def _norm(s: str) -> str:
 
 
 def _fold_spaces(s: str) -> str:
-    # Keep scan offsets and original spans.
+    # Preserve offsets.
     return s.replace("\u00a0", " ").replace("\u202f", " ")
 
 

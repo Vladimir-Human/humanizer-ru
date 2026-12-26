@@ -179,9 +179,16 @@ _DAY = (r"(?:\d{1,2}(?:-(?:го|му|е))?|%s(?:%s))" %
 DATE_NAMED_RX = re.compile(
     rf"(?<![.:,/])\b({_DAY})(?:[{SEP}\t]*(?:[–—-]|,|или|и|по|до)[{SEP}\t]*({_DAY}))?"
     rf"[{SEP}\t]+({MONTHS})\b(?:[{SEP}\t]+([12]\d{{3}})(?=\b|г(?:\.|од[ауе]?\b)))?", re.I)
+_DIGIT_ORD = r"\d{1,3}-(?:й|го|му|м)"
+_SPACE = rf"[{SEP}\t]+"
+_HUNDREDS = "сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот"
+_LABEL_TENS = "двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто"
+_RANK = rf"(?:{_DIGIT_ORD}|(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)}))"
+# Groups: elided ordinal (if any), final ordinal, head, case.
+LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}или{_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
 ORDERED_RX = re.compile(
-    rf"(?<![\w.,:/-])(\d{{1,3}}-(?:й|го|му|м)|{_TENS}(?:{'|'.join(_ORDINALS)}))"
-    rf"[{SEP}]+(?:этап|шаг|пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
+    rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(_ORDINALS)}))"
+    rf"[{SEP}]+(пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
 VERSION_CUE_RX = re.compile(r"\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$", re.I)
 DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))", re.I)
 YEAR_MARK_RX = re.compile(rf"[{SEP}\t]*(?:г\.|год[ауе]?\b)", re.I)
