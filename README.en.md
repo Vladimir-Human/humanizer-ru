@@ -223,7 +223,7 @@ just like any other message.
 
 ### Honest boundary, no guarantees
 
-Editing and paste cleanup may reduce the risk of a flag. No detector pass is guaranteed. Hidden
+The project benchmarks assessed style and fact preservation. They did not measure changes in detector flags. No detector pass is guaranteed. Hidden
 characters and swapped letters can themselves trigger «Подозрительный документ» (suspicious document).
 
 Results vary by detector version, length and genre. False positives occur even on human writing,
