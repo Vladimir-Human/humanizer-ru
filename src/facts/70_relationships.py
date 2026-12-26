@@ -335,6 +335,8 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
             toks = toks[intro_at + 1:]
         if len(toks) > 2 and toks[0][1] in ("в", "во", "на", "по") and toks[1][1] in ITEM_LEAD_LOCATIVES:
             toks = toks[2:]
+    if len(toks) == 2 and re.fullmatch(r"[А-ЯЁ][а-яё]+[еую]", toks[0][0]) and _is_item_verb(toks[1][1]):
+        toks.pop()
     while len(toks) > 1 and toks[0][1] in ITEM_LEAD_PREPS:
         toks = toks[1:]
     if any(toks[k][1] in ("и", "или", "либо", "да") for k in range(1, len(toks) - 1)):
@@ -565,7 +567,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
         got = drop_cache.get(dkey)
         if got is not None:
             return got
-        red_edit = [(reduce_sig(sig, disp, drop)[0], reduce_sig(sig, disp, drop)[1], nf)
+        red_edit = [(*reduce_sig(sig, disp, drop), nf)
                     for sig, disp, nf in edit_all]
         edit_idx_by_exact: Dict[Tuple[str, ...], List[int]] = {}
         edit_vals_by_exact: Dict[Tuple[str, ...], set] = {}
@@ -599,7 +601,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             if not any(_item_word_match(w, x) for x in cand_drop):
                 cand_drop.append(w)
         if len(cand_drop) > len(g_shared):
-            reduced_g = [(reduce_sig(sig, disp, cand_drop)[0], reduce_sig(sig, disp, cand_drop)[1], nf)
+            reduced_g = [(*reduce_sig(sig, disp, cand_drop), nf)
                          for sig, disp, nf in g_items]
             rg_bmap: dict = {}
             seen_rg_pairs = set()
@@ -1075,7 +1077,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
 
 
 def _align_hours(src: dict, dst: dict) -> None:
-    """Pair only surplus mentions. Move a comparison key, never infer a missing day part."""
+    """Pair surplus keys, no new day part."""
     def surplus(group, other, unit):
         return min(len(group) - len(other),
                    sum(f.unit == unit for f in group) - sum(f.unit == unit for f in other))
@@ -1097,7 +1099,7 @@ def _align_hours(src: dict, dst: dict) -> None:
 
 
 def _one_change(old, new, key):
-    """Cancel equal occurrences first; do not connect two competing replacements by order."""
+    """Cancel intact occurrences; pair one unique change."""
     was, now = Counter(map(key, old)), Counter(map(key, new))
     lost, added = was - now, now - was
     if len(lost) == len(added) == 1:
@@ -1105,26 +1107,31 @@ def _one_change(old, new, key):
     return None
 
 
-def _time_change(before: str, after: str, b: Fact, a: Fact) -> Dict:
+def _time_change(before, after, b, a, sole):
     def phrase(text, f):
         left = text[max(0, f.pos - 48):f.pos]
         cue = AT_HOUR_RX.search(left) or re.search(
             r"\b(?:на|до|после|продл\w+|длил\w+|займ\w+|в\s+течение)[ \u00a0\u202f]+$", left, re.I)
-        return (cue.group() if cue else "") + f.raw
+        return (cue[0] if cue else "") + f.raw
 
     if "ч" in (b.unit, a.unit):
+        def repeat(text, f):
+            m = re.search(r"\b([а-яё]+(?:ют|ят|ут|ет|ит|ем|им|те)) +(?:раз +в|с +интервалом) +$", _fold_spaces(text[max(0, f.pos-64):f.pos]).lower())
+            return m[1] if m and f.raw.lower().endswith(("ч","час","часа","часов")) else ""
+        if sole and (key := repeat(before, b)) and key == repeat(after, a):
+            return []
         why = "проверь, не перепутаны ли время и длительность"
     else:
         why = ("в исходнике" if b.unit == "время?" else "в правке") + " не указана часть суток"
-    return {"kind": "unit", "what": "время",
-            "detail": "«%s» → «%s»: %s" % (phrase(before, b), phrase(after, a), why)}
+    return [{"kind": "unit", "what": "время",
+             "detail": "«%s» → «%s»: %s" % (phrase(before, b), phrase(after, a), why)}]
 
 
 _DURATIONS = frozenset(("мс", "с", "мин", "ч", "дн", "нед", "мес", "год"))
 _TERM_RX = re.compile(rf"\b(за|через)[{SEP}]+$", re.I)
 _LIMIT_RX = re.compile(rf"\b(?:лимит|квота)[:—–{SEP}]+$", re.I)
 _OBJECT_RX = re.compile(rf"[{SEP}]+(?:[а-яё-]+(?:ых|их)[{SEP}]+)?[а-яё][а-яё-]+", re.I)
-_PERIOD = rf"(?:(?:в|за)[{SEP}]+(час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b"
+_PERIOD = rf"(?:(?:в|за)[{SEP}]+(секунду|минуту|час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b"
 _PERIOD_BEFORE = re.compile(rf"\b{_PERIOD}$", re.I)
 _PERIOD_AFTER = re.compile(rf"[{SEP}]+{_PERIOD}(?=[{SEP}]*(?:$|[.,;:!?\r\n)]|(?:и|или|а|на|для|по|с|в)\b))", re.I)
 _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "ежечасно": "час", "ежедневно": "день",
@@ -1132,48 +1139,41 @@ _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "еж�
 
 
 # START_CONTRACT: _term_groups
-# PURPOSE: Bind adjacent qualifiers only, not other limits' periods.
-# INPUTS: Text and its positioned facts.
-# OUTPUTS: (kind, value, optional object/unit) -> [(meaning, source text)].
+# PURPOSE: Adjacent explicit terms, no guessed owners.
+# INPUTS: text, positioned facts.
+# OUTPUTS: (kind,value,object?) -> [(meaning,raw)].
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _term_groups
 def _term_groups(text: str, facts: Facts) -> dict:
     groups = {}
-    labelled = re.search(r"\b(?:лимит|квота)\b", text, re.I)
+    def put(key, name, raw):
+        groups.setdefault(key, []).append((name, raw))
     for f in facts.of("number"):
         if f.unit == "время":
             zone = ZONE_RX.match(text, f.pos + len(f.raw))
-            if zone and zone.group(1) and zone.group(1)[0].isupper():
+            if zone and zone[1] and zone[1][0].isupper():
                 continue
-            name = (zone.group(1) or zone.group(2)).lower() if zone else ""
-            if name == "московскому":
-                name = "мск"
-            groups.setdefault(("часовой пояс", f.value), []).append((name, f.raw + (zone.group() if zone else "")))
-            continue
-        if not (f.unit in _DURATIONS or f.hedge or labelled):
+            name = (zone[1] or zone[2]).lower() if zone else ""
+            put(("часовой пояс", f.value), "мск" if name == "московскому" else name, f.raw + (zone[0] if zone else ""))
             continue
         left = text[max(0, f.pos - 64):f.pos]
         if f.unit in _DURATIONS:
             prep = _TERM_RX.search(left)
             if prep:
-                key = ("срок", f.value, f.unit)
-                groups.setdefault(key, []).append((prep.group(1).lower(), prep.group() + f.raw))
+                put(("срок", f.value, f.unit), prep[1].lower(), prep[0] + f.raw)
         limit = HEDGE_BEFORE_RX.search(_norm(left.lower())) if hedge_direction(f.hedge) else _LIMIT_RX.search(left)
-        if not limit:
-            continue
         end = f.pos + len(f.raw)
         obj = f.unit
         if not obj:
             noun = _OBJECT_RX.match(text, end)
             if not noun:
                 continue
-            obj, end = _norm(noun.group().strip().lower()), noun.end()
-        period = _PERIOD_AFTER.match(text, end) or _PERIOD_BEFORE.search(left[:limit.start()].rstrip())
+            obj, end = _norm(noun[0].strip().lower()), noun.end()
+        period = _PERIOD_AFTER.match(text, end) or (limit and _PERIOD_BEFORE.search(left[:limit.start()].rstrip()))
         if period:
-            name = (period.group(1) or period.group(2)).lower()
+            name = (period[1] or period[2]).lower()
             name = _PERIOD_SAME.get(name, name)
-            key = ("период лимита", f.value, obj)
-            groups.setdefault(key, []).append((name, text[f.pos:end]))
+            put(("период лимита" if limit else "период", f.value, obj), name, text[f.pos:end])
     return groups
 
 
@@ -1186,12 +1186,11 @@ def _term_changes(before: str, after: str, fb: Facts, fa: Facts) -> List[Dict]:
         pair = _one_change(group, new[key], lambda x: x[0]) if key in new else None
         if pair:
             (was, b), (now, a) = pair
-            if key[0] == "срок":
-                detail = "«%s» → «%s»: проверь, не изменился ли срок" % (b, a)
-            elif key[0] == "часовой пояс":
-                detail = "«%s» → «%s»: проверь часовой пояс" % (b, a)
+            if key[0] in ("срок", "часовой пояс"):
+                why = ", не изменился ли срок" if key[0] == "срок" else " часовой пояс"
+                detail = f"«{b}» → «{a}»: проверь{why}"
             else:
-                detail = "«%s»: %s → %s" % (b, was, now)
+                detail = f"«{b}»: {was} → {now}"
             out.append({"kind": "hedge", "what": key[0], "detail": detail})
     return out
 

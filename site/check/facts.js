@@ -1870,6 +1870,13 @@
             const win = _norm(lower(slice(text, Math.max(s0, pos - 36), pos)));
             return Boolean(RATIO_CUE_RX.search(win) && !TIME_PREP_RX.search(win));
         }
+        function clock(m, h, mm = "00", part = "", unit = "время", end = m.end()) {
+            if (h === 12 && part === "ночи") h = 0;
+            else if (h > 0 && h < 12 && (["дня", "вечера"].includes(part) || (part === "ночи" && h >= 10))) h += 12;
+            const p = m.start(), v = mm === "00" ? String(h) : h + ":" + mm;
+            facts.items.push(new Fact("number", v, slice(text, p, end), sent_of(p), p, hedge_before(p), unit));
+            take(p, end);
+        }
         for (const m of TIME_RX.finditer(text)) {
             if (char(text, m.end(1)) === "." && (_match_unit(text, m.end()) || ("-–—".includes(char(text, m.end())) && HYPHEN_UNIT_RX.match(norm_text, m.end())) ||
                 PREFIX_TIME_CURR_RX.search(slice(text, Math.max(0, m.start() - 6), m.start())) ||
@@ -1878,34 +1885,27 @@
                 SCALE_RX.match(text, m.end()))) continue;
             if (char(text, m.end(1)) === ":" && _ratio_cue_before(m.start())) continue;
             if (free(m.start(), m.end())) {
-                const hh = int(m.group(1)), mm = m.group(2);
-                const value = mm === "00" ? String(hh) : hh + ":" + mm;
-                facts.items.push(new Fact("number", value, m.group(), sent_of(m.start()), m.start(), hedge_before(m.start()), "время"));
-                take(m.start(), m.end());
+                const h = int(m.group(1)), end = m.end();
+                const part = compile(r`[${SEP}\t]+(утра|дня|вечера|ночи)\b`, "i").match(text, end);
+                if (h > 0 && h <= 12 && part && free(end, part.end()))
+                    clock(m, h, m.group(2), lower(part.group(1)), "время", part.end());
+                else clock(m, h, m.group(2));
             }
         }
         flush_taken();
         if (has_cyr) {
             for (const m of CLOCK_WORD_RX.finditer(norm_text)) {
                 if (!free(m.start(), m.end())) continue;
-                let hour, unit = "время";
                 if (m.group(1)) {
-                    hour = ["полночь", "полуночи"].includes(lower(m.group(1))) ? 0 : 12;
+                    clock(m, ["полночь", "полуночи"].includes(lower(m.group(1))) ? 0 : 12);
                 } else if (m.group(5)) {
-                    // Standalone «один» is not normally a quantity; only a clock cue licenses it here.
-                    hour = 1;
-                    unit = _hour_unit(text, m.start(), m.end(), "1", "");
-                    if (!unit) continue;
+                    const unit = _hour_unit(text, m.start(), m.end(), "1", "");
+                    if (unit) clock(m, 1, "00", "", unit);
                 } else {
                     const num = lower(m.group(2) || "один"), part = lower(m.group(4));
-                    if (part === "дня" && m.group(2) && !m.group(3)) continue;
-                    hour = /^\p{Nd}+$/u.test(num) ? int(num) : WORD_NUM[num] || 1;
-                    if (hour === 12) hour = part === "ночи" ? 0 : 12;
-                    else if (["дня", "вечера"].includes(part) || (part === "ночи" && hour >= 10)) hour += 12;
+                    if (part !== "дня" || !m.group(2) || m.group(3))
+                        clock(m, /^\p{Nd}+$/u.test(num) ? int(num) : WORD_NUM[num] || 1, "00", part);
                 }
-                facts.items.push(new Fact("number", String(hour), slice(text, m.start(), m.end()), sent_of(m.start()),
-                                          m.start(), hedge_before(m.start()), unit));
-                take(m.start(), m.end());
             }
             flush_taken();
         }
@@ -3366,6 +3366,7 @@
                 toks = toks.slice(2);
             }
         }
+        if (toks.length === 2 && fullmatch(r`[А-ЯЁ][а-яё]+[еую]`, toks[0][0]) && _is_item_verb(toks[1][1])) toks.pop();
         while (toks.length > 1 && ITEM_LEAD_PREPS.has(toks[0][1])) toks = toks.slice(1);
         for (let k = 1; k < toks.length - 1; k += 1) {
             if (["и", "или", "либо", "да"].includes(toks[k][1])) return null;
@@ -4228,37 +4229,44 @@
         }
         return null;
     }
-    function _time_change(before, after, b, a) {
+    function _time_change(before, after, b, a, sole) {
         function phrase(text, f) {
             const left = slice(text, Math.max(0, f.pos - 48), f.pos);
             const cue = AT_HOUR_RX.search(left) || search(
                 r`\b(?:на|до|после|продл\w+|длил\w+|займ\w+|в\s+течение)[ \u00a0\u202f]+$`, left, "i");
             return (cue ? cue.group() : "") + f.raw;
         }
+        if ([b.unit, a.unit].includes("ч")) {
+            function repeat(t, f) {
+                const m = search(r`\b([а-яё]+(?:ют|ят|ут|ет|ит|ем|им|те)) +(?:раз +в|с +интервалом) +$`, lower(_fold_spaces(slice(t, Math.max(0, f.pos - 64), f.pos))));
+                return m && ["ч","час","часа","часов"].some(u => lower(f.raw).endsWith(u)) ? m.group(1) : "";
+            }
+            const key = repeat(before, b);
+            if (sole && key && key === repeat(after, a)) return [];
+        }
         const why = [b.unit, a.unit].includes("ч") ? "проверь, не перепутаны ли время и длительность" :
             (b.unit === "время?" ? "в исходнике" : "в правке") + " не указана часть суток";
-        return {kind: "unit", what: "время", detail: `«${phrase(before, b)}» → «${phrase(after, a)}»: ${why}`};
+        return [{kind: "unit", what: "время", detail: `«${phrase(before, b)}» → «${phrase(after, a)}»: ${why}`}];
     }
 
     const _DURATIONS = new Set(["мс", "с", "мин", "ч", "дн", "нед", "мес", "год"]);
     const _TERM_RX = compile(r`\b(за|через)[${SEP}]+$`, "i");
     const _LIMIT_RX = compile(r`\b(?:лимит|квота)[:—–${SEP}]+$`, "i");
     const _OBJECT_RX = compile(r`[${SEP}]+(?:[а-яё-]+(?:ых|их)[${SEP}]+)?[а-яё][а-яё-]+`, "i");
-    const _PERIOD = r`(?:(?:в|за)[${SEP}]+(час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b`;
+    const _PERIOD = r`(?:(?:в|за)[${SEP}]+(секунду|минуту|час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b`;
     const _PERIOD_BEFORE = compile(r`\b${_PERIOD}$`, "i");
     const _PERIOD_AFTER = compile(r`[${SEP}]+${_PERIOD}(?=[${SEP}]*(?:$|[.,;:!?\r\n)]|(?:и|или|а|на|для|по|с|в)\b))`, "i");
     const _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "ежечасно": "час", "ежедневно": "день",
         "еженедельно": "неделя", "ежемесячно": "месяц", "ежегодно": "год"};
 
     // START_CONTRACT: _term_groups
-    // PURPOSE: Bind only adjacent qualifiers, never another limit's period in the same sentence.
+    // PURPOSE: Compare adjacent explicit periods and deadlines, not guessed owners.
     // INPUTS: text and its extracted facts, with positions in that text.
     // OUTPUTS: (qualifier type, value, optional object/unit) -> [(meaning, source fragment)].
     // SIDE_EFFECTS: none outside internal regex/index caches.
     // END_CONTRACT: _term_groups
     function _term_groups(text, facts) {
         const groups = new Map();
-        const labelled = search(r`\b(?:лимит|квота)\b`, text, "i");
         for (const f of facts.of("number")) {
             if (f.unit === "время") {
                 const zone = ZONE_RX.match(text, f.pos + len(f.raw));
@@ -4269,7 +4277,6 @@
                 append_to(groups, JSON.stringify(["часовой пояс", f.value]), [name, f.raw + (zone ? zone.group() : "")]);
                 continue;
             }
-            if (!(_DURATIONS.has(f.unit) || f.hedge || labelled)) continue;
             const left = slice(text, Math.max(0, f.pos - 64), f.pos);
             if (_DURATIONS.has(f.unit)) {
                 const prep = _TERM_RX.search(left);
@@ -4279,7 +4286,6 @@
                 }
             }
             const limit = hedge_direction(f.hedge) ? HEDGE_BEFORE_RX.search(_norm(lower(left))) : _LIMIT_RX.search(left);
-            if (!limit) continue;
             let end = f.pos + len(f.raw);
             let obj = f.unit;
             if (!obj) {
@@ -4289,11 +4295,11 @@
                 end = noun.end();
             }
             // «в день открытия» describes a date, not a daily rate.
-            const period = _PERIOD_AFTER.match(text, end) || _PERIOD_BEFORE.search(rstrip(slice(left, 0, limit.start())));
+            const period = _PERIOD_AFTER.match(text, end) || (limit && _PERIOD_BEFORE.search(rstrip(slice(left, 0, limit.start()))));
             if (period) {
                 const word = lower(period.group(1) || period.group(2));
                 const name = _PERIOD_SAME[word] || word;
-                const key = JSON.stringify(["период лимита", f.value, obj]);
+                const key = JSON.stringify([limit ? "период лимита" : "период", f.value, obj]);
                 append_to(groups, key, [name, slice(text, f.pos, end)]);
             }
         }
@@ -4872,7 +4878,7 @@
                         changed = _one_change(items, ba.get(value), f => f.unit);
                     }
                     if (changed && changed.every(f => ["время", "ч"].includes(unit_of(f)))) {
-                        checks.push(_time_change(before, after, ...changed));
+                        checks.push(..._time_change(before, after, ...changed, items.length === other.length && items.length === 1));
                     } else if (changed && (repeated_money || changed.every(f => ["¥", "JPY", "CNY"].includes(f.unit)))) {
                         const [b, a] = changed;
                         if ([b.unit, a.unit].includes("¥") && _units_match(b.unit, a.unit)) {

@@ -185,6 +185,16 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         win = _norm(text[max(s0, pos - 36):pos].lower())
         return bool(RATIO_CUE_RX.search(win) and not TIME_PREP_RX.search(win))
 
+    def clock(m, h, mm="00", part="", unit="время", end=None):
+        if h == 12 and part == "ночи":
+            h = 0
+        elif 0 < h < 12 and (part in ("дня", "вечера") or part == "ночи" and h >= 10):
+            h += 12
+        p, end = m.start(), end or m.end()
+        v = str(h) if mm == "00" else "%d:%s" % (h, mm)
+        facts.items.append(Fact("number", v, text[p:end], sent_of(p), p, hedge_before(p), unit))
+        take(p, end)
+
     if ":" in text or "." in text:
         for m in TIME_RX.finditer(text):
             if text[m.end(1)] == "." and (
@@ -198,35 +208,27 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if text[m.end(1)] == ":" and _ratio_cue_before(m.start()):
                 continue
             if free(m.start(), m.end()):
-                hh, mm = int(m.group(1)), m.group(2)
-                value = str(hh) if mm == "00" else "%d:%s" % (hh, mm)
-                facts.items.append(Fact("number", value, m.group(), sent_of(m.start()), m.start(),
-                                        hedge_before(m.start()), "время"))
-                take(m.start(), m.end())
+                h, end = int(m[1]), m.end()
+                part = re.compile(rf"[{SEP}\t]+(утра|дня|вечера|ночи)\b", re.I).match(text, end)
+                if 0 < h <= 12 and part and free(end, part.end()):
+                    clock(m, h, m[2], part[1].lower(), end=part.end())
+                else:
+                    clock(m, h, m[2])
         flush_taken()
     if has_cyr:
         for m in CLOCK_WORD_RX.finditer(norm_text):
             if not free(m.start(), m.end()):
                 continue
-            unit = "время"
-            if m.group(1):
-                hour = 0 if m.group(1).lower() in ("полночь", "полуночи") else 12
-            elif m.group(5):
-                hour, unit = 1, _hour_unit(text, m.start(), m.end(), "1", "")
-                if not unit:
-                    continue
+            if m[1]:
+                clock(m, 0 if m[1].lower() in ("полночь", "полуночи") else 12)
+            elif m[5]:
+                unit = _hour_unit(text, m.start(), m.end(), "1", "")
+                if unit:
+                    clock(m, 1, unit=unit)
             else:
-                num, part = (m.group(2) or "один").lower(), m.group(4).lower()
-                if part == "дня" and m.group(2) and not m.group(3):
-                    continue
-                hour = int(num) if num.isdecimal() else WORD_NUM.get(num, 1)
-                if hour == 12:
-                    hour = 0 if part == "ночи" else 12
-                elif part in ("дня", "вечера") or (part == "ночи" and hour >= 10):
-                    hour += 12
-            facts.items.append(Fact("number", str(hour), text[m.start():m.end()], sent_of(m.start()),
-                                    m.start(), hedge_before(m.start()), unit))
-            take(m.start(), m.end())
+                num, part = (m[2] or "один").lower(), m[4].lower()
+                if part != "дня" or not m[2] or m[3]:
+                    clock(m, int(num) if num.isdecimal() else WORD_NUM.get(num, 1), part=part)
         flush_taken()
 
     def _add_ratio(a_raw: str, b_raw: str, raw: str, pos: int) -> None:

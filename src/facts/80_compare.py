@@ -444,7 +444,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if repeated_money or (units_b | units_a) & {"время", "¥", "JPY", "CNY"}:
                     changed = _one_change(items, ba[value], lambda f: f.unit)
                 if changed and all(unit_of(f) in ("время", "ч") for f in changed):
-                    checks.append(_time_change(before, after, *changed))
+                    checks.extend(_time_change(before, after, *changed, len(items)==len(ba[value])==1))
                 elif changed and (repeated_money or all(f.unit in ("¥", "JPY", "CNY") for f in changed)):
                     b, a = changed
                     if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
