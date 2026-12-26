@@ -646,11 +646,13 @@
     const rankHundreds = r`сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот`;
     const rankTens = r`двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто`;
     const rankWords = Object.keys(_ORDINALS).join("|");
-    const rank = r`(?:${rankDigit}|(?:(?:${rankHundreds})${rankGap})?(?:(?:${rankTens})${rankGap})?(?:${rankWords}))`;
-    const LABEL_RX = compile(r`(?<![\w.,:/-])(?:(${rank})${rankGap}(?:или|либо)${rankGap})?(${rank})${rankGap}(этап|шаг)(а|у|е|ом)?\b`, "i");
-    const ORDERED_RX = compile(
-        r`(?<![\w.,:/-])(\d{1,3}-(?:й|го|му|м)|${_TENS}(?:${legacyOrdinals.join("|")}))` +
-        r`[${SEP}]+(?:пункт|тур|раунд)(а|у|е|ом)?\b`, "i");
+    const rankCount = r`(?:${rankGap}по${rankGap}счету)?`;
+    function labelRx(words, heads, gap = rankGap) {
+        const rank = r`(?:${rankDigit}|${words})${rankCount}`;
+        return compile(r`(?<![\w.,:/-])(?:(${rank})${rankGap}(?:или|либо)${rankGap})?(${rank})${gap}(${heads})(а|у|е|ом)?\b`, "i");
+    }
+    const LABEL_RX = labelRx(r`(?:(?:${rankHundreds})${rankGap})?(?:(?:${rankTens})${rankGap})?(?:${rankWords})`, "этап|шаг");
+    const ORDERED_RX = labelRx(r`${_TENS}(?:${legacyOrdinals.join("|")})`, "пункт|тур|раунд", r`[${SEP}]+`);
     const VERSION_CUE_RX = compile(r`\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$`, "i");
     const DATE_DOT_RX = compile(r`\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))`, "i");
     const YEAR_MARK_RX = compile(r`[${SEP}\t]*(?:г\.|год[ауе]?\b)`, "i");
@@ -1990,23 +1992,28 @@
         }
         const stageProse = stageScan(prose_text), boundEnds = new Set();
         facts.stage_refs = new Map();
-        facts.elided = new Map();
+        facts.rank_heads = new Map();
         if (has_cyr) {
             const stages = _norm(stageProse);
             const labelScans = (labels ? [LABEL_RX] : []).concat(["пункт", "тур", "раунд"].some(w => labelText.includes(w)) ? [ORDERED_RX] : []);
             for (const rx of labelScans) {
                 for (const m of rx.finditer(stages)) {
-                    const label = rx === LABEL_RX;
-                    const need = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(label ? 4 : 2) || "")];
-                    for (const g of (label ? [1, 2] : [1])) {
+                    const need = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(4) || "")];
+                    const arms = [];
+                    for (const g of [1, 2]) {
                         if (!m.group(g)) continue;
-                        const [n, suffix] = _ordinal(m.group(g)), p = m.start(g);
-                        const first = label && g === 1, end = first ? m.end(g) : m.end();
-                        if (!n || suffix !== need || !free(p, end)) continue;
+                        const ordinal = m.group(g), count = search(r`${rankGap}по${rankGap}счету$`, ordinal, "i");
+                        const [n, suffix] = _ordinal(count ? slice(ordinal, 0, count.start()) : ordinal);
+                        const p = m.start(g), end = g === 1 ? m.end(g) : m.end();
+                        if (n && suffix === need && free(p, end)) arms.push([g, p, end, n, count ? count.start() : len(ordinal)]);
+                    }
+                    if (rx === ORDERED_RX && arms.length && arms[arms.length - 1][0] !== 2) continue;
+                    for (const [g, p, end, n, size] of arms) {
                         facts.items.push(new Fact("number", String(n), slice(text, p, end), sent_of(p), p, hedge_before(p), "номер"));
-                        if (first) facts.elided.set(p, lower(m.group(3)));
-                        else boundEnds.add(end);
-                        take(p, end);
+                        facts.rank_heads.set(p, lower(m.group(3)));
+                        if (g === 2) boundEnds.add(end);
+                        take(p, p + size);
+                        take(m.end(g), end);
                     }
                 }
                 flush_taken();
@@ -2050,7 +2057,7 @@
                 if (q && free(q.start(1), q.end(1)) && !qty_tail(q.end(1))) {
                     const p = q.start(1);
                     facts.items.push(new Fact("number", q.group(1), slice(text, p, q.end(1)), sent_of(p), p, hedge_before(p), "номер"));
-                    facts.elided.set(p, lower(m.group()).startsWith("шаг") ? "шаг" : "этап");
+                    facts.rank_heads.set(p, lower(m.group()).startsWith("шаг") ? "шаг" : "этап");
                     take(p, q.end(1));
                 }
             }
@@ -4337,22 +4344,26 @@
         return report;
     }
 
+    function stageLabel(fs, f) {
+        return f.unit === "номер" && [undefined, "этап", "шаг"].includes(fs.rank_heads.get(f.pos));
+    }
+
     function _dated_stage_markers(before, fb, after, fa, skip = []) {
         const empty = [new Set(), new Set(), []];
         if (!before.toLowerCase().includes("этап") || !fb.of("number").some(f => f.unit === "номер")) return empty;
         function timeline(text, facts, spans = []) {
-            const years = [], amounts = [], marks = [];
+            const years = [], amounts = [[]], marks = [];
             for (const f of facts.of("number").sort((a, b) => a.pos - b.pos)) {
                 if (spans.length && !f.unit && spans.some(([a, b]) => a <= f.pos && f.pos < b)) continue;
-                if (f.unit === "номер") marks.push(f);
+                if (stageLabel(facts, f)) marks.push(f);
                 else if (f.unit === "год" && /^[1-9][0-9]{3}$/.test(f.value) &&
                          /^[0-9]{4}\s+год(?:у|а)?$/iu.test(f.raw)) {
                     const prev = years[years.length - 1];
                     if (prev && (f.value <= prev.value || f.sent <= prev.sent)) return null;
                     years.push(f);
                     amounts.push([]);
-                } else if (!years.length) return null;
-                else amounts[amounts.length - 1].push(JSON.stringify([f.value, f.unit, f.hedge]));
+                } else if (!years.length && f.unit !== "номер") return null;
+                else amounts[amounts.length - 1].push(JSON.stringify([f.value, facts.rank_heads.get(f.pos) || f.unit, f.hedge]));
             }
             const scan = spans.length ? _mask_spans(text, spans) : text;
             const mentions = scan.match(/(?<![а-яё])этап(?:а|у|е|ом|ы|ов|ам|ами|ах)?(?![а-яё])/giu) || [];
@@ -4409,7 +4420,7 @@
             }
             scan = _mask_spans(scan, quoteSpans);
             const at = new Map(nums.map(f => [f.pos, f]));
-            const labels = nums.filter(f => f.unit === "номер" && scan.startsWith(f.raw, to_utf16(scan, f.pos))).length;
+            const labels = nums.filter(f => stageLabel(fs, f) && scan.startsWith(f.raw, to_utf16(scan, f.pos))).length;
             const ids = new Set(), commas = new Set(), contexts = new Set();
             const gap = r`[${SEP}\t]`;
             const row = compile(r`${gap}*на${gap}+(.+?)${gap}+([а-яё]{1,28}ли)${gap}+(.+?)${gap}+([а-яё]{2,32})${gap}*`, "i");
@@ -4634,7 +4645,7 @@
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
         const errors = changedHeads;
-        if (fb.items.some(f => f.unit === "номер")) errors.push(..._stage_swaps(fb, before, fa, after));
+        if (fb.items.some(f => stageLabel(fb, f))) errors.push(..._stage_swaps(fb, before, fa, after));
         const service = [];
         const checks = _pair_dot_decimals(fb, fa).concat(_pair_dot_decimals(fa, fb));
 
@@ -4779,13 +4790,13 @@
             for (const f of facts.of(kind)) {
                 let key = f.value;
                 if (f.unit === "номер") {
-                    const raw = lower(f.raw), noun = facts.elided.get(f.pos) || split_space(raw).slice(-1)[0];
-                    if (raw.startsWith("шаг") || noun.startsWith("шаг")) key = "step:" + f.value;
-                    else if (raw.startsWith("этап")) {
-                        const n = remaining.get(f.value) || 0;
-                        key = (n ? "ref:" : "stage:") + f.value;
-                        if (n) remaining.set(f.value, n - 1);
-                    } else if (noun.startsWith("этап")) key = "stage:" + f.value;
+                    const raw = lower(f.raw);
+                    let head = facts.rank_heads.get(f.pos) || (raw.startsWith("шаг") ? "шаг" : "этап");
+                    if (raw.startsWith("этап") && remaining.get(key)) {
+                        remaining.set(key, remaining.get(key) - 1);
+                        head = "ref";
+                    }
+                    key = head + ":" + key;
                 }
                 append_to(out, key, f);
             }

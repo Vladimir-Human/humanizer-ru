@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Find lost, new, rebound or inverted facts in Russian drafts: exact numbers
-# (units, ranges, ratios, versions/IPs, accounts, ordinals, compounds), dates, clocks and durations;
-# names, acronyms, rates, links (ignore assistant utm_source), phones, email, quotes (nested,
-# direct, punctuation, blockquotes), code, negations, hedges, deltas, person/item/date/tax ID
-# links (incl. appositives), full names, action/object modality, intensifiers, scope, direction,
-# HTML and service wrappers. Ignore chat citations, invisibles, homoglyphs.
-# SCOPE: Offline stdlib heuristic; checks require review and block the ready note.
-# Errors are likely. Receipts count source items, not verified facts.
-# DEPENDS: Python 3.8+ standard library.
+# PURPOSE: Detect loss, addition, rebinding or reversal in Russian edits.
+# Exact numbers: units, ranges, ratios, versions/IPs, accounts, ordinals, compounds.
+# Dates, clocks, durations, names, acronyms, rates, links, phones, email, speech
+# (nested quotes, direct speech, punctuation, blockquotes), code, negation, hedges, deltas;
+# person/item/date/tax ID links, appositives, full names, action/object modality, degree,
+# scope, direction, HTML, service text. Ignore assistant utm_source, chat citations, invisibles, homoglyphs.
+# SCOPE: Offline heuristic. Checks block ready notes pending review.
+# Errors are likely; receipts count source items, not verified facts.
+# DEPENDS: Python 3.8+ stdlib.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# _canon_num: scaled exact decimals.
-# _ordinal / _calendar_day / _pair_short_dates: ranks and dates, not versions.
-# _hour_unit / _align_hours / _time_change: clocks/durations.
-# _term_groups / _term_changes: zones, qualified durations, per-object rates.
+# _canon_num: exact decimal scaling.
+# _ordinal / _calendar_day / _pair_short_dates: ranks vs dates.
+# _hour_unit / _align_hours / _time_change: clocks vs durations.
+# _term_groups / _term_changes: zones, durations, rates.
 # extract: text -> Facts.
-# _quotes: same-line prose quotes, unique speech punctuation.
-# clause_spans / list_clauses / clause_span / is_list: split clauses for binding.
-# _link_changes / _local_checks: cancel stable links, including repeated actions.
-# _person_groups / _binding_checks: people, dates, labelled organisation IDs.
-# compare: drafts -> errors/checks/service/counts.
-# _service_regions: removed wrappers, tails, offers; both modality passes.
-# render / receipt / receipt_hint: report, source counts, losses, review.
-# main: check_facts.py before.txt after.txt [--json] [--encoding ENC]; exit 0/1/2.
+# _quotes: line-local quotes, speech punctuation.
+# clause_spans / list_clauses / clause_span / is_list: binding spans.
+# _link_changes / _local_checks: cancel intact links, even repeats.
+# _person_groups / _binding_checks: dates, people, labelled org IDs.
+# compare: errors, checks, service, counts.
+# _service_regions: wrappers, tails, offers for both modality passes.
+# render / receipt / receipt_hint: findings and source counts.
+# main: CLI; exit 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 

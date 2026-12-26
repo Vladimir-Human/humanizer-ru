@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Find lost, new, rebound or inverted facts in Russian drafts: exact numbers
-# (units, ranges, ratios, versions/IPs, accounts, ordinals, compounds), dates, clocks and durations;
-# names, acronyms, rates, links (ignore assistant utm_source), phones, email, quotes (nested,
-# direct, punctuation, blockquotes), code, negations, hedges, deltas, person/item/date/tax ID
-# links (incl. appositives), full names, action/object modality, intensifiers, scope, direction,
-# HTML and service wrappers. Ignore chat citations, invisibles, homoglyphs.
-# SCOPE: Offline stdlib heuristic; checks require review and block the ready note.
-# Errors are likely. Receipts count source items, not verified facts.
-# DEPENDS: Python 3.8+ standard library.
+# PURPOSE: Detect loss, addition, rebinding or reversal in Russian edits.
+# Exact numbers: units, ranges, ratios, versions/IPs, accounts, ordinals, compounds.
+# Dates, clocks, durations, names, acronyms, rates, links, phones, email, speech
+# (nested quotes, direct speech, punctuation, blockquotes), code, negation, hedges, deltas;
+# person/item/date/tax ID links, appositives, full names, action/object modality, degree,
+# scope, direction, HTML, service text. Ignore assistant utm_source, chat citations, invisibles, homoglyphs.
+# SCOPE: Offline heuristic. Checks block ready notes pending review.
+# Errors are likely; receipts count source items, not verified facts.
+# DEPENDS: Python 3.8+ stdlib.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# _canon_num: scaled exact decimals.
-# _ordinal / _calendar_day / _pair_short_dates: ranks and dates, not versions.
-# _hour_unit / _align_hours / _time_change: clocks/durations.
-# _term_groups / _term_changes: zones, qualified durations, per-object rates.
+# _canon_num: exact decimal scaling.
+# _ordinal / _calendar_day / _pair_short_dates: ranks vs dates.
+# _hour_unit / _align_hours / _time_change: clocks vs durations.
+# _term_groups / _term_changes: zones, durations, rates.
 # extract: text -> Facts.
-# _quotes: same-line prose quotes, unique speech punctuation.
-# clause_spans / list_clauses / clause_span / is_list: split clauses for binding.
-# _link_changes / _local_checks: cancel stable links, including repeated actions.
-# _person_groups / _binding_checks: people, dates, labelled organisation IDs.
-# compare: drafts -> errors/checks/service/counts.
-# _service_regions: removed wrappers, tails, offers; both modality passes.
-# render / receipt / receipt_hint: report, source counts, losses, review.
-# main: check_facts.py before.txt after.txt [--json] [--encoding ENC]; exit 0/1/2.
+# _quotes: line-local quotes, speech punctuation.
+# clause_spans / list_clauses / clause_span / is_list: binding spans.
+# _link_changes / _local_checks: cancel intact links, even repeats.
+# _person_groups / _binding_checks: dates, people, labelled org IDs.
+# compare: errors, checks, service, counts.
+# _service_regions: wrappers, tails, offers for both modality passes.
+# render / receipt / receipt_hint: findings and source counts.
+# main: CLI; exit 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 
@@ -245,16 +245,17 @@ _DAY = (r"(?:\d{1,2}(?:-(?:го|му|е))?|%s(?:%s))" %
 DATE_NAMED_RX = re.compile(
     rf"(?<![.:,/])\b({_DAY})(?:[{SEP}\t]*(?:[–—-]|,|или|и|по|до)[{SEP}\t]*({_DAY}))?"
     rf"[{SEP}\t]+({MONTHS})\b(?:[{SEP}\t]+([12]\d{{3}})(?=\b|г(?:\.|од[ауе]?\b)))?", re.I)
-_DIGIT_ORD = r"\d{1,3}-(?:й|го|му|м)"
 _SPACE = rf"[{SEP}\t]+"
 _HUNDREDS = "сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот"
 _LABEL_TENS = "двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто"
-_RANK = rf"(?:{_DIGIT_ORD}|(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)}))"
-# Elided rank, rank, head, case.
-LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}(?:или|либо){_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
-ORDERED_RX = re.compile(
-    rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(w for w, (n, _) in _ORDINALS.items() if n <= 30)}))"
-    rf"[{SEP}]+(пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
+
+def _label_rx(words, heads, gap=_SPACE):
+    rank = rf"(?:\d{{1,3}}-(?:й|го|му|м)|{words})(?:{_SPACE}по{_SPACE}счету)?"
+    return re.compile(rf"(?<![\w.,:/-])(?:({rank}){_SPACE}(?:или|либо){_SPACE})?({rank}){gap}({heads})(а|у|е|ом)?\b", re.I)
+
+
+LABEL_RX = _label_rx(rf"(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)})", "этап|шаг")
+ORDERED_RX = _label_rx(rf"{_TENS}(?:{'|'.join(w for w, (n, _) in _ORDINALS.items() if n <= 30)})", "пункт|тур|раунд", rf"[{SEP}]+")
 VERSION_CUE_RX = re.compile(r"\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$", re.I)
 DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))", re.I)
 YEAR_MARK_RX = re.compile(rf"[{SEP}\t]*(?:г\.|год[ауе]?\b)", re.I)
@@ -1585,7 +1586,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     stage_text = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
                         lambda m: "**" + m[1] + "**" if re.search("этап|шаг", m[1], re.I) else m[0],
                         prose_text) if labels and "__" in prose_text else prose_text
-    facts.elided, facts.stage_refs = {}, {}
+    facts.rank_heads, facts.stage_refs = {}, {}
     bound_ends = set()
     if has_cyr:
         scan = _norm(stage_text)
@@ -1593,16 +1594,22 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         for rx in ([LABEL_RX] if labels else []) + ([ORDERED_RX] if legacy else []):
             for m in rx.finditer(scan):
                 case = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m[4] or "").lower()]
-                for group in ((1, 2) if m[1] else (2,)):
-                    n, suffix = _ordinal(m[group])
-                    p, end = m.start(group), m.end(group) if group == 1 else m.end()
+                arms = []
+                for g in ((1, 2) if m[1] else (2,)):
+                    rank = m[g].rsplit(None, 2)[0] if m[g].lower().endswith("счету") else m[g]
+                    n, suffix = _ordinal(rank)
+                    p, end = m.start(g), m.end(g) if g == 1 else m.end()
                     if n and suffix == case and free(p, end):
-                        facts.items.append(label_fact(p, end, n))
-                        take(p, end)
-                        if group == 1:
-                            facts.elided[p] = m[3].lower()
-                        else:
-                            bound_ends.add(end)
+                        arms.append((g, p, end, n, len(rank)))
+                if rx is ORDERED_RX and arms and arms[-1][0] != 2:
+                    continue
+                for g, p, end, n, size in arms:
+                    facts.items.append(label_fact(p, end, n))
+                    take(p, p + size)
+                    take(m.end(g), end)
+                    facts.rank_heads[p] = m[3].lower()
+                    if g == 2:
+                        bound_ends.add(end)
             flush_taken()
         for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
             if free(m.start(1), m.end()):
@@ -1639,7 +1646,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if alt and free(alt.start(1), alt.end()) and not qty_tail(alt.end()):
                 p = alt.start(1)
                 facts.items.append(label_fact(p, alt.end(), alt[1]))
-                facts.elided[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
+                facts.rank_heads[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
                 take(p, alt.end())
     flush_taken()
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
@@ -3204,9 +3211,9 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
 
 # START_BLOCK_LOCAL_LINKS
 # START_CONTRACT: _link_changes
-# PURPOSE: Ignore reordering and cancel repeated intact links before pairing residuals.
-# INPUTS: Two streams of (anchor, value, original evidence), in text order.
-# OUTPUTS: Only unambiguous one-to-one changes, including their multiplicity.
+# PURPOSE: Cancel intact links, repeats included, in any order.
+# INPUTS: Both streams of (anchor, value, evidence) in text order.
+# OUTPUTS: Unambiguous one-to-one residuals with counts.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _link_changes
 def _link_changes(before, after):
@@ -3531,9 +3538,9 @@ def _align_keys(lk, rk):
 
 
 # START_CONTRACT: _binding_checks
-# PURPOSE: Report both sides of a reciprocal exchange once, not as lost facts.
-# INPUTS: Extracted dates and names, code-masked prose; never the nearest number.
-# OUTPUTS: Zero or one check per field type. Amount errors are independent.
+# PURPOSE: Report both sides of a swap once, not as losses.
+# INPUTS: Dates, names, code-masked prose; no nearest-number rule.
+# OUTPUTS: At most one check per field; amount errors stay separate.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _binding_checks
 def _binding_checks(fb, fa, before, after, people_b, people_a):
@@ -3628,9 +3635,9 @@ _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "еж�
 
 
 # START_CONTRACT: _term_groups
-# PURPOSE: Bind only adjacent qualifiers, never another limit's period in the same sentence.
-# INPUTS: text and its extracted facts, with positions in that text.
-# OUTPUTS: (qualifier type, value, optional object/unit) -> [(meaning, source fragment)].
+# PURPOSE: Bind adjacent qualifiers only, not other limits' periods.
+# INPUTS: Text and its positioned facts.
+# OUTPUTS: (kind, value, optional object/unit) -> [(meaning, source text)].
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _term_groups
 def _term_groups(text: str, facts: Facts) -> dict:
@@ -3713,6 +3720,10 @@ def compare(before: str, after: str) -> Dict:
     return _compare_calendar_scoped(before, after)
 
 
+def _stage_label(fs, f):
+    return f.unit == "номер" and fs.rank_heads.get(f.pos) in (None, "этап", "шаг")
+
+
 def _dated_stage_markers(before, fb, after, fa, skip=()):
     """Find redundant dated stage labels."""
     empty = (set(), set(), [])
@@ -3720,11 +3731,11 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
         return empty
 
     def timeline(text, facts, spans=()):
-        years, amounts, marks = [], [], []
+        years, amounts, marks = [], [Counter()], []
         for f in sorted(facts.of("number"), key=lambda x: x.pos):
             if spans and not f.unit and any(a <= f.pos < b for a, b in spans):
                 continue
-            if f.unit == "номер":
+            if _stage_label(facts, f):
                 marks.append(f)
             elif (f.unit == "год" and re.fullmatch(r"[1-9][0-9]{3}", f.value)
                   and re.fullmatch(r"[0-9]{4}\s+год(?:у|а)?", f.raw, re.I)):
@@ -3732,10 +3743,10 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
                     return None
                 years.append(f)
                 amounts.append(Counter())
-            elif not years:
+            elif not years and f.unit != "номер":
                 return None
             else:
-                amounts[-1][(f.value, f.unit, f.hedge)] += 1
+                amounts[-1][(f.value, facts.rank_heads.get(f.pos, f.unit), f.hedge)] += 1
 
         scan = _mask_spans(text, spans) if spans else text
         if len(years) < 3 or len(re.findall(
@@ -3803,7 +3814,7 @@ def _stage_swaps(fs, text):
             opens.append(ends[c])
     text = _mask_spans(text, spans)
     nums = fs.of("number")
-    labels = sum(f.unit == "номер" and text.startswith(f.raw, f.pos) for f in nums)
+    labels = sum(_stage_label(fs, f) and text.startswith(f.raw, f.pos) for f in nums)
     if labels < 2:
         return {}
     at = {f.pos: f for f in nums}
@@ -3966,7 +3977,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     _pair_short_dates(fb, fa)
     _pair_short_dates(fa, fb)
     errors: List[Dict] = changed_heads
-    if any(f.unit == "номер" for f in fb.items):
+    if any(_stage_label(fb, f) for f in fb.items):
         a, b = _stage_swaps(fb, before), _stage_swaps(fa, after)
         if a and a.keys() == b.keys() and Counter(a.values()) == Counter(b.values()):
             for key, value in a.items():
@@ -4071,15 +4082,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         for f in facts.of(kind):
             k = f.value
             if f.unit == "номер":
-                post = f.raw.lower().startswith("этап")
-                noun = facts.elided.get(f.pos, f.raw.lower().split()[-1])
-                if noun.startswith("шаг") or f.raw.lower().startswith("шаг"):
-                    k = "step:" + k
-                elif post and shared_refs.get(k):
+                raw = f.raw.lower()
+                head = facts.rank_heads.get(f.pos, "шаг" if raw.startswith("шаг") else "этап")
+                if raw.startswith("этап") and shared_refs.get(k):
                     shared_refs[k] -= 1
-                    k = "ref:" + k
-                elif post or noun.startswith("этап"):
-                    k = "stage:" + k
+                    head = "ref"
+                k = head + ":" + k
             d.setdefault(k, []).append(f)
         return d
 

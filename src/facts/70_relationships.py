@@ -708,9 +708,9 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
 
 # START_BLOCK_LOCAL_LINKS
 # START_CONTRACT: _link_changes
-# PURPOSE: Ignore reordering and cancel repeated intact links before pairing residuals.
-# INPUTS: Two streams of (anchor, value, original evidence), in text order.
-# OUTPUTS: Only unambiguous one-to-one changes, including their multiplicity.
+# PURPOSE: Cancel intact links, repeats included, in any order.
+# INPUTS: Both streams of (anchor, value, evidence) in text order.
+# OUTPUTS: Unambiguous one-to-one residuals with counts.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _link_changes
 def _link_changes(before, after):
@@ -1035,9 +1035,9 @@ def _align_keys(lk, rk):
 
 
 # START_CONTRACT: _binding_checks
-# PURPOSE: Report both sides of a reciprocal exchange once, not as lost facts.
-# INPUTS: Extracted dates and names, code-masked prose; never the nearest number.
-# OUTPUTS: Zero or one check per field type. Amount errors are independent.
+# PURPOSE: Report both sides of a swap once, not as losses.
+# INPUTS: Dates, names, code-masked prose; no nearest-number rule.
+# OUTPUTS: At most one check per field; amount errors stay separate.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _binding_checks
 def _binding_checks(fb, fa, before, after, people_b, people_a):
@@ -1132,9 +1132,9 @@ _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "еж�
 
 
 # START_CONTRACT: _term_groups
-# PURPOSE: Bind only adjacent qualifiers, never another limit's period in the same sentence.
-# INPUTS: text and its extracted facts, with positions in that text.
-# OUTPUTS: (qualifier type, value, optional object/unit) -> [(meaning, source fragment)].
+# PURPOSE: Bind adjacent qualifiers only, not other limits' periods.
+# INPUTS: Text and its positioned facts.
+# OUTPUTS: (kind, value, optional object/unit) -> [(meaning, source text)].
 # SIDE_EFFECTS: none.
 # END_CONTRACT: _term_groups
 def _term_groups(text: str, facts: Facts) -> dict:

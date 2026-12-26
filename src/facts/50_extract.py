@@ -305,7 +305,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     stage_text = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
                         lambda m: "**" + m[1] + "**" if re.search("этап|шаг", m[1], re.I) else m[0],
                         prose_text) if labels and "__" in prose_text else prose_text
-    facts.elided, facts.stage_refs = {}, {}
+    facts.rank_heads, facts.stage_refs = {}, {}
     bound_ends = set()
     if has_cyr:
         scan = _norm(stage_text)
@@ -313,16 +313,22 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         for rx in ([LABEL_RX] if labels else []) + ([ORDERED_RX] if legacy else []):
             for m in rx.finditer(scan):
                 case = {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m[4] or "").lower()]
-                for group in ((1, 2) if m[1] else (2,)):
-                    n, suffix = _ordinal(m[group])
-                    p, end = m.start(group), m.end(group) if group == 1 else m.end()
+                arms = []
+                for g in ((1, 2) if m[1] else (2,)):
+                    rank = m[g].rsplit(None, 2)[0] if m[g].lower().endswith("счету") else m[g]
+                    n, suffix = _ordinal(rank)
+                    p, end = m.start(g), m.end(g) if g == 1 else m.end()
                     if n and suffix == case and free(p, end):
-                        facts.items.append(label_fact(p, end, n))
-                        take(p, end)
-                        if group == 1:
-                            facts.elided[p] = m[3].lower()
-                        else:
-                            bound_ends.add(end)
+                        arms.append((g, p, end, n, len(rank)))
+                if rx is ORDERED_RX and arms and arms[-1][0] != 2:
+                    continue
+                for g, p, end, n, size in arms:
+                    facts.items.append(label_fact(p, end, n))
+                    take(p, p + size)
+                    take(m.end(g), end)
+                    facts.rank_heads[p] = m[3].lower()
+                    if g == 2:
+                        bound_ends.add(end)
             flush_taken()
         for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
             if free(m.start(1), m.end()):
@@ -359,7 +365,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if alt and free(alt.start(1), alt.end()) and not qty_tail(alt.end()):
                 p = alt.start(1)
                 facts.items.append(label_fact(p, alt.end(), alt[1]))
-                facts.elided[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
+                facts.rank_heads[p] = "шаг" if m[0].lower().startswith("шаг") else "этап"
                 take(p, alt.end())
     flush_taken()
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
