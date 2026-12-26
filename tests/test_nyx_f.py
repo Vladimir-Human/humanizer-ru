@@ -94,6 +94,30 @@ class ArchiveCoverage(unittest.TestCase):
         # The production aggregate witness belongs to the real release; the independent
         # declared fixture has one H4 member and one historical path.
         stack.enter_context(patch.object(self.script, "H4_WITNESS", (1, 1)))
+        # These pre-registry tests keep exercising the original in-memory inventory.
+        # Supply a separate known-good registered pair at its consumer boundary.
+        # test_h45_archive tests the actual registration, pins and bytes underneath.
+        stack.enter_context(patch.object(self.inputs, "_H5_REGISTRATION", None))
+        registered_run = "fixture-registered"
+        self.registered_src = registered_run + "/sources/case-local.txt"
+        self.registered_key = registered_run + "/outputs/lane/case-local.txt"
+        self.registered_pair = (CANARY + ":registered-source", CANARY + ":registered-answer")
+        stack.enter_context(patch.object(self.script, "H5_RUN", registered_run))
+        stack.enter_context(patch.object(self.script, "LEAP_RUN", None))
+        stack.enter_context(patch.object(self.script, "H5_WITNESS", (1, 1, 1)))
+        original_archive = self.inputs.archive
+
+        def with_registration(base, *, probes, inventory=None):
+            sources, pairs = original_archive(base, probes=probes, inventory=inventory)
+            sources = dict(sources)
+            sources[self.registered_src] = self.registered_pair[0]
+            if inventory is not None:
+                inventory.registered_h5[self.registered_key] = self.registered_src
+                inventory.history.add(self.registered_key)
+                inventory.joined.add(self.registered_key)
+            return sources, list(pairs) + [(self.registered_key, *self.registered_pair)]
+
+        stack.enter_context(patch.object(self.inputs, "archive", side_effect=with_registration))
         stack.enter_context(patch.object(self.inputs, "_scope_pins", side_effect=pins))
         stack.enter_context(patch.object(self.inputs, "_inventory", return_value=inv))
         stack.enter_context(patch.object(self.inputs, "_archive_file", side_effect=open_synthetic))
@@ -131,10 +155,11 @@ class ArchiveCoverage(unittest.TestCase):
         self.assertEqual(0, status, log)
         want = collections.Counter((CANARY + (":probe" if key == self.probe else ":source"), answer)
                                    for key, answer in self.answers.items())
+        want[self.registered_pair] += 1
         self.assertEqual(want, collections.Counter(self.seen_old))
         self.assertEqual(want, collections.Counter(self.seen_new))
         self.assertTrue(set(self.answers.values()).issubset(self.properties_seen))
-        for group, count in [("all", 5), ("h4", 1), ("h5", 1), ("protected-nested-outputs", 2)]:
+        for group, count in [("all", 6), ("h4", 1), ("h5", 1), ("h5-index", 1), ("protected-nested-outputs", 2)]:
             self.assertIn("[%s]: ожидается %d; сравнено %d" % (group, count, count), log)
 
     def test_nested_error_swap_still_fails_with_equal_marginals(self):
@@ -144,7 +169,7 @@ class ArchiveCoverage(unittest.TestCase):
         status, log = self.invoke()
         self.assertEqual(1, status, log)
         self.assertIn("Появились ошибки в парах: 1. Исчезли все ошибки в парах: 1.", log)
-        self.assertIn("защищённые: пар 2; с изменениями 2", log)
+        self.assertIn("защищённые: пар 3; с изменениями 2", log)
 
     def test_warning_only_delta_stays_red_without_error_flip(self):
         self.new_warn.add(self.answers[self.other_lane])
@@ -163,7 +188,7 @@ class ArchiveCoverage(unittest.TestCase):
         with patch.object(self.script, "eval_pairs", side_effect=wrong):
             status, log = self.invoke()
         self.assertEqual(2, status, log)
-        self.assertIn("[all]: ожидается 5; сравнено 5", log)
+        self.assertIn("[all]: ожидается 6; сравнено 6", log)
 
     def test_joined_pair_lost_after_pin_calculation_is_not_ignored(self):
         self.mount()
@@ -197,16 +222,17 @@ class ArchiveCoverage(unittest.TestCase):
         self.mount()
         status, log = self.invoke()
         self.assertEqual(2, status, log)
-        self.assertIn("[all]: ожидается 4; сравнено 4", log)
+        self.assertIn("[all]: ожидается 5; сравнено 5", log)
         self.assertIn("Сопоставлены все доступные пары: 1", log)
         self.assertIn("Исторических ответов без пары: 1", log)
         self.assertIn("Исторические признаки [h5]: ответов 1; без пары 1; исходников с префиксом 0", log)
-        self.assertIn("Источники [h5]: в индексе 0; в корпусе 0; с парой 0; подтверждено 0", log)
+        self.assertNotIn("Источники [h5-index]", log)  # no global H5 members remain
+        self.assertIn("Источники [h5]: в реестре 1; линий 1; ответов 1; подтверждено 1", log)
         self.assertIn("Защищённая база не подтверждена: 1", log)
         self.assertIn("Изменилось пар: 1", log)
         self.assertNotIn("h5_synthetic", log)
-        self.assertEqual(4, len(self.seen_old))
-        self.assertEqual(4, len(self.seen_new))
+        self.assertEqual(5, len(self.seen_old))
+        self.assertEqual(5, len(self.seen_new))
 
     def test_partial_prior_source_loss_cannot_pass_on_a_nonempty_set(self):
         self.index_rows.append({"id": "absent-source", "set": "holdout5"})
@@ -216,9 +242,9 @@ class ArchiveCoverage(unittest.TestCase):
         self.mount()
         status, log = self.invoke()
         self.assertEqual(2, status, log)
-        self.assertIn("[all]: ожидается 5; сравнено 5", log)
-        self.assertIn("[h5]: ожидается 2; сравнено 1", log)
-        self.assertIn("Источники [h5]: в индексе 2; в корпусе 1; с парой 1; подтверждено 0", log)
+        self.assertIn("[all]: ожидается 6; сравнено 6", log)
+        self.assertIn("[h5-index]: ожидается 2; сравнено 1", log)
+        self.assertIn("Источники [h5-index]: в индексе 2; в корпусе 1; с парой 1; подтверждено 0", log)
         self.assertNotIn("absent-source", log)
 
     def test_missing_index_does_not_discard_present_pair_deltas(self):

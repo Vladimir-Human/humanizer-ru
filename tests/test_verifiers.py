@@ -357,20 +357,30 @@ class IsolationTest(unittest.TestCase):
     def test_swapped_baseline_reports_and_property_errors_are_aggregate_only(self):
         # The broad loader also supplies the pre-join inventory. An archive mock that
         # only returns finished pairs cannot establish even an unchanged reference.
-        names = {"h4_01", "h5_01"}
-        wanted = {TOKEN + "/outputs/system/" + name + ".txt" for name in names}
+        names = {"h4_01"}
+        original = self.sources.pop("h5_01")
+        registered_run = "fixture-registered"
+        src = registered_run + "/sources/h5_01.txt"
+        ref = registered_run + "/outputs/system/h5_01.txt"
+        self.sources[src] = original
+        self.answers[-1] = (ref, original, self.answers[-1][2])
+        wanted = {k for k, _, _ in self.answers}
 
         def snapshot(base, *, probes, inventory=None):
             if inventory is not None:
                 self.assertTrue(probes)
                 inventory.corpus.update(names)
+                inventory.registered_h5[ref] = src
                 inventory.history.update(wanted)
                 inventory.joined.update(wanted)
             return self.sources, self.answers
 
         self.archive.side_effect = snapshot
-        for stub in (mock.patch.object(inputs, "corpus_sets", return_value={"h4_01": "holdout4", "h5_01": "holdout5"}),
-                     mock.patch.object(scripts, "H4_WITNESS", (1, 1))):
+        for stub in (mock.patch.object(inputs, "corpus_sets", return_value={"h4_01": "holdout4"}),
+                     mock.patch.object(scripts, "H4_WITNESS", (1, 1)),
+                     mock.patch.object(scripts, "H5_RUN", registered_run),
+                     mock.patch.object(scripts, "LEAP_RUN", None),
+                     mock.patch.object(scripts, "H5_WITNESS", (1, 1, 1))):
             stub.start()
             self.addCleanup(stub.stop)
         current = scripts.load("current", scripts.SCRIPTS / "check_facts.py")
@@ -443,6 +453,13 @@ def archive_fixture_pins(files, answer_names, orphan_names):
 
 
 class ArchiveInventoryTest(unittest.TestCase):
+    def setUp(self):
+        # These four independent fixtures model the original inventory only.
+        # Registered-run fail-closed cases are mandatory in test_h45_archive.
+        registration = mock.patch.object(inputs, "_H5_REGISTRATION", None)
+        registration.start()
+        self.addCleanup(registration.stop)
+
     def test_inventory_is_checked_before_deduplication(self):
         first, second = ("results/" + run + "/outputs/sys/h4_01.txt" for run in ("a", "b"))
         source = "corpus/texts/h4_01.txt"

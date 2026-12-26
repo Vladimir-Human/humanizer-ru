@@ -20,11 +20,14 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 
 class VerificationError(Exception):
@@ -127,7 +130,8 @@ def public_cases(root: Path):
 
 # START_BLOCK_ARCHIVE
 def _git_bytes(base, *args):
-    proc = subprocess.run(["git", "-C", str(base), *args], capture_output=True, check=True)
+    env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
+    proc = subprocess.run(["git", "-C", str(base), *args], env=env, capture_output=True, check=True)
     if proc.returncode:
         raise VerificationError("Не удалось проверить перечень файлов.")
     return proc.stdout
@@ -226,6 +230,164 @@ def inventory_layout(base, *, probes):
     return probe_sources, source_paths, answers, orphans
 
 
+# A frozen inventory selects its exact wide-only companion by the complete
+# registration, not by anything observed under results/. A standalone synthetic
+# H5 fixture therefore has no companion unless it explicitly registers one.
+_H5_REGISTRATION = ("holdout5-2026-11-17", "1027d93aca104187f09017cb51c5087470085fa3", 14, 4)
+_WIDE_COMPANIONS = {
+    _H5_REGISTRATION: ("leap-style-2026-11-13", "40c1483e1b3c07b3d7a967b4f542e1147323c215", 24, (2, 3)),
+}
+
+
+def _archive_runs(probes):
+    if _H5_REGISTRATION is None:
+        return  # explicitly disabled in a virtual archive
+    run, tree, count, arms = _H5_REGISTRATION
+    yield "registered_h5", (run, tree, count, (arms,)), "sources", None
+    if probes and _H5_REGISTRATION in _WIDE_COMPANIONS:
+        yield ("registered_leap", _WIDE_COMPANIONS[_H5_REGISTRATION], "texts",
+               frozenset(("config.json", "briefs.json", "summary.md")))
+
+
+def _h5_need(ok):
+    if not ok:
+        raise VerificationError("Не подтверждены состав или содержимое зарегистрированного архива.")
+
+
+def _h5_name(name):
+    # The registered release has portable ASCII path components. Do not let a
+    # differently cased, normalized, reserved, or NTFS-stream path alias a row.
+    return (re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name) is not None
+            and not name.endswith(".")
+            and re.fullmatch(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9]",
+                             name.partition(".")[0].upper()) is None)
+
+
+def _h5_tree_entries(base, run, tree):
+    # All Git metadata comes from this checkout and its local object database.
+    # Never resolve the revision chosen by a file under the archived run.
+    rel = "results/" + run
+    bound = _git_bytes(base, "rev-parse", "--verify", "HEAD:./" + rel).strip()
+    _h5_need(bound == tree.encode("ascii"))
+    _h5_need(not _git_bytes(base, "--literal-pathspecs", "diff", "--cached",
+                            "--no-ext-diff", "--no-textconv", "--name-only", "-z",
+                            "HEAD", "--", rel))
+    raw = _git_bytes(base, "ls-tree", "--full-tree", "-rz", tree)
+    _h5_need(raw.endswith(b"\0"))
+    leaves = {}
+    for row in raw[:-1].split(b"\0"):
+        header, tab, name = row.partition(b"\t")
+        hit = re.fullmatch(rb"(100644|100755) blob ([0-9a-f]{40})", header)
+        _h5_need(bool(hit and tab))
+        name = name.decode("utf-8")
+        path = PurePosixPath(name)
+        _h5_need(path.as_posix() == name and all(_h5_name(part) for part in path.parts)
+                 and path.parts and path not in leaves)
+        leaves[path] = (hit.group(1).decode("ascii"), hit.group(2).decode("ascii"))
+    return leaves
+
+
+def _h5_plain(path, *, directory):
+    info = path.lstat()
+    _h5_need(not (getattr(info, "st_file_attributes", 0) & 0x400)
+             and (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)))
+
+
+def _h5_text(path, oid):
+    # Both the authentication and the comparison use THIS read. Git status or
+    # equal decoded length would miss e.g. same-size substitutions and index flags.
+    _h5_plain(path, directory=False)
+    data = path.read_bytes()
+    blob = hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data).hexdigest()
+    _h5_need(blob == oid)
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _registered_run(base, answers, old_orphans, registration, source_dir, root_files):
+    """Authenticate one exact registered run. Never join by a bare stem across runs."""
+    run, tree, count, shape = registration
+    _h5_need(_h5_name(run) and re.fullmatch(r"[0-9a-f]{40}", tree) and count > 0
+             and shape and all(width > 0 for width in shape))
+    prefix = PurePosixPath("results", run)
+    try:
+        for root in (base, base / "results", base / prefix):
+            _h5_plain(root, directory=True)
+        members = _h5_tree_entries(base, run, tree)
+        seen, aliases = set(), {}
+        for path in _inventory(base):
+            parts = path.parts
+            if len(parts) < 2 or parts[0] != "results" or parts[1].casefold() != run.casefold():
+                continue
+            _h5_need(parts[1] == run and len(parts) > 2)
+            local = path.relative_to(prefix)
+            _h5_need(local not in seen)
+            seen.add(local)
+        _h5_need(seen == set(members))
+        sources, lanes, children = {}, {}, {}
+        for path, (mode, oid) in members.items():
+            parts = path.parts
+            _h5_need(parts and all(_h5_name(part) for part in parts)
+                     and mode in ("100644", "100755") and re.fullmatch(r"[0-9a-f]{40}", oid))
+            for end in range(1, len(parts) + 1):
+                sub = parts[:end]
+                fold = tuple(part.casefold() for part in sub)
+                _h5_need(aliases.setdefault(fold, sub) == sub)
+            branch = parts[0]
+            if branch.casefold() not in (source_dir, "outputs"):
+                if root_files is not None:
+                    _h5_need(len(parts) == 1 and branch in root_files and mode == "100644")
+                continue
+            _h5_need(branch in (source_dir, "outputs") and path.suffix == ".txt" and mode == "100644")
+            if branch == source_dir:
+                _h5_need(len(parts) == 2 and path.stem not in sources)
+                sources[path.stem] = path
+            else:
+                _h5_need(len(parts) == len(shape) + 2)
+                lane = lanes.setdefault(parts[1:-1], {})
+                _h5_need(path.stem not in lane)
+                lane[path.stem] = path
+            for depth in range(1, len(parts)):
+                children.setdefault(PurePosixPath(*parts[:depth]), set()).add(parts[depth])
+        _h5_need(len(sources) == count and lanes
+                 and all(lane.keys() == sources.keys() for lane in lanes.values()))
+        # Six unrelated lanes are not evidence of the registered 2 x 3 layout.
+        for depth, width in enumerate(shape, 1):
+            fans = [names for directory, names in children.items()
+                    if len(directory.parts) == depth and directory.parts[0] == "outputs"]
+            _h5_need(fans and all(len(names) == width for names in fans))
+
+        expected = {prefix / p for lane in lanes.values() for p in lane.values()}
+        registered = [p for p in answers if p.parts[:2] == prefix.parts]
+        _h5_need(len(registered) == len(expected) and set(registered) == expected
+                 and expected.issubset(old_orphans))
+        # Also check directory entries directly: an empty extra lane, a hidden
+        # ignored file, or a redirected subtree may be invisible to an index walk.
+        run_dir = base / prefix
+        if root_files is not None:
+            _h5_need({p.name for p in members if len(p.parts) == 1} == root_files)
+            children[PurePosixPath(".")] = root_files | {source_dir, "outputs"}
+            for name in root_files:
+                _h5_plain(run_dir / name, directory=False)
+        for directory, names in children.items():
+            where = run_dir / directory
+            _h5_plain(where, directory=True)
+            _h5_need({p.name for p in where.iterdir()} == names)
+        texts, edits, links = {}, {}, {}
+        for stem, local in sources.items():
+            text = _h5_text(run_dir / local, members[local][1])
+            _h5_need(_text(text))
+            source = (prefix / local).relative_to("results").as_posix()
+            texts[source] = text
+            for lane in lanes.values():
+                p = lane[stem]
+                key = prefix / p
+                links[key] = source
+                edits[key] = _h5_text(run_dir / p, members[p][1])
+        return texts, edits, links
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError) as exc:
+        raise VerificationError("Не удалось проверить зарегистрированный архив.") from exc
+
+
 def path_set_pin(paths):
     """One portable aggregate only: sorted UTF-8 relative POSIX paths, each NUL-terminated."""
     names = sorted(path.as_posix().encode("utf-8") for path in paths)
@@ -257,10 +419,23 @@ def _archive_snapshot(base, *, probes, for_enrolment=False, expected_orphans=Non
     # Enrolment has no reference pin; it must still read every selected answer.
     if expected_orphans is not None and orphan_pin != expected_orphans:
         raise VerificationError("Изменился набор ответов без соответствующего исходника.")
-    # Capture the joinable path set from the selected inventory, independently of
-    # pair construction. It is trusted ONLY after archive() checks all scope pins.
+    # The published orphan pins certify the OLD global-only inventory in each scope.
+    # This overlay recovers exactly the independently authenticated subset of those paths.
+    old_orphans = set(orphans)
+    scoped, verified_edits, links = {}, {}, {}
+    for field, registration, source_dir, root_files in _archive_runs(probes):
+        texts, edits, local_links = _registered_run(
+            base, answers, old_orphans, registration, source_dir, root_files)
+        _h5_need(scoped.keys().isdisjoint(texts) and links.keys().isdisjoint(local_links))
+        scoped.update(texts)
+        verified_edits.update(edits)
+        links.update(local_links)
+        if inventory is not None:
+            getattr(inventory, field).update((p.relative_to("results").as_posix(), s)
+                                             for p, s in local_links.items())
     if inventory is not None:
-        inventory.joined.update(p.relative_to("results").as_posix() for p in set(answers) - set(orphans))
+        joined = (set(answers) - old_orphans) | links.keys()
+        inventory.joined.update(p.relative_to("results").as_posix() for p in joined)
         inventory.history.update(p.relative_to("results").as_posix() for p in answers)
         inventory.corpus.update(p.stem for p in source_paths)  # a probe cannot stand in for a corpus source
     for path in source_paths:
@@ -273,17 +448,20 @@ def _archive_snapshot(base, *, probes, for_enrolment=False, expected_orphans=Non
     # read_text normalizes CRLF/LF exactly as the comparison engines do.
     shape_rows, empty_paths, empty_ids, pairs = [], [], set(), []
     for path in answers:  # preserve the historical comparison order
-        text = _archive_file(base, path).read_text(encoding="utf-8")
+        text = verified_edits[path] if path in links else _archive_file(base, path).read_text(encoding="utf-8")
         name = path.as_posix().encode("utf-8")
         shape_rows.append(name + b"\0" + str(len(text.encode("utf-8"))).encode("ascii") + b"\0")
         blank = not _text(text)
         if blank:
             empty_paths.append(path)
-        if path.stem in sources and not for_enrolment:
+        before = scoped[links[path]] if path in links else sources.get(path.stem)
+        if before is not None and not for_enrolment:
             key = path.relative_to("results").as_posix()
             if blank:
                 empty_ids.add(key)
-            pairs.append((key, sources[path.stem], text))  # keep even a zero-length response
+            pairs.append((key, before, text))  # keep even a zero-length response
+    _h5_need(scoped.keys().isdisjoint(sources))
+    sources.update(scoped)  # property checks only; never feed these keys back into the join
     shape = hashlib.sha256()
     for row in sorted(shape_rows):
         shape.update(row)
@@ -293,13 +471,19 @@ def _archive_snapshot(base, *, probes, for_enrolment=False, expected_orphans=Non
 
 
 def archive(base: Path, *, probes: bool, inventory=None):
-    """Compare the original scope; only a pinned unjoinable answer is not a pair."""
+    """Keep the legacy inventory pins; admit only exact, authenticated run-local joins."""
     expected = _scope_pins(probes)
+    staged = (SimpleNamespace(joined=set(), history=set(), corpus=set(), registered_h5={}, registered_leap={})
+              if inventory is not None else None)
     actual, sources, pairs, empty_ids = _archive_snapshot(
-        base, probes=probes, expected_orphans=expected["orphans"], inventory=inventory)
+        base, probes=probes, expected_orphans=expected["orphans"], inventory=staged)
     if actual != expected:
         raise VerificationError("Изменился состав, длина или набор пустых ответов исторического архива.")
-    return sources, checked_pairs(pairs, empty_after_ids=empty_ids)
+    complete = checked_pairs(pairs, empty_after_ids=empty_ids)
+    if inventory is not None:
+        for field in ("joined", "history", "corpus", "registered_h5", "registered_leap"):
+            getattr(inventory, field).update(getattr(staged, field))
+    return sources, complete
 # END_BLOCK_ARCHIVE
 
 

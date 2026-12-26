@@ -15,6 +15,7 @@
 # properties: texts, check_facts, clean_paste -> {property: [failures]}.
 # differences / against: multiset diff by channel and cause, plus per-system flip counts.
 # report_changes: aggregate frequencies; details and reviewed IDs in public mode only.
+# _h4_flip: fixed count-only evidence for added errors on indexed H4 flips; never a waiver.
 # main: CLI [--isolated] [--against REF [--rows FILE] [--audited ID ...]] [--show N].
 # END_MODULE_MAP
 """Проверить свойства скриптов и сравнить ошибки и предупреждения с базовой версией."""
@@ -72,22 +73,51 @@ def eval_pairs(snapshot=None):
 # Independent release-specific aggregate witness, not a list of member IDs.
 # A matching count does not replace the per-path and per-source checks below.
 H4_WITNESS = (36, 289)
+# Independent historical witnesses: exact run only. These public counts do not
+# authenticate anything; check_inputs authenticates byte content and ownership.
+H5_RUN = "holdout5-2026-11-17"
+H5_WITNESS = (14, 4, 56)  # distinct originals, output lanes, answer paths
+LEAP_RUN = "leap-style-2026-11-13"
+LEAP_WITNESS = (24, 2, 3, 144)  # distinct originals, outer arms, lanes per arm, answers
 
 
 class ArchiveCoverage:
     def __init__(self):
         self.joined, self.history, self.corpus, self.compared = set(), set(), set(), set()
         self.index = None
+        self.registered_h5 = {}  # results-relative answer path -> qualified source path
+        self.registered_leap = {}
+        self.h4_flip_counts = None
+
+    def cohort(self, key):
+        # Authenticated joins take precedence over a coincident global stem.
+        if key in self.registered_leap:
+            return "leap"
+        if key in self.registered_h5:
+            return "h5"
+        group = self.index.get(PurePosixPath(key).stem) if self.index is not None else None
+        return {"holdout4": "h4", "holdout5": "h5"}.get(group)
 
     def protected(self, key):
-        return self.index is not None and self.index.get(PurePosixPath(key).stem) in ("holdout4", "holdout5")
+        return self.cohort(key) is not None
 
 
 def _full_comparison_snapshot(legacy, coverage):
     wide = inputs.archive(EVAL, probes=True, inventory=coverage)
     wide_sources, wide_pairs = wide
     by_key = {key: (source, answer) for key, source, answer in wide_pairs}
-    if (set(by_key) != coverage.joined or len(by_key) != len(wide_pairs) or
+    narrow = {key: source for key, source, _ in legacy[1]}
+    # Registered H5 outputs are in both scopes, never probe-only. Independently
+    # verify each consumer got the qualified source (not a global homonym).
+    if (len(narrow) != len(legacy[1]) or
+            any(k not in by_key or k not in narrow or s not in wide_sources or s not in legacy[0]
+                or by_key[k][0] != wide_sources[s] or narrow[k] != legacy[0][s]
+                for k, s in coverage.registered_h5.items()) or
+            not coverage.registered_h5.keys().isdisjoint(coverage.registered_leap) or
+            any(k.partition("/")[0] == LEAP_RUN for keys in (narrow, legacy[0]) for k in keys) or
+            any(k not in by_key or s not in wide_sources or by_key[k][0] != wide_sources[s]
+                for k, s in coverage.registered_leap.items()) or
+            set(by_key) != coverage.joined or len(by_key) != len(wide_pairs) or
             any(wide_sources.get(key) != text for key, text in legacy[0].items()) or
             any(by_key.get(key) != (source, answer) for key, source, answer in legacy[1])):
         raise inputs.VerificationError("Не совпал состав обязательного архива.")
@@ -103,6 +133,7 @@ def _archive_coverage(c, emit):
     complete = summarize("all", c.joined, c.compared)
     emit("  Сопоставлены все доступные пары: %d." % int(complete))
     if c.index is None:
+        _emit_h4_flip(None, emit)
         emit("  Индекс корпуса не подтверждён: 1. Защищённая база не подтверждена: 1.")
         return False
 
@@ -113,15 +144,20 @@ def _archive_coverage(c, emit):
     uncertain = {k for k in unknown_history if c.protected(k) or inputs.protected_label(k)
                  or PurePosixPath(k).stem not in c.index}
     emit("  Не исключён пропуск защищённого исходника для ответов: %d." % len(uncertain))
-    legacy_h5 = {k for k in c.history if inputs.is_holdout5(k)}
+    legacy_h5 = {k for k in c.history if k not in c.registered_leap and inputs.is_holdout5(k)}
     emit("  Исторические признаки [h5]: ответов %d; без пары %d; исходников с префиксом %d."
          % (len(legacy_h5), len(legacy_h5 - c.joined),
             sum(inputs.is_holdout5(name) for name in c.corpus)))
-    complete = complete and not uncertain
-    for label, group in (("h4", "holdout4"), ("h5", "holdout5")):
+    complete = complete and c.history == c.joined and not uncertain
+    # The two authenticated maps and the global index are distinct namespaces.
+    registered = c.registered_h5.keys() | c.registered_leap.keys()
+    history_global, compared_global = c.history - registered, c.compared - registered
+    for label, group in (("h4", "holdout4"), ("h5-index", "holdout5")):
         members = {name for name, value in c.index.items() if value == group}
-        wanted = {k for k in c.history if PurePosixPath(k).stem in members}
-        got = {k for k in c.compared if PurePosixPath(k).stem in members}
+        if group == "holdout5" and not members:
+            continue  # A separate registered source needs no global index row.
+        wanted = {k for k in history_global if PurePosixPath(k).stem in members}
+        got = {k for k in compared_global if PurePosixPath(k).stem in members}
         paths_match = summarize(label, wanted, got)
         on_disk = members & c.corpus
         answered = {PurePosixPath(k).stem for k in got}
@@ -130,7 +166,48 @@ def _archive_coverage(c, emit):
             known = known and (len(members), len(wanted)) == H4_WITNESS
         emit("  Источники [%s]: в индексе %d; в корпусе %d; с парой %d; подтверждено %d."
              % (label, len(members), len(on_disk), len(answered), int(known)))
+        if group == "holdout4":
+            _emit_h4_flip(c.h4_flip_counts if known else None, emit)
         complete = complete and known
+
+    # Reconstruct each exact run's selected history and actual comparisons
+    # independently of the loader's map. A count alone never proves membership.
+    def registered_witness(label, run, source_dir, links, witness):
+        wanted = {k for k in c.history if k.partition("/")[0] == run}
+        got = {k for k in c.compared if k.partition("/")[0] == run}
+        paths_match = summarize(label, wanted, got)
+        source_count, *widths, answer_count = witness
+        lanes = collections.defaultdict(set)
+        shape_ok = True
+        for key, source in links.items():
+            parts = key.split("/")
+            lane = tuple(parts[2:-1])
+            name = parts[-1]
+            if (parts[:2] != [run, "outputs"] or len(lane) != len(widths)
+                    or any(p in ("", ".", "..") for p in lane)
+                    or not name.endswith(".txt") or not name[:-4]
+                    or source != "/".join((run, source_dir, name))):
+                shape_ok = False
+                continue
+            lanes[lane].add(source)
+        originals = set(links.values())
+        shape_ok = (shape_ok and len(originals) == source_count and len(links) == answer_count
+                    and bool(lanes) and all(keys == originals for keys in lanes.values()))
+        for depth, width in enumerate(widths):
+            children = collections.defaultdict(set)
+            for lane in lanes:
+                children[lane[:depth]].add(lane[depth])
+            shape_ok = shape_ok and all(len(keys) == width for keys in children.values())
+        known = paths_match and wanted == links.keys() and shape_ok
+        emit("  Источники [%s]: в реестре %d; линий %d; ответов %d; подтверждено %d."
+             % (label, len(originals), len(lanes), len(links), int(known)))
+        return known
+
+    h5_ok = registered_witness("h5", H5_RUN, "sources", c.registered_h5, H5_WITNESS)
+    # Only an explicit in-process test fixture may replace the pinned run with None.
+    leap_ok = (registered_witness("leap", LEAP_RUN, "texts", c.registered_leap, LEAP_WITNESS)
+               if LEAP_RUN is not None else not c.registered_leap)
+    complete = complete and h5_ok and leap_ok
 
     def nested(k):
         folders = PurePosixPath(k).parts[1:-1]
@@ -346,6 +423,62 @@ def _report_key(report):
             tuple(sorted(encode(row) for row in report["checks"])))
 
 
+# Isolated H4 report only. These labels come from the PUBLIC compare contract.
+# No report-provided string may become a label or be retained in this tally.
+_H4_GROUPS = ("number", "calendar", "contact_link", "other")
+_H4_OUTCOMES = ("prior_check_removed", "edit_only_integer", "both_integer", "unknown")
+_H4_GROUP_OF = {
+    "\u0447\u0438\u0441\u043b\u043e": "number", "\u0434\u0430\u0442\u0430": "calendar",
+    "\u0441\u0441\u044b\u043b\u043a\u0430": "contact_link",
+    "\u043f\u043e\u0447\u0442\u0430": "contact_link",
+    "\u0442\u0435\u043b\u0435\u0444\u043e\u043d": "contact_link",
+}
+
+
+def _h4_flip(tally, before, after, source, edit, changes):
+    # The caller already compared this pair. Do not run another parser or read
+    # another file. Rows and engine output are neither returned nor modified.
+    tally["flip_pairs"] += 1
+    added = [r for r in changes if (r.channel, r.sign, r.kind) == ("errors", "+", "added")]
+    tally["pairs_with_added"] += bool(added)
+    tally["added_findings"] += len(added)
+    if not added:
+        return
+
+    def checks(report):
+        return collections.Counter((r["kind"], r["what"], r["detail"]) for r in report["checks"])
+
+    removed = checks(before) - checks(after)
+    for r in added:
+        group = _H4_GROUP_OF.get(r.what, "other")
+        key = r.kind, r.what, r.detail
+        outcome = "unknown"
+        if group != "other" and r.detail and removed[key]:
+            # Coincidence of report rows is not proof that a check was promoted.
+            removed[key] -= 1
+            outcome = "prior_check_removed"
+        elif (group == "number" and re.fullmatch(r"[0-9]+", r.detail)
+              and edit.count(r.detail) == 1 and r.detail in edit.split()):
+            # A deliberately weak, raw-spelling witness. Never claim that the
+            # number or its role/meaning is new, including when written in words.
+            if r.detail not in source:
+                outcome = "edit_only_integer"
+            elif source.count(r.detail) == 1 and r.detail in source.split():
+                outcome = "both_integer"
+        tally[group, outcome] += 1
+
+
+def _emit_h4_flip(tally, emit):
+    if tally is None:
+        emit("  h4_flip available=0")
+        return
+    emit("  h4_flip available=1 flip_pairs=%d pairs_with_added=%d added_findings=%d" %
+         (tally["flip_pairs"], tally["pairs_with_added"], tally["added_findings"]))
+    for group in _H4_GROUPS:
+        emit("    h4_flip " + group + " " +
+             " ".join("%s=%d" % (k, tally[group, k]) for k in _H4_OUTCOMES))
+
+
 def _count_archive_delta(stats, protected, changed, flipped, unflipped, changes):
     prefix = ("archive", protected)
     stats[prefix + ("pairs",)] += 1
@@ -394,6 +527,7 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
     rows, seen = [], set()
     flips, unflips, total = collections.Counter(), collections.Counter(), collections.Counter()
     h5_flips = h5_unflips = 0
+    h4 = collections.Counter() if isolated and coverage is not None and coverage.index is not None else None
     for run, system, name, source, edit in edits:
         identity = run, system, name
         if identity in seen:
@@ -416,17 +550,31 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
             full_change = _report_key(before) != _report_key(after)
             other_only = full_change and not changes
             stats["other_only"] += bool(other_only)
-            protected = coverage.protected(key) if coverage is not None else inputs.protected_label(*identity)
-            _count_archive_delta(stats, protected, bool(changes or other_only), flipped, unflipped, changes)
+            cohort = coverage.cohort(key) if coverage is not None else None
+            protected = cohort is not None if coverage is not None else inputs.protected_label(*identity)
+            changed = bool(changes or other_only)
+            _count_archive_delta(stats, protected, changed, flipped, unflipped, changes)
             if coverage is not None:
                 coverage.compared.add(key)
+                if cohort is not None:
+                    for field, value in (("pairs", 1), ("changed", changed),
+                                         ("clean_error", flipped), ("error_clean", unflipped)):
+                        stats["cohort", cohort, field] += value
+                if h4 is not None and flipped and cohort == "h4":
+                    _h4_flip(h4, before, after, source, edit, changes)
         flips[system] += flipped
         unflips[system] += unflipped
-        if is_holdout5("/".join(identity)):
+        if isolated and coverage is not None:
+            is_h5 = cohort == "h5"
+        else:
+            is_h5 = is_holdout5("/".join(identity))
+        if is_h5:
             h5_flips += flipped
             h5_unflips += unflipped
     if not seen:
         raise inputs.VerificationError("Нет пар для сравнения версий.")
+    if h4 is not None:
+        coverage.h4_flip_counts = h4
     return rows, flips, unflips, total, h5_flips, h5_unflips
 # END_BLOCK_AGAINST
 
@@ -505,6 +653,12 @@ def report_changes(args, edits, cf, controls, emit, *, coverage=None):
         # net change must be noticed. No run, system, ID, ref, path or message is printed.
         if stats["other_only"]:
             emit("  Пар с изменениями только прочих полей отчёта: %d." % stats["other_only"])
+        if coverage is not None and coverage.index is not None:
+            for group in ("h4", "h5", "leap"):
+                values = tuple(stats["cohort", group, field] for field in
+                               ("pairs", "changed", "clean_error", "error_clean"))
+                emit("  Сравнение [%s]: пар %d; с изменениями %d; без ошибок → с ошибками %d; "
+                     "с ошибками → без ошибок %d." % ((group,) + values))
         if coverage is None or coverage.index is not None:
             _emit_archive_delta(stats, emit)
         return bool(incomplete or rows or stats["other_only"] or h5_flips or h5_unflips)
@@ -514,11 +668,14 @@ def report_changes(args, edits, cf, controls, emit, *, coverage=None):
              % (stats["old", "alarms"], stats["new", "alarms"], len(controls),
                 len({e[3] for e in edits if e[2] in controls})))
     audited = set(args.audited)
-    # Defence in depth for the old row format: never export a protected row in public mode.
-    public = [_public_row(row, audited) for row in rows if not inputs.protected_label(row.run, row.system, row.name)]
+    # Export only the public adapter's own lane; an archive row cannot become
+    # publishable just because its run, stem and directory names look ordinary.
+    public = [_public_row(row, audited) for row in rows
+              if (row.run, row.system) == ("public", "acceptance")
+              and not inputs.protected_label(row.run, row.system, row.name)]
     hidden = len(rows) - len(public)
     if hidden or h5_flips or h5_unflips:
-        emit("  holdout5 (redacted, R-HOLDOUT): скрыто строк: %d." % hidden)
+        emit("Закрытые строки (R-HOLDOUT): скрыто строк: %d." % hidden)
     changed = {row["id"] for row in public}
     if not incomplete and not hidden and not audited and _reviewed_public_diff(public):
         audited = changed.copy()
