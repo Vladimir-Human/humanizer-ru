@@ -313,7 +313,7 @@ def _wed_environment(text: str, start: int, end: int, bare: bool) -> bool:
         return True
     if not bare:
         return False  # a demonstrative needs an explicit environment noun
-    # At most four words back, without crossing clause punctuation or line breaks.
+    # Bound the preceding clause to four words.
     for _ in range(4):
         pos = start
         while pos > 0 and text[pos - 1].isspace() and text[pos - 1] not in WED_CLAUSE_BREAKS:
@@ -367,8 +367,7 @@ HEDGE_CLEAN_RX = re.compile(r"[ \u00a0\u202f*_]+")
 CYR_ANY_RX = re.compile(r"[а-яё]")
 HEDGE_TOK_PARTS = tuple(tuple(h.replace("ё", "е").split(" ")) for h in sorted(HEDGES, key=len, reverse=True)
                         if h not in ("без", "кроме"))
-# The last alternative is for direct speech only. Each unbounded run stops at either
-# delimiter or the end of the line, even on a long string of unmatched opening marks.
+# Direct speech: runs stop at delimiters or EOL.
 QUOTE_RX = re.compile(
     r'«(?:[^«»\n]|«[^«»\n]{0,500}»){1,500}»|„[^“”\n]{1,500}[“”]|“[^”\n]{1,500}”|(?<!\w)"(?!\s)[^"\n]{1,80}(?<!\s)"|'
     r'((?<!\w)"(?!\s)[^"\r\n]{81,}(?<!\s)"|«[^«»\r\n]{501,}»|„[^„“”\r\n]{501,}[“”]|“[^“”\r\n]{501,}”)')
@@ -376,7 +375,7 @@ DASH_AFTER_RX = re.compile(r"[*_]*(,?)[ \t\u00a0]+[—–-][ \t\u00a0]")
 LINE_EM_RX = re.compile(r"[ \t\u00a0>*_]*[—–][ \t\u00a0]*")
 LINE_HY_RX = re.compile(r"[ \t\u00a0>*_]*-[ \t\u00a0]*")
 COLON_BEFORE_QUOTE_RX = re.compile(r":(?:[ \t\u00a0]*\r?\n[ \t\u00a0]*>)?[ \t\u00a0*_]*$")
-# Keep extraction and lookup in sync. «Ел», «ем» are predicates, unlike «на», «до», «ли».
+# Share the predicate/preposition distinction with lookup.
 _NEG_TARGET = r"(?:[а-яё]{3,}|(?<!\w)е[лм](?!\w))"
 NEG_RX = re.compile(
     r"(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?(%s)"

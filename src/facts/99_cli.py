@@ -2,8 +2,7 @@
 
 def _read(path: str, encoding: str = "utf-8-sig") -> str:
     if path == "-":
-        # Bytes, not sys.stdin: on Windows it decodes with the console code page (cp1251), and two
-        # identical UTF-8 texts with the source piped in gave four false errors (found 2026-11-09).
+        # Decode stdin bytes explicitly on Windows, not via its console code page.
         buf = getattr(sys.stdin, "buffer", None)
         if buf is not None:
             return buf.read().decode(encoding)

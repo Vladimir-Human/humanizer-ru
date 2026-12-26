@@ -100,7 +100,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("email", m.group().lower(), m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # Reserve labelled accounts before phones.
+    # Reserve accounts before phones.
     if has_cyr:
         for m in ACCT_FIELD_RX.finditer(text):
             pos = m.start(1)
@@ -108,9 +108,9 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("number", _canon_num(m.group(1)), m.group(1), sent_of(pos), pos))
                 take(pos, m.end())
         flush_taken()
-    # Normalize domestic 8 and +7 to the same digits.
+    # Unify domestic 8 and +7.
     if "+" in text or "8" in text:
-        # Do not split a decimal into phones.
+        # Exclude decimal fragments.
         phone_rx = (r"(?<!\d[.,])(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?"
                     r"\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-]|[.,]\d)")
         for m in re.finditer(phone_rx, text):
@@ -121,7 +121,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("phone", digits, m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # Ignore entities except &nbsp;, a separator for numbers and units.
+    # Only &nbsp; separates numeric tokens.
     nbsp_spans: List[Tuple[int, int]] = []
     if "&" in text:
         for m in HTML_ENTITY_RX.finditer(text):
@@ -220,7 +220,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if m.group(1):
                 hour = 0 if m.group(1).lower() in ("полночь", "полуночи") else 12
             elif m.group(5):
-                # Only a clock cue makes standalone «один» count here.
+                # A lone «один» needs a clock cue.
                 hour, unit = 1, _hour_unit(text, m.start(), m.end(), "1", "")
                 if not unit:
                     continue
@@ -306,11 +306,20 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32]) or not unit and (
                 AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q)))
 
+    def stage_scan(s):
+        if "__" in s:
+            s = re.sub(r"(?<!\w)__([^_\r\n]{1,80})__(?!\w)",
+                       lambda m: "**" + m[1] + "**" if "этап" in m[1].lower() else m[0], s)
+        if "\t" in s:
+            s = re.sub(rf"(?<![{SEP}\t])[{SEP}\t]+(?=этап(?:а|у|е|ом)?\b)", lambda m: m[0].replace("\t", " "), s, flags=re.I)
+        return s
+
+    stage_text = stage_scan(prose_text)
     facts.stage_refs = {}
-    for m in re.finditer(rf"(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[{SEP}]+(?:№[{SEP}]*)?([0-9]{{1,3}})"
-                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", prose_text, re.I):
+    for m in re.finditer(rf"(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[{SEP}\t]+(?:№[{SEP}\t]*)?([0-9]{{1,3}})"
+                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I):
         if free(m.start(), m.end()) and not qty_tail(m.end()):
-            facts.stage_refs[m.start(1)] = Fact("number", m[1], m[0], sent_of(m.start()), m.start(),
+            facts.stage_refs[m.start(1)] = Fact("number", m[1], text[m.start():m.end()], sent_of(m.start()), m.start(),
                                                 hedge_before(m.start()), "номер")
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
         if not (m[0].lower().startswith("этап") and (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
@@ -323,7 +332,13 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         take(m.start(1), m.end(1))
     flush_taken()
     if has_cyr:
-        for m in ORDERED_RX.finditer(norm_text):
+        for m in re.finditer(rf"(?<!\w)на[{SEP}\t]+(([0-9]{{1,3}})[{SEP}\t]+этапе)\b", stage_text, re.I):
+            p = m.start(1)
+            if free(p, m.end()):
+                facts.items.append(Fact("number", m[2], text[p:m.end()], sent_of(p), p, hedge_before(p), "номер"))
+                take(p, m.end())
+        flush_taken()
+        for m in ORDERED_RX.finditer(stage_scan(norm_text)):
             n, suffix = _ordinal(m.group(1))
             if (n and suffix == {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m.group(2) or "").lower()]
                     and free(m.start(), m.end())):
@@ -409,7 +424,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         if not prefix_unit and text[end:end + 1] in ("х", "x"):
             dm = DIM_RX.match(text, end)
             if dm:
-                # In «160х200» only the second dimension owns the unit.
+                # The unit belongs to the second dimension.
                 first = read_number(m.start(), digits, glued=False)
                 if first is None:
                     continue
@@ -479,7 +494,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                                     m.start(), hedge_before(m.start()), unit))
             take(m.start(), end)
         flush_taken()
-        # Match a monetary thousand not already consumed as a scale.
+        # Count an unconsumed monetary thousand.
         for m in THOUSAND_RX.finditer(text):
             um = _match_unit(text, m.end())
             if not um or not free(m.start(), um.end()):
@@ -497,7 +512,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         for a, b in nbsp_spans:
             take(a, b)
         flush_taken()
-    # Share units across tight ranges or «от X до Y», never across a spaced clause dash.
+    # Share tight-range units, not clause dashes.
     num_idxs = [i for i, f in enumerate(facts.items) if f.kind == "number" and f.unit not in ("время", "время?")]
     num_idxs.sort(key=lambda i: facts.items[i].pos)
     for idx_pos in range(len(num_idxs) - 1):
@@ -513,7 +528,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_NUMBERS
 
     # START_BLOCK_NAMES_QUOTES
-    # Mask tags and low-Cyrillic code fences before matching quotes, names and initials.
+    # Mask tags and code before names/quotes.
     tag_spans = [(m.start(), m.end()) for m in HTML_ANY_TAG_RX.finditer(prose_text)] if "<" in prose_text else []
     quote_text = _mask_spans(prose_text, tag_spans)
     for pos, q, speech in _quotes(quote_text):
@@ -539,7 +554,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return False
 
     for s_start, sent in sents:
-        # Only Cyrillic acronyms have a four-letter limit.
+        # Cap Cyrillic acronyms only.
         sent_clean = quote_text[s_start:s_start + len(sent)]
         for m in NAME_RX.finditer(sent_clean):
             word = m.group(1)
@@ -579,7 +594,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_NEGATIONS
 
     # START_BLOCK_CODE
-    # Keep inline and <30%-Cyrillic fenced code, normalizing whitespace.
+    # Keep inline and low-Cyrillic code.
     def _code(s: str) -> str:
         return " ".join(s.split())
     skip_inline: List[Tuple[int, int]] = []

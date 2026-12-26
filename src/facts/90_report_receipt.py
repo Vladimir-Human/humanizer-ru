@@ -3,7 +3,7 @@
 KIND_RU = {"lost": "потеряно", "added": "появилось", "unit": "изменилась", "swap": "перепутано",
            "inverted": "перевёрнуто", "changed": "изменено",
            "fewer": "реже", "hedge": "потеряна", "negation": "проверь"}
-# The verb agrees with the noun: «потеряна цитата», «потерян телефон», «потеряно число».
+# Agree the Russian verb with its noun.
 KIND_FEM = {"потеряно": "потеряна", "появилось": "появилась", "перевёрнуто": "перевёрнута",
                "перепутано": "перепутана"}
 KIND_MASC = {"потеряно": "потерян", "появилось": "появился", "перевёрнуто": "перевёрнут",
@@ -41,9 +41,7 @@ def render(result: Dict) -> str:
 
 
 # START_BLOCK_RECEIPT
-# The notes line the skill copies word for word (SKILL.md step 6, R-RECEIPT): written by the script,
-# so its numbers are the script's. M4 on 2026-11-09: agents that retold the report in their own words
-# gave other numbers in 3 of 9 lines («8 чисел, телефон» for 9 numbers and 1 phone).
+# Copy script-owned counts verbatim (SKILL.md step 6; R-RECEIPT).
 RECEIPT_FORMS = (  # counts key, forms for 1 / 2-4 / 5 and more
     ("number", ("число", "числа", "чисел")),
     ("date", ("дата", "даты", "дат")),

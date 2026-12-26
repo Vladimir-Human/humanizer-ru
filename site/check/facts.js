@@ -1968,10 +1968,18 @@
             return _match_unit(text, q) || SCALE_RX.match(" " + slice(text, q, q + 32)) || (!unit && (AMOUNT_TAIL_RX.match(text, end) ||
                 compile(r`[‰‱]|[+−–—-]\s*[0-9]`).match(text, q)));
         }
+        function stageScan(s) {
+            if (s.includes("__")) s = compile(r`(?<!\w)__([^_\r\n]{1,80})__(?!\w)`).sub(
+                m => lower(m.group(1)).includes("этап") ? "**" + m.group(1) + "**" : m.group(), s);
+            if (s.includes("\t")) s = compile(r`(?<![${SEP}\t])[${SEP}\t]+(?=этап(?:а|у|е|ом)?\b)`, "i").sub(
+                m => m.group().replace(/\t/g, " "), s);
+            return s;
+        }
+        const stageProse = stageScan(prose_text);
         facts.stage_refs = new Map();
-        for (const m of finditer(r`(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[${SEP}]+(?:№[${SEP}]*)?([0-9]{1,3})(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, prose_text, "i")) {
+        for (const m of finditer(r`(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[${SEP}\t]+(?:№[${SEP}\t]*)?([0-9]{1,3})(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, stageProse, "i")) {
             if (free(m.start(), m.end()) && !qty_tail(m.end())) {
-                facts.stage_refs.set(m.start(1), new Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+                facts.stage_refs.set(m.start(1), new Fact("number", m.group(1), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
             }
         }
         for (const m of finditer(r`(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)`, text, "i")) {
@@ -1983,7 +1991,15 @@
         for (const m of finditer(r`(\d)\ufe0f?\u20e3`, text)) take(m.start(1), m.end(1));
         flush_taken();
         if (has_cyr) {
-            for (const m of ORDERED_RX.finditer(norm_text)) {
+            for (const m of finditer(r`(?<!\w)на[${SEP}\t]+(([0-9]{1,3})[${SEP}\t]+этапе)\b`, stageProse, "i")) {
+                const p = m.start(1);
+                if (free(p, m.end())) {
+                    facts.items.push(new Fact("number", m.group(2), slice(text, p, m.end()), sent_of(p), p, hedge_before(p), "номер"));
+                    take(p, m.end());
+                }
+            }
+            flush_taken();
+            for (const m of ORDERED_RX.finditer(stageScan(norm_text))) {
                 const [n, suffix] = _ordinal(m.group(1));
                 if (n && suffix === {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(2) || "")] && free(m.start(), m.end())) {
                     facts.items.push(new Fact("number", String(n), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
@@ -4378,13 +4394,51 @@
         const fa = extract(after, true, true);
         flush_view_cache();
         function heading(fs, f) {
-            const s = fs.sentences[f.sent].replace(/^(?:(?:[>#*+-]|\d{1,2}[.)])\s*)+/, "");
-            return s.startsWith(f.raw) && /^(?:[.*]*$|:| [—–-] )/.test(s.slice(f.raw.length));
+            const row = fs.sentences[f.sent];
+            const s = lstrip(row).replace(/^(?:(?:__|[>#*+-]|\d{1,2}[.)])\s*)+/, "");
+            return f.pos - fs.starts[f.sent] === len(row) - len(s) && s.startsWith(f.raw) &&
+                /^(?:[.*]*$|(?:__|\*{0,2})(?:\.?$|:| [—–-] ))/.test(s.slice(f.raw.length));
         }
         const sides = [fb, fa], refCounts = [];
-        const writtenHeads = sides.map(fs => new Counter(fs.of("number").concat(Array.from(fs.stage_refs.values())).filter(f => f.unit === "номер" &&
-            (f.raw.includes("№") || split_space(lower(f.raw)).slice(-1)[0].startsWith("этап")) && heading(fs, f)).map(f => f.value)));
-        const labels = sides.map(fs => new Counter(Array.from(fs.stage_refs.values()).filter(f => !f.raw.includes("№") && heading(fs, f)).map(f => f.value)));
+        const optional = f => lower(f.raw).startsWith("этап") && !f.raw.includes("№");
+        const heads = sides.map(fs => [...fs.stage_refs.values(), ...fs.of("number")].filter(f => f.unit === "номер" &&
+            (lower(f.raw).startsWith("этап") || split_space(lower(f.raw)).slice(-1)[0].startsWith("этап")) && heading(fs, f)).sort((a, b) => a.pos - b.pos));
+        const writtenHeads = heads.map(head => new Counter(head.filter(f => !optional(f)).map(f => f.value)));
+        const labels = heads.map(head => new Counter(head.filter(optional).map(f => f.value)));
+        const changedHeads = [];
+        if (heads[0].length && heads[1].length) {
+            const sole = heads.every(head => head.length === 1);
+            const groups = heads.map((head, i) => {
+                const fs = sides[i], positions = new Set(head.map(f => f.sent)), out = new Map();
+                for (const f of head) {
+                    const tail = slice(fs.sentences[f.sent], f.pos - fs.starts[f.sent] + len(f.raw));
+                    let title = strip(tail, " \t\r\n.*_:;—–-");
+                    if (!title && f.sent + 1 < fs.sentences.length && !positions.has(f.sent + 1)) title = fs.sentences[f.sent + 1];
+                    let key = split_space(lower(title)).join(" ");
+                    if (sole) key = key.replace(/[0-9]+/g, "#");
+                    append_to(out, key, f);
+                }
+                return out;
+            });
+            const values = heads.map(head => new Set(head.map(f => f.value)));
+            function remaining(rows, other) {
+                const diff = new Counter(rows.map(f => f.value));
+                for (const f of other) diff.set(f.value, diff.get(f.value) - 1);
+                let excess = 0;
+                for (const n of diff.values()) if (n > 0) excess += n;
+                return excess === 1 ? rows.find(f => diff.get(f.value) > 0) : null;
+            }
+            for (const [key, left] of groups[0]) {
+                const right = groups[1].get(key);
+                if (!right || left.length !== right.length) continue;
+                const a = left.length === 1 ? left[0] : remaining(left, right);
+                const b = right.length === 1 ? right[0] : remaining(right, left);
+                if (a && b && a.value !== b.value &&
+                    ((optional(a) && optional(b)) || (values[1].has(a.value) && values[0].has(b.value)))) {
+                    changedHeads.push({kind: "changed", what: "номер этапа", detail: a.raw + " → " + b.raw});
+                }
+            }
+        }
         for (const [i, facts] of sides.entries()) {
             const j = 1-i, budget = new Map();
             for (const [k, n] of labels[i]) {
@@ -4412,7 +4466,7 @@
         paired_years.push(_separate_common_years(fb, fa, before, after));
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
-        const errors = [];
+        const errors = changedHeads;
         const service = [];
         const checks = _pair_dot_decimals(fb, fa).concat(_pair_dot_decimals(fa, fb));
 

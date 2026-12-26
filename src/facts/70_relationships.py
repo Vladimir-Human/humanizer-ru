@@ -11,7 +11,7 @@ def _pair_short_dates(mine: Facts, other: Facts) -> None:
     if not known:
         return
     nm, no = Counter(f.value for f in mine.of("number")), Counter(f.value for f in other.of("number"))
-    # Reserve actual clock-range endpoints; another occurrence can still be a calendar date.
+    # Reserve clock endpoints by occurrence.
     clocks = {f.pos: f.raw for f in mine.of("number") if f.unit == "время"}
     bounds = set()
     if len(clocks) >= 2 and any("." in raw for raw in clocks.values()):
@@ -129,7 +129,7 @@ def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]
         if not SERVICE_TAIL_RX.match(body.split("\n", 1)[0]):
             break
         if re.match(r"(?i)^\W*(?:если|могу)\b", body):
-            # Delivering a letter is not editing it. Nor does an offer own the next clause.
+            # Neither a delivery nor an offer owns an edit.
             offer = SERVICE_OFFER_RX.match(block)
             if not offer or not (SERVICE_ABOUT_RX.search(offer.group(1)) or SERVICE_SIZE_RX.search(offer.group(1))):
                 break
@@ -295,7 +295,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
             if not m.group().isdigit()]
     if not toks:
         return None
-    # Strip trailing hedge preposition (e.g. «минимум за», «не более чем через») when no sep follows.
+    # Trim a trailing hedge preposition before binding.
     if len(toks) > 2 and toks[-1][1] in ITEM_HEDGE_PREPS and not _ITEM_SEP_RX.search(left_clean[toks[-1][3]:]):
         pre_toks = toks[:-1]
         if pre_toks[-1][1] == "чем" or any(
@@ -463,7 +463,7 @@ def _collect_item_data(facts: Facts, full_text: str):
                 if rem:
                     sig, disp = rem, " ".join(rem)
             reduced.append((sig, disp, nf))
-        # Drop signatures that appear twice in the same group with different values.
+        # Reject conflicting values for one signature.
         vals_by_sig: Dict[Tuple[str, ...], set] = {}
         for sig, _, nf in reduced:
             vals_by_sig.setdefault(sig, set()).add(nf.value)
@@ -605,7 +605,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
         if len(cand_drop) > len(g_shared):
             reduced_g = [(reduce_sig(sig, disp, cand_drop)[0], reduce_sig(sig, disp, cand_drop)[1], nf)
                          for sig, disp, nf in g_items]
-            # Only use cand_drop if it keeps distinct source items distinct.
+            # Do not merge distinct source items.
             rg_bmap: dict = {}
             seen_rg_pairs = set()
             clashed_drop = False
@@ -625,7 +625,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
                 _bmap_put(rg_bmap, rsig, i)
         else:
             reduced_g = [(sig, disp, nf) for sig, disp, nf in g_items]
-        # Merge identical item signatures within g_items that share one value.
+        # Coalesce identical one-value signatures.
         entries: List[Tuple[Tuple[str, ...], str, str]] = []
         ent_bmap: dict = {}
         seen_ent_exact = set()
@@ -774,14 +774,14 @@ def _modal_link(words):
     cue, rest = words[i], words[:i] + words[i + 1:]
     verbs = [w for w in rest if _INFINITIVE.fullmatch(w)]
     if not verbs:
-        # Use an action noun only when no other predicate competes.
+        # Require an uncontested action noun.
         verbs = [w for w in rest if w in _ACTION_NOUNS or w.endswith(("ние", "ция"))]
         if len(verbs) != 1:
             return None
         rest[rest.index(verbs[0])] = _ACTION_NOUNS.get(verbs[0], verbs[0])
-    # Keep word order when several forms could be verbs (e.g. «печать»).
+    # Preserve ambiguous verb order.
     key = tuple(sorted(rest)) if len(verbs) == 1 else ("", *rest)
-    # Keep «не» and its scope: «не обязан платить» differs from «обязан не платить».
+    # Keep modality negation in scope.
     mode = _MODES[cue]
     counted = "может" if cue == "можно" or mode == "can" else ""
     if i and words[i - 1] == "не":
@@ -800,7 +800,7 @@ _OPEN_CLOSE = re.compile(r"(от|за)кр(?:ы(?:ть|л[аои]?|т[аоы]?|�
 
 
 def _venue_object(words, verb, place):
-    # A shop can open an account. Require an adjacent object, fronted accusative or clear venue state.
+    # A shop may open an account instead.
     if place + 1 < len(words) and words[place + 1] in ("меню", "доступа", "зрения", "договора"):
         return False
     if verb < place:
@@ -812,14 +812,14 @@ def _venue_object(words, verb, place):
 def _direction_links(words):
     if any(w in NEG_WORDS or w == "ли" for w in words):
         return
-    # Bind the metric to ordered bounds and units, not just digits.
+    # Bind ordered bounds and units.
     if (sum(w in _METRICS for w in words) == 1 and
             any(w[:1].isdecimal() and p in ("на", "с", "со", "до", "в", "от") for p, w in zip(words, words[1:]))):
         hits = [(i, m) for i, w in enumerate(words) if (m := _TREND.fullmatch(w))]
         if len(hits) == 1:
             i, m = hits[0]
             yield ("trend", tuple(words[:i] + words[i + 1:])), ("up" if m.group(1) else "down", "")
-    # «Открыть глаза», «закрыть вопрос» and bank accounts are not premises.
+    # Exclude idioms and accounts from venues.
     venues = [i for i, w in enumerate(words) if w in _VENUES]
     if len(venues) == 1:
         hits = [(i, m) for i, w in enumerate(words) if (m := _OPEN_CLOSE.fullmatch(w))]
@@ -870,17 +870,17 @@ def _clause_links(text, flags, shared_neg):
 
 
 def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
-    # A repeated negated verb can mask a changed argument; flag it locally, once.
+    # Report a changed negated argument once.
     def negated(facts):
         return {f.value for f in facts.of("negation") if f.hedge == "не" and f.unit != "polar_li"
                 and re.fullmatch(r"[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?", f.value)}
 
-    # Consume only matched cues; a separate lost «может» still counts.
+    # Consume matched cues only.
     used_b, used_a, changes = Counter(), Counter(), {}
     if before != after:
         flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
                  if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
-        # Check a surviving «нельзя» for rebinding; negation checks cover its loss.
+        # Check rebinding; negation checks loss.
         if re.search(r"\bнельзя\b", after, re.I):
             flags.add("ban")
         shared_neg = negated(fb) & negated(fa)
@@ -904,7 +904,7 @@ def _additive_pairs(src: str, dst: str) -> int:
         if left:
             form = r"\s+".join(map(re.escape, left + ["и", m.group(2)]))
             forms[r"(?<!\w)" + form + r"(?![\w-])"] += 1
-    # An existing plain phrase is not evidence that another clause survived.
+    # A surviving phrase cannot credit another clause.
     return sum(min(n, max(0, len(re.findall(rx, dst)) - len(re.findall(rx, src)))) for rx, n in forms.items())
 # END_BLOCK_LOCAL_LINKS
 
@@ -922,7 +922,7 @@ class _PersonGroup:
 
 
 def _name_with_initials(text: str, pos: int, word: str) -> str:
-    # Initials can cross sentence splits. Keep the surname as anchor; report the full name.
+    # Anchor split initials at the surname.
     if not _PERSON_PART.fullmatch(word):
         return ""
     surname = re.search(r"(?:ов|ев|ёв|ин|ын|ский|ская|енко)[ауы]?$", word)
@@ -941,7 +941,7 @@ def _name_with_initials(text: str, pos: int, word: str) -> str:
 
 
 def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
-    # Unknown capitalized groups compete for dates, not person IDs. Keep name roles distinct.
+    # Unknown names compete for dates only.
     groups = []
     for f in facts.of("name"):
         if groups:
@@ -961,7 +961,7 @@ def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
         elif len(group) > 3 or not all(_PERSON_PART.fullmatch(n.raw) for n in group):
             key = ()
         elif len(group) == 2 and key[1] in FIRST_NAME_FORMS and re.fullmatch(r"[а-я]{3,}[ое]в(?:[ау]|ым|ой)?", key[0]):
-            # Derived surnames occur in FIRST_NAME_FORMS and can precede given names.
+            # Derived surnames may precede given names.
             key = key[::-1]
         elif (key[0] not in FIRST_NAME_FORMS or (len(group) > 1 and last.raw in FIRST_NAMES)
               or (len(group) == 3 and not re.search(r"(?:ич|вна|ична)$", key[1]))):
@@ -1024,7 +1024,7 @@ def _date_links(facts, people):
             owner = owners[bisect.bisect_left(starts, a)]
             if not owner.key:
                 continue
-            # Dates or participants open items; a second or incidental name is not an assignment.
+            # Incidental names do not begin assignments.
             first = owner.parts[0]
             head = first.pos - owner.raw.index(first.raw) - s0
             prefix = sent[a:max(a, min(head, days[i]))].strip().lower()
@@ -1034,7 +1034,7 @@ def _date_links(facts, people):
             yield owner.key, (d.value, years.get(d.pos, "")), (owner.raw, d.raw)
 
 
-# Match a sole quoted legal name and explicit field on the same or next line; reject competing fields.
+# Require a sole legal name and unambiguous adjacent field.
 _INN = re.compile(
     r'^[ \t\u00a0\u202f]*((?:ООО|АО|ОАО|ПАО|ЗАО)[ \t\u00a0\u202f]+(?:«[^«»|\r\n]+»|"[^"|\r\n]+"))'
     r'[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?'
@@ -1075,7 +1075,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
             edited = {tuple(raw): value for _, value, raw in right}
         delta = list(_link_changes(left, right))
         if kind == "tax_binding":
-            # Report disjoint reciprocal swaps together; chains or repeated donors are ambiguous.
+            # Report disjoint swaps, not ambiguous chains.
             mates = {row[1]: (row[2], row[5]) for row in delta}
             if not delta or len(mates) != len(delta) or any(
                     mates.get(row[2]) != (row[1], row[5]) for row in delta):
@@ -1086,7 +1086,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
             x, y = delta
             if x[5] != y[5]:
                 continue
-            # Day/month and year can travel together, or one can stay with the owner.
+            # Day/month and year may move separately.
             if not _calendar_exchange(original[tuple(x[3])], edited[tuple(x[4])],
                                       original[tuple(y[3])], edited[tuple(y[4])]):
                 continue
@@ -1166,7 +1166,7 @@ def _term_groups(text: str, facts: Facts) -> dict:
     for f in facts.of("number"):
         if f.unit == "время":
             zone = ZONE_RX.match(text, f.pos + len(f.raw))
-            # Capitalized abbreviations already participate in name comparison.
+            # Name comparison covers abbreviations.
             if zone and zone.group(1) and zone.group(1)[0].isupper():
                 continue
             name = (zone.group(1) or zone.group(2)).lower() if zone else ""
@@ -1192,7 +1192,7 @@ def _term_groups(text: str, facts: Facts) -> dict:
             if not noun:
                 continue
             obj, end = _norm(noun.group().strip().lower()), noun.end()
-        # «в день открытия» describes a date, not a daily rate.
+        # An opening date is not a daily rate.
         period = _PERIOD_AFTER.match(text, end) or _PERIOD_BEFORE.search(left[:limit.start()].rstrip())
         if period:
             name = (period.group(1) or period.group(2)).lower()

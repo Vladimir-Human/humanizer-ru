@@ -28,7 +28,7 @@ def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
         return unit
     cue = AT_HOUR_RX.search(text[max(0, start - 48):start])
     if not cue or (not unit and cue.group()[0].lower() == "к"):
-        # In «13 к 21» neither side is an hour.
+        # Ratios are not hours.
         return unit
     tail = text[end:end + 20]
     if not unit and not (re.match(rf"[{SEP}]*(?:$|[.,;!?…\n\r»)]|(?:в|у|на|по)\b)", tail, re.I)
@@ -55,7 +55,7 @@ def _canon_num(raw: str, scale: int = 1) -> str:
 
 
 def _fmt(v: float) -> str:
-    # Only for values computed from the finite lexicon of number words, not literal digits.
+    # Only finite word-lexicon arithmetic, never digit literals.
     if not math.isfinite(v):
         return str(v)
     return str(int(v)) if v == int(v) else ("%.12g" % v)
@@ -209,7 +209,7 @@ def _mask_code_fences(text: str) -> str:
 
 
 def _quote_scan(text: str) -> str:
-    # Keep backticks as non-space boundaries when the speaker quotes a command.
+    # Backticks delimit quoted commands.
     return _mask_spans(text, [(a + 1, b - 1) for a, b in _code_spans(text)]) if "`" in text else text
 
 
@@ -235,7 +235,7 @@ def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
                     while k_right < len(quote_text) and quote_text[k_right] in ".!?…*_ \t\u00a0":
                         k_right += 1
                     speech = (k_right == len(quote_text) or quote_text[k_right] in "\r\n")
-        # Losing an external colon or comma does not remove the marks around a known quote.
+        # External punctuation is not a quotation mark.
         if matching or speech or not m.group(1):
             out.append((m.start(), q, speech))
     return out

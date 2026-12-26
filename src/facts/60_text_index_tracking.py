@@ -218,7 +218,7 @@ def strip_utm(url: str) -> Tuple[str, int]:
         return url, 0
     if not parts.query:
         return url, 0
-    # A link copied from HTML keeps "&amp;" between its parameters.
+    # HTML query separators may be escaped.
     sep = "&amp;" if "&amp;" in parts.query else "&"
     params = re.split(r"&(?:amp;)?", parts.query)
     kept = [x for x in params if not _is_assistant_utm(x)]
@@ -526,8 +526,7 @@ def _strip_tracking(text: str, keep_stress: bool = False) -> str:
         word = m.group(1)
         return m.group(0) if word is None else unicodedata.normalize("NFC", word.translate(HOMOGLYPH_TRANS))
 
-    # Code blocks (<30% Cyrillic) and `inline code` keep citations, links, homoglyphs and literals
-    # untouched; unquoted paste invisibles and prose ``` blocks are cleaned.
+    # Keep citations, literals and homoglyphs inside code; clean prose only.
     for _ in range(3):
         spans = _code_spans(text)
         parts, pos = [], 0
