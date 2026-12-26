@@ -1962,6 +1962,16 @@
         // END_BLOCK_DATES_TIMES
 
         // START_BLOCK_NUMBERS
+        facts.stage_refs = new Map();
+        for (const m of finditer(r`(?<![^\s(«])этап(?:а|у|е|ом)?[${SEP}]+(?:№[${SEP}]*)?([0-9]{1,3})(?=$|[\s.,:;!?…»)\]])(?![.,:]\w)`, prose_text, "i")) {
+            const end = m.end();
+            let q = end;
+            while (q < len(text) && (SEP + "\t").includes(char(text, q))) ++q;
+            if (free(m.start(), end) && !(_match_unit(text, q) || SCALE_RX.match(" " + slice(text, q, q + 32)) || AMOUNT_TAIL_RX.match(text, end) ||
+                compile(r`[‰‱]|[+−–—-]\s*[0-9]`).match(text, q))) {
+                facts.stage_refs.set(m.start(1), new Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+            }
+        }
         for (const m of finditer(r`(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)`, text, "i")) take(m.start(1), m.end(1));
         const sp = r`[ \t\u00a0\u202f]`;
         for (const m of finditer(r`^[ \t\u00a0\u202f\ufeff]*(?:>${sp}*)*(?:#{1,6}${sp}+)?(?:[-*+]${sp}+)?(?:\*\*|__|\*|_)?(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])`, text, "m")) take(m.start(1), m.end(1));
@@ -4362,6 +4372,22 @@
         flush_view_cache();
         const fa = extract(after, true, true);
         flush_view_cache();
+        const ords = [fb, fa].map(facts => new Counter(facts.of("number").filter(f => f.unit === "номер").map(f =>
+            JSON.stringify([f.value, split_space(lower(f.raw)).slice(-1)[0].slice(0, 3)]))));
+        const increased = (a, b) => Array.from(a).some(([k, n]) => n > b.get(k));
+        const stage_pair = (fb.stage_refs.size && increased(ords[1], ords[0])) || (fa.stage_refs.size && increased(ords[0], ords[1]));
+        const shared = new Map();
+        if (stage_pair) {
+            for (const facts of [fb, fa]) {
+                const used = new Set(facts.of("number").filter(f => f.unit === "номер").map(f => f.pos + len(f.raw)));
+                const refs = new Map(Array.from(facts.stage_refs).filter(([, f]) => !used.has(f.pos + len(split_space(f.raw)[0]))));
+                facts.stage_refs = refs;
+                facts.items = facts.items.filter(f => !(f.kind === "number" && !f.unit && refs.has(f.pos)));
+                for (const f of refs.values()) facts.items.push(f);
+            }
+            const [b, a] = [fb, fa].map(facts => new Counter(Array.from(facts.stage_refs.values(), f => f.value)));
+            for (const [k, n] of b) if (a.has(k)) shared.set(k, Math.min(n, a.get(k)));
+        }
         paired_years.push(_separate_common_years(fb, fa, before, after));
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
@@ -4506,7 +4532,18 @@
 
         function bag(facts, kind) {
             const out = new Map();
-            for (const f of facts.of(kind)) append_to(out, f.value, f);
+            const remaining = new Map(shared);
+            for (const f of facts.of(kind)) {
+                let key = f.value;
+                if (stage_pair && f.unit === "номер") {
+                    if (lower(f.raw).startsWith("этап")) {
+                        const n = remaining.get(f.value) || 0;
+                        key = (n ? "ref:" : "stage:") + f.value;
+                        if (n) remaining.set(f.value, n - 1);
+                    } else if (split_space(lower(f.raw)).slice(-1)[0].startsWith("этап")) key = "stage:" + f.value;
+                }
+                append_to(out, key, f);
+            }
             return out;
         }
         const one_rx = r`(?<![а-яё])(?:${ONE_FORMS.join("|")})(?![а-яё])`;

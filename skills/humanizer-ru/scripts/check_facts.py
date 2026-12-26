@@ -1568,6 +1568,16 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_DATES_TIMES
 
     # START_BLOCK_NUMBERS
+    facts.stage_refs = {}
+    for m in re.finditer(rf"(?<![^\s(«])этап(?:а|у|е|ом)?[{SEP}]+(?:№[{SEP}]*)?([0-9]{{1,3}})"
+                         r"(?=$|[\s.,:;!?…»)\]])(?![.,:]\w)", prose_text, re.I):
+        end = q = m.end()
+        while q < len(text) and text[q] in SEP + "\t":
+            q += 1
+        if (free(m.start(), end) and not (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32])
+                or AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q))):
+            facts.stage_refs[m.start(1)] = Fact("number", m[1], m[0], sent_of(m.start()), m.start(),
+                                                hedge_before(m.start()), "номер")
     # Heading numbers mark structure, not facts.
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
         take(m.start(1), m.end(1))
@@ -3808,6 +3818,19 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     prose_before = _mask_code_fences(before)
     prose_after = _mask_code_fences(after)
     fb, fa = extract(before, stripped=True), extract(after, edited=True, stripped=True)
+    fs2 = fb, fa
+    ords = [Counter((f.value, f.raw.lower().split()[-1][:3]) for f in fs.of("number") if f.unit == "номер")
+            for fs in fs2]
+    stage_pair = (fb.stage_refs and ords[1]-ords[0]) or (fa.stage_refs and ords[0]-ords[1])
+    if stage_pair:
+        for fs in fs2:
+            used = {f.pos + len(f.raw) for f in fs.of("number") if f.unit == "номер"}
+            refs = {p:f for p,f in fs.stage_refs.items() if f.pos + len(f.raw.split()[0]) not in used}
+            fs.stage_refs = refs
+            fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
+            fs.items.extend(refs.values())
+        common = [Counter(f.value for f in fs.stage_refs.values()) for fs in fs2]
+        shared = common[0] & common[1]
     paired_years.append(_separate_common_years(fb, fa, before, after))
     _pair_short_dates(fb, fa)
     _pair_short_dates(fa, fb)
@@ -3912,8 +3935,17 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
 
     def bag(facts: Facts, kind: str) -> Dict[str, List[Fact]]:
         d: Dict[str, List[Fact]] = {}
+        shared_refs = shared.copy() if stage_pair and kind == "number" else {}
         for f in facts.of(kind):
-            d.setdefault(f.value, []).append(f)
+            k = f.value
+            if stage_pair and f.unit == "номер":
+                post = f.raw.lower().startswith("этап")
+                if post and shared_refs.get(k):
+                    shared_refs[k] -= 1
+                    k = "ref:" + k
+                elif post or f.raw.lower().split()[-1].startswith("этап"):
+                    k = "stage:" + k
+            d.setdefault(k, []).append(f)
         return d
 
     def unit_of(f: Fact) -> str:

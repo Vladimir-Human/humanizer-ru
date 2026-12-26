@@ -299,6 +299,16 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_DATES_TIMES
 
     # START_BLOCK_NUMBERS
+    facts.stage_refs = {}
+    for m in re.finditer(rf"(?<![^\s(«])этап(?:а|у|е|ом)?[{SEP}]+(?:№[{SEP}]*)?([0-9]{{1,3}})"
+                         r"(?=$|[\s.,:;!?…»)\]])(?![.,:]\w)", prose_text, re.I):
+        end = q = m.end()
+        while q < len(text) and text[q] in SEP + "\t":
+            q += 1
+        if (free(m.start(), end) and not (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32])
+                or AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q))):
+            facts.stage_refs[m.start(1)] = Fact("number", m[1], m[0], sent_of(m.start()), m.start(),
+                                                hedge_before(m.start()), "номер")
     # Heading numbers mark structure, not facts.
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
         take(m.start(1), m.end(1))
