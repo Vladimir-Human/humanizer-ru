@@ -1,10 +1,10 @@
 
 
 # START_CONTRACT: compare
-# PURPOSE: Find lost, invented, re-bound or inverted facts between two versions.
-#          Flag uncertain service boundaries and punctuation shifts in uniquely paired direct speech.
+# PURPOSE: Detect losses, additions, rebindings and inversions. Flag uncertain service
+# boundaries and punctuation changes in uniquely paired speech.
 # INPUTS: before, after (str).
-# OUTPUTS: {"errors": [ {kind, what, detail} ], "checks": [...], "service": [...], "counts": {...}}.
+# OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: compare
 def compare(before: str, after: str) -> Dict:
@@ -83,24 +83,59 @@ def _label_prose(text, fences):
 
 
 def _stage_swaps(fs, text):
+    original = text
+    text = _label_prose(text, _code_fence_spans(text))
+    # Mask multiline/nested quotes; keep offsets.
+    text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
+    ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
+    opens, spans = [], []
+    for m in re.finditer(r'[«»„“”"]', text):
+        c = m[0]
+        if opens and c in opens[-1]:
+            opens.pop()
+            if not opens:
+                spans[-1][1] = m.end()
+        elif c in ends:
+            if not opens:
+                spans.append([m.start(), len(text)])
+            opens.append(ends[c])
+    text = _mask_spans(text, spans)
     nums = fs.of("number")
-    labels = sum(f.unit == "номер" for f in nums)
+    labels = sum(f.unit == "номер" and text.startswith(f.raw, f.pos) for f in nums)
     if labels < 2:
         return {}
     at = {f.pos: f for f in nums}
-    rows = {}
-    for m in re.finditer(rf"(?m)(?:^|(?<=[,;.]))[{SEP}\t]*на{_SPACE}([^,;.\n]{{1,64}}?){_SPACE}"
-                         rf"(взяли|отобрали|собрали|получили|выдали){_SPACE}([^,;.\n]{{1,64}}?){_SPACE}"
-                         r"(?:(проб)(?:у|ы)?|(образ)(?:ец|ца|цов))(?=[,;.!?]|$)", _label_prose(text, _code_fence_spans(text)), re.I):
+    rows, commas = {}, set()
+    shape = re.compile(rf"[{SEP}\t]*на{_SPACE}(.+?){_SPACE}([а-яё]{{1,28}}ли){_SPACE}"
+                       rf"(.+?){_SPACE}([а-яё]{{2,32}})[{SEP}\t]*", re.I)
+    for part in re.finditer(r"[^,;.!?\r\n]+", text):
+        i, j = part.span()
+        m = shape.fullmatch(text, i, j) if j - i <= 192 else None
+        if not m or text[i:j] != original[i:j]:
+            continue
         label, qty = at.get(m.start(1)), at.get(m.start(3))
-        if not (label and label.unit == "номер" and label.raw == m[1] and qty and not qty.unit
-                and not qty.hedge and qty.raw == m[3] and qty.value.isdecimal()):
+        if not (label and label.unit == "номер" and label.raw == m[1] and not label.hedge
+                and qty and not qty.hedge and qty.value.isdecimal() and m[2] not in ITEM_NOUN_LI
+                and m[2].islower() and m[4].islower()):
             continue
         noun = re.search(r"(этап|шаг)е\b", label.raw, re.I)
-        if noun:
-            key = noun[1].lower(), label.value, m[2].lower(), (m[4] or m[5]).lower()
-            rows[key] = qty.value
-    return rows if len(rows) == labels == len({k[:2] for k in rows}) else {}
+        unit = m[4]
+        if not noun:
+            continue
+        if qty.unit:
+            if qty.unit != "₽" or unit not in ("рубль", "рубля", "рублей") or qty.raw != text[m.start(3):m.end(4)]:
+                continue
+            unit = qty.unit
+        elif qty.raw != m[3]:
+            continue
+        elif re.fullmatch(r"проб[уы]?|образ(?:ец|ца|цов)", unit):
+            unit = "@" + unit[:4]
+        elif len(unit) >= 5 and unit.endswith(plural(int(qty.value[-2:]), ("ку", "ки", "ок"))):
+            unit = "#" + unit[:-2]
+        rows[noun[1].lower(), label.value, m[2], unit] = qty.value
+        commas ^= {p for p in (i - 1, j) if 0 <= p < len(text) and text[p] == ","}
+    return rows if (not commas and len(rows) == labels == len({k[:2] for k in rows})
+                    and len({k[2:] for k in rows}) == 1) else {}
 
 
 def _separate_common_years(fb, fa, before, after):
@@ -230,7 +265,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     _pair_short_dates(fa, fb)
     errors: List[Dict] = changed_heads
     if any(f.unit == "номер" for f in fb.items):
-        a, b = _stage_swaps(fb, prose_before), _stage_swaps(fa, prose_after)
+        a, b = _stage_swaps(fb, before), _stage_swaps(fa, after)
         if a and a.keys() == b.keys() and Counter(a.values()) == Counter(b.values()):
             for key, value in a.items():
                 if value != b[key]:

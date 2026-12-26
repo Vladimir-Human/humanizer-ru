@@ -1,11 +1,10 @@
 
 
 # START_CONTRACT: extract
-# PURPOSE: Pull checkable facts out of one text.
-# INPUTS: text (str); edited (bool): the text is the edit, so bold and italic marks between a
-#         hedge and its number do not hide the hedge.
-# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» lacks a day part),
-#          urls, emails, names, quotes, negations; pos and raw locate the original span.
+# PURPOSE: Extract checkable facts.
+# INPUTS: text (str); edited (bool) ignores emphasis between hedge and number.
+# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» without
+# day part), urls, emails, names, quotes, negations; pos/raw locate source spans.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: extract
 def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:

@@ -1,35 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Compare an original Russian text with its edited version and report lost, invented,
-#          rebound or inverted facts: numbers (with SI/IT/currency units, ranges, ratios, versions/IPs,
-#          exact decimals, grouped bank accounts, ordinals, compound adjectives), dates, clock times vs
-#          durations, names/acronyms, rate limits, URLs (assistant utm_source ignored), phones, e-mails,
-#          quotes (nested guillemets, direct speech and its punctuation, blockquotes), inline/fenced code,
-#          negations, directional hedges, comparison deltas,
-#          person/item/date/tax ID bindings (incl. appositives), full names, action/object modality,
-#          intensifiers, scope, direction, HTML tags and assistant service wrappers. Both texts are read
-#          without chat citations, invisibles and homoglyphs.
-# SCOPE: heuristic, offline, stdlib only. Errors are likely real; checks need a human look.
-#        A receipt counts source items, not confirmed facts. Checks block a ready-to-copy note.
+# PURPOSE: Find lost, new, rebound or inverted facts in Russian drafts: exact numbers
+# (units, ranges, ratios, versions/IPs, accounts, ordinals, compounds), dates, clocks and durations;
+# names, acronyms, rates, links (ignore assistant utm_source), phones, email, quotes (nested,
+# direct, punctuation, blockquotes), code, negations, hedges, deltas, person/item/date/tax ID
+# links (incl. appositives), full names, action/object modality, intensifiers, scope, direction,
+# HTML and service wrappers. Ignore chat citations, invisibles, homoglyphs.
+# SCOPE: Offline stdlib heuristic; checks require review and block the ready note.
+# Errors are likely. Receipts count source items, not verified facts.
 # DEPENDS: Python 3.8+ standard library.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# _canon_num: a numeric token and a decimal scale -> exact comparison key (no binary rounding).
-# _ordinal / _calendar_day / _pair_short_dates: agreed ordinals and calendar days, not version numbers.
-# _hour_unit / _align_hours / _time_change: keep clock precision distinct from elapsed hours.
-# _term_groups / _term_changes: compare explicit zones, duration qualifiers and per-object rate limits.
-# extract: text -> Facts (numbers, ratios, dates, months, urls, emails, phones, names, quotes, negations, code, sentences).
-# _quotes: same-line quotations outside code, including long direct speech. Unique word matches retain punctuation.
-# clause_spans / list_clauses / clause_span / is_list: clause/appositive/«и» splitting for binding checks.
-# _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
-# _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
-# compare: (before, after) -> {"errors", "checks", "service", "counts"}.
-# _service_regions: removed wrappers, tail notes and offer spans shared by both modality passes.
-# render / receipt / receipt_hint: Russian report, source counts, losses and manual review.
-# main: CLI `check_facts.py before.txt after.txt [--json] [--encoding ENC]`; exit 0/1/2.
+# _canon_num: scaled exact decimals.
+# _ordinal / _calendar_day / _pair_short_dates: ranks and dates, not versions.
+# _hour_unit / _align_hours / _time_change: clocks/durations.
+# _term_groups / _term_changes: zones, qualified durations, per-object rates.
+# extract: text -> Facts.
+# _quotes: same-line prose quotes, unique speech punctuation.
+# clause_spans / list_clauses / clause_span / is_list: split clauses for binding.
+# _link_changes / _local_checks: cancel stable links, including repeated actions.
+# _person_groups / _binding_checks: people, dates, labelled organisation IDs.
+# compare: drafts -> errors/checks/service/counts.
+# _service_regions: removed wrappers, tails, offers; both modality passes.
+# render / receipt / receipt_hint: report, source counts, losses, review.
+# main: check_facts.py before.txt after.txt [--json] [--encoding ENC]; exit 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 
@@ -107,20 +104,7 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 кГц|кгц,килогерц,килогерца,килогерцев
 Гц|гц,герц,герца,герцев
 ккал|ккал,килокалорий,килокалории,килокалория,килокалорию
-Гбит/с|гбит/с,гбит/сек,гигабит в секунду,гигабита в секунду,гигабитов в секунду,gbps
-Мбит/с|мбит/с,мбит/сек,мегабит в секунду,мегабита в секунду,мегабитов в секунду,mbps
-Кбит/с|кбит/с,кбит/сек,килобит в секунду,килобита в секунду,килобитов в секунду,kbps
-Гбит|гбит,гигабит,гигабита,гигабитов
-Мбит|мбит,мегабит,мегабита,мегабитов
-Кбит|кбит,килобит,килобита,килобитов
-ГБ/с|гб/с,гб/сек,гигабайт в секунду,гигабайта в секунду,гигабайтов в секунду
-МБ/с|мб/с,мб/сек,мегабайт в секунду,мегабайта в секунду,мегабайтов в секунду
-КБ/с|кб/с,кб/сек,килобайт в секунду,килобайта в секунду,килобайтов в секунду
-ПБ|пб,петабайт,петабайта,петабайтов,pb
-ТБ|тб,терабайт,терабайта,терабайтов,tb
-ГБ|гб,гигабайт,гигабайта,гигабайтов,gb
-МБ|мб,мегабайт,мегабайта,мегабайтов,mb
-КБ|кб,килобайт,килобайта,килобайтов,kb
+{data_units}
 ч|ч,час,часа,часов
 мин|мин,минута,минуты,минут
 мс|мс,миллисекунда,миллисекунды,миллисекунд
@@ -131,6 +115,27 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 год|год,года,лет,году,годом,годе,годам,годами,годах
 чел|человек,человека,чел
 °C|°C,°С,градус,градуса,градусов"""
+
+
+def _data_units():
+    rows = []
+    for rate, symbol, base, first in ((True, "бит", "бит", 2), (False, "бит", "бит", 2),
+                                     (True, "Б", "байт", 2), (False, "Б", "байт", 0)):
+        for i in range(first, 5):
+            name = "ПТГМК"[i] + symbol
+            word = ("пета", "тера", "гига", "мега", "кило")[i] + base
+            unit = name + ("/с" if rate else "")
+            aliases = [unit.lower()]
+            if rate:
+                aliases.append(name.lower() + "/сек")
+            aliases.extend(word + case + (" в секунду" if rate else "") for case in ("", "а", "ов"))
+            if (base == "бит") == rate:
+                aliases.append("ptgmk"[i] + ("bps" if rate else "b"))
+            rows.append(unit + "|" + ",".join(aliases))
+    return "\n".join(rows)
+
+
+_UNIT_ROWS = _UNIT_ROWS.format(data_units=_data_units())
 UNIT_SYNONYMS = [(tuple(s.split(",")), c) for row in _UNIT_ROWS.splitlines() for c, s in (row.split("|", 1),)]
 UNIT_CANON = {s.lower(): c for syns, c in UNIT_SYNONYMS for s in syns}
 UNIT_RX = re.compile(r"(?:[ \u00a0\u202f]|&nbsp;)?(%s)(?![0-9A-Za-zА-Яа-яЁё²³])" % "|".join(
@@ -1276,11 +1281,10 @@ def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
 
 
 # START_CONTRACT: extract
-# PURPOSE: Pull checkable facts out of one text.
-# INPUTS: text (str); edited (bool): the text is the edit, so bold and italic marks between a
-#         hedge and its number do not hide the hedge.
-# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» lacks a day part),
-#          urls, emails, names, quotes, negations; pos and raw locate the original span.
+# PURPOSE: Extract checkable facts.
+# INPUTS: text (str); edited (bool) ignores emphasis between hedge and number.
+# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» without
+# day part), urls, emails, names, quotes, negations; pos/raw locate source spans.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: extract
 def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
@@ -3699,10 +3703,10 @@ def _hedge_detail(hedge: str, old: List[Fact], new: List[Fact]) -> str:
 
 
 # START_CONTRACT: compare
-# PURPOSE: Find lost, invented, re-bound or inverted facts between two versions.
-#          Flag uncertain service boundaries and punctuation shifts in uniquely paired direct speech.
+# PURPOSE: Detect losses, additions, rebindings and inversions. Flag uncertain service
+# boundaries and punctuation changes in uniquely paired speech.
 # INPUTS: before, after (str).
-# OUTPUTS: {"errors": [ {kind, what, detail} ], "checks": [...], "service": [...], "counts": {...}}.
+# OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: compare
 def compare(before: str, after: str) -> Dict:
@@ -3781,24 +3785,59 @@ def _label_prose(text, fences):
 
 
 def _stage_swaps(fs, text):
+    original = text
+    text = _label_prose(text, _code_fence_spans(text))
+    # Mask multiline/nested quotes; keep offsets.
+    text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
+    ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
+    opens, spans = [], []
+    for m in re.finditer(r'[«»„“”"]', text):
+        c = m[0]
+        if opens and c in opens[-1]:
+            opens.pop()
+            if not opens:
+                spans[-1][1] = m.end()
+        elif c in ends:
+            if not opens:
+                spans.append([m.start(), len(text)])
+            opens.append(ends[c])
+    text = _mask_spans(text, spans)
     nums = fs.of("number")
-    labels = sum(f.unit == "номер" for f in nums)
+    labels = sum(f.unit == "номер" and text.startswith(f.raw, f.pos) for f in nums)
     if labels < 2:
         return {}
     at = {f.pos: f for f in nums}
-    rows = {}
-    for m in re.finditer(rf"(?m)(?:^|(?<=[,;.]))[{SEP}\t]*на{_SPACE}([^,;.\n]{{1,64}}?){_SPACE}"
-                         rf"(взяли|отобрали|собрали|получили|выдали){_SPACE}([^,;.\n]{{1,64}}?){_SPACE}"
-                         r"(?:(проб)(?:у|ы)?|(образ)(?:ец|ца|цов))(?=[,;.!?]|$)", _label_prose(text, _code_fence_spans(text)), re.I):
+    rows, commas = {}, set()
+    shape = re.compile(rf"[{SEP}\t]*на{_SPACE}(.+?){_SPACE}([а-яё]{{1,28}}ли){_SPACE}"
+                       rf"(.+?){_SPACE}([а-яё]{{2,32}})[{SEP}\t]*", re.I)
+    for part in re.finditer(r"[^,;.!?\r\n]+", text):
+        i, j = part.span()
+        m = shape.fullmatch(text, i, j) if j - i <= 192 else None
+        if not m or text[i:j] != original[i:j]:
+            continue
         label, qty = at.get(m.start(1)), at.get(m.start(3))
-        if not (label and label.unit == "номер" and label.raw == m[1] and qty and not qty.unit
-                and not qty.hedge and qty.raw == m[3] and qty.value.isdecimal()):
+        if not (label and label.unit == "номер" and label.raw == m[1] and not label.hedge
+                and qty and not qty.hedge and qty.value.isdecimal() and m[2] not in ITEM_NOUN_LI
+                and m[2].islower() and m[4].islower()):
             continue
         noun = re.search(r"(этап|шаг)е\b", label.raw, re.I)
-        if noun:
-            key = noun[1].lower(), label.value, m[2].lower(), (m[4] or m[5]).lower()
-            rows[key] = qty.value
-    return rows if len(rows) == labels == len({k[:2] for k in rows}) else {}
+        unit = m[4]
+        if not noun:
+            continue
+        if qty.unit:
+            if qty.unit != "₽" or unit not in ("рубль", "рубля", "рублей") or qty.raw != text[m.start(3):m.end(4)]:
+                continue
+            unit = qty.unit
+        elif qty.raw != m[3]:
+            continue
+        elif re.fullmatch(r"проб[уы]?|образ(?:ец|ца|цов)", unit):
+            unit = "@" + unit[:4]
+        elif len(unit) >= 5 and unit.endswith(plural(int(qty.value[-2:]), ("ку", "ки", "ок"))):
+            unit = "#" + unit[:-2]
+        rows[noun[1].lower(), label.value, m[2], unit] = qty.value
+        commas ^= {p for p in (i - 1, j) if 0 <= p < len(text) and text[p] == ","}
+    return rows if (not commas and len(rows) == labels == len({k[:2] for k in rows})
+                    and len({k[2:] for k in rows}) == 1) else {}
 
 
 def _separate_common_years(fb, fa, before, after):
@@ -3928,7 +3967,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     _pair_short_dates(fa, fb)
     errors: List[Dict] = changed_heads
     if any(f.unit == "номер" for f in fb.items):
-        a, b = _stage_swaps(fb, prose_before), _stage_swaps(fa, prose_after)
+        a, b = _stage_swaps(fb, before), _stage_swaps(fa, after)
         if a and a.keys() == b.keys() and Counter(a.values()) == Counter(b.values()):
             for key, value in a.items():
                 if value != b[key]:

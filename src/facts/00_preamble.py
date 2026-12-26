@@ -1,35 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Compare an original Russian text with its edited version and report lost, invented,
-#          rebound or inverted facts: numbers (with SI/IT/currency units, ranges, ratios, versions/IPs,
-#          exact decimals, grouped bank accounts, ordinals, compound adjectives), dates, clock times vs
-#          durations, names/acronyms, rate limits, URLs (assistant utm_source ignored), phones, e-mails,
-#          quotes (nested guillemets, direct speech and its punctuation, blockquotes), inline/fenced code,
-#          negations, directional hedges, comparison deltas,
-#          person/item/date/tax ID bindings (incl. appositives), full names, action/object modality,
-#          intensifiers, scope, direction, HTML tags and assistant service wrappers. Both texts are read
-#          without chat citations, invisibles and homoglyphs.
-# SCOPE: heuristic, offline, stdlib only. Errors are likely real; checks need a human look.
-#        A receipt counts source items, not confirmed facts. Checks block a ready-to-copy note.
+# PURPOSE: Find lost, new, rebound or inverted facts in Russian drafts: exact numbers
+# (units, ranges, ratios, versions/IPs, accounts, ordinals, compounds), dates, clocks and durations;
+# names, acronyms, rates, links (ignore assistant utm_source), phones, email, quotes (nested,
+# direct, punctuation, blockquotes), code, negations, hedges, deltas, person/item/date/tax ID
+# links (incl. appositives), full names, action/object modality, intensifiers, scope, direction,
+# HTML and service wrappers. Ignore chat citations, invisibles, homoglyphs.
+# SCOPE: Offline stdlib heuristic; checks require review and block the ready note.
+# Errors are likely. Receipts count source items, not verified facts.
 # DEPENDS: Python 3.8+ standard library.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# _canon_num: a numeric token and a decimal scale -> exact comparison key (no binary rounding).
-# _ordinal / _calendar_day / _pair_short_dates: agreed ordinals and calendar days, not version numbers.
-# _hour_unit / _align_hours / _time_change: keep clock precision distinct from elapsed hours.
-# _term_groups / _term_changes: compare explicit zones, duration qualifiers and per-object rate limits.
-# extract: text -> Facts (numbers, ratios, dates, months, urls, emails, phones, names, quotes, negations, code, sentences).
-# _quotes: same-line quotations outside code, including long direct speech. Unique word matches retain punctuation.
-# clause_spans / list_clauses / clause_span / is_list: clause/appositive/«и» splitting for binding checks.
-# _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
-# _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
-# compare: (before, after) -> {"errors", "checks", "service", "counts"}.
-# _service_regions: removed wrappers, tail notes and offer spans shared by both modality passes.
-# render / receipt / receipt_hint: Russian report, source counts, losses and manual review.
-# main: CLI `check_facts.py before.txt after.txt [--json] [--encoding ENC]`; exit 0/1/2.
+# _canon_num: scaled exact decimals.
+# _ordinal / _calendar_day / _pair_short_dates: ranks and dates, not versions.
+# _hour_unit / _align_hours / _time_change: clocks/durations.
+# _term_groups / _term_changes: zones, qualified durations, per-object rates.
+# extract: text -> Facts.
+# _quotes: same-line prose quotes, unique speech punctuation.
+# clause_spans / list_clauses / clause_span / is_list: split clauses for binding.
+# _link_changes / _local_checks: cancel stable links, including repeated actions.
+# _person_groups / _binding_checks: people, dates, labelled organisation IDs.
+# compare: drafts -> errors/checks/service/counts.
+# _service_regions: removed wrappers, tails, offers; both modality passes.
+# render / receipt / receipt_hint: report, source counts, losses, review.
+# main: check_facts.py before.txt after.txt [--json] [--encoding ENC]; exit 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 

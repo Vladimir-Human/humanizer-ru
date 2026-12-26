@@ -4390,22 +4390,61 @@
     function _stage_swaps(fb, before, fa, after) {
         // Every label must identify one complete, unambiguous collection clause.
         function bindings(fs, text) {
-            const nums = fs.of("number"), labels = nums.filter(f => f.unit === "номер");
-            const rows = new Map(), ids = new Set();
-            if (labels.length < 2) return rows;
-            const at = new Map(nums.map(f => [f.pos, f]));
-            const clauses = compile(r`(?m)(?:^|(?<=[,;.]))[ \t\u00a0\u202f]*на[ \t\u00a0\u202f]+([^,;.\n]{1,64}?)[ \t\u00a0\u202f]+(взяли|отобрали|собрали|получили|выдали)[ \t\u00a0\u202f]+([^,;.\n]{1,64}?)[ \t\u00a0\u202f]+(?:(проб)(?:у|ы)?|(образ)(?:ец|ца|цов))(?=[,;.!?]|$)`, "i");
-            for (const m of clauses.finditer(_label_prose(text, _code_fence_spans(text)))) {
-                const label = at.get(m.start(1)), qty = at.get(m.start(3));
-                if (!label || label.unit !== "номер" || label.raw !== m.group(1) ||
-                    !qty || qty.unit || qty.hedge || qty.raw !== m.group(3) || !/^[0-9]+$/.test(qty.value)) continue;
-                const noun = search(r`(этап|шаг)е\b`, label.raw, "i");
-                if (!noun) continue;
-                const head = lower(noun.group(1)), id = label.value;
-                ids.add(JSON.stringify([head, id]));
-                rows.set(JSON.stringify([head, id, lower(m.group(2)), lower(m.group(4) || m.group(5))]), qty.value);
+            const nums = fs.of("number"), rows = new Map();
+            if (nums.filter(f => f.unit === "номер").length < 2) return rows;
+            let scan = _label_prose(text, _code_fence_spans(text));
+            const mask = m => " ".repeat(m.end() - m.start());
+            scan = sub(r`(?m)^[${SEP}\t]*>[^\r\n]*`, mask, scan);
+            const ends = {"«": "»", "„": "“”", "“": "”", '"': '"'};
+            const opens = [], quoteSpans = [];
+            for (const m of finditer(r`[«»„“”"]`, scan)) {
+                const c = m.group();
+                if (opens.length && opens[opens.length - 1].includes(c)) {
+                    opens.pop();
+                    if (!opens.length) quoteSpans[quoteSpans.length - 1][1] = m.end();
+                } else if (c in ends) {
+                    if (!opens.length) quoteSpans.push([m.start(), len(scan)]);
+                    opens.push(ends[c]);
+                }
             }
-            return rows.size === labels.length && ids.size === labels.length ? rows : new Map();
+            scan = _mask_spans(scan, quoteSpans);
+            const at = new Map(nums.map(f => [f.pos, f]));
+            const labels = nums.filter(f => f.unit === "номер" && scan.startsWith(f.raw, to_utf16(scan, f.pos))).length;
+            const ids = new Set(), commas = new Set(), contexts = new Set();
+            const gap = r`[${SEP}\t]`;
+            const row = compile(r`${gap}*на${gap}+(.+?)${gap}+([а-яё]{1,28}ли)${gap}+(.+?)${gap}+([а-яё]{2,32})${gap}*`, "i");
+            for (const part of finditer(r`[^,;.!?\r\n]+`, scan)) {
+                if (part.end() - part.start() > 192 || part.group() !== slice(text, part.start(), part.end())) continue;
+                const m = row.fullmatch(part.group());
+                if (!m) continue;
+                const p = part.start(), label = at.get(p + m.start(1)), qty = at.get(p + m.start(3));
+                if (!label || label.hedge || label.unit !== "номер" || label.raw !== m.group(1) ||
+                    !qty || qty.hedge || !/^\p{Nd}+$/u.test(qty.value)) continue;
+                const noun = search(r`(этап|шаг)е\b`, label.raw, "i");
+                const action = m.group(2), unit = m.group(4);
+                if (!noun || action !== lower(action) || unit !== lower(unit) || ITEM_NOUN_LI.has(action)) continue;
+                let item = unit;
+                if (qty.unit) {
+                    if (qty.unit !== "₽" || !["рубль", "рубля", "рублей"].includes(unit) ||
+                        qty.raw !== slice(text, p + m.start(3), p + m.end(4))) continue;
+                    item = qty.unit;
+                } else {
+                    if (qty.raw !== m.group(3)) continue;
+                    if (/^(?:проб[уы]?|образ(?:ец|ца|цов))$/u.test(unit)) item = "@" + unit.slice(0, 4);
+                    else if (unit.length >= 5 && unit.endsWith(plural(int(slice(qty.value, -2)), ["ку", "ки", "ок"])))
+                        item = "#" + unit.slice(0, -2);
+                }
+                const head = lower(noun.group(1));
+                ids.add(JSON.stringify([head, label.value]));
+                contexts.add(JSON.stringify([action, item]));
+                rows.set(JSON.stringify([head, label.value, action, item]), qty.value);
+                for (const k of [p - 1, part.end()]) {
+                    if (k >= 0 && char(scan, k) === ",") {
+                        if (commas.has(k)) commas.delete(k); else commas.add(k);
+                    }
+                }
+            }
+            return rows.size === labels && ids.size === labels && contexts.size === 1 && !commas.size ? rows : new Map();
         }
         const left = bindings(fb, before), right = bindings(fa, after);
         if (!left.size || left.size !== right.size || [...left.keys()].some(k => !right.has(k))) return [];
@@ -4595,7 +4634,7 @@
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
         const errors = changedHeads;
-        if (fb.items.some(f => f.unit === "номер")) errors.push(..._stage_swaps(fb, prose_before, fa, prose_after));
+        if (fb.items.some(f => f.unit === "номер")) errors.push(..._stage_swaps(fb, before, fa, after));
         const service = [];
         const checks = _pair_dot_decimals(fb, fa).concat(_pair_dot_decimals(fa, fb));
 
