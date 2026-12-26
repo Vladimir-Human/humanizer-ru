@@ -163,37 +163,169 @@ jobs:
           python -c "from pathlib import Path; import subprocess; files=sorted(Path('site').rglob('*.js')); assert files; [subprocess.run(['node','--check',str(p)],check=True) for p in files]"
           python - <<'PY'
           import os, shutil, sys, unittest
+          from collections import Counter
           import playwright.sync_api  # noqa: F401
           if not shutil.which("node"):
               raise SystemExit("Node.js required for public unit suite")
-          suite = unittest.defaultTestLoader.discover("tests", top_level_dir="tests")
-          def ids(node):
-              if isinstance(node, unittest.TestSuite):
-                  for item in node:
-                      yield from ids(item)
-              else:
-                  yield node.id()
-          planned = list(ids(suite))
-          if len(planned) != len(set(planned)):
-              raise SystemExit("Duplicate public test ID")
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
-          allowed = {
+          if any(os.path.lexists(path) for path in ("eval", "tests/test_eval.py", "tests/test_voice.py")):
+              raise SystemExit("Private-lane input in public worktree")
+
+          # Sparse candidate 830aee9: 488 parent cases, not the full-checkout count.
+          # Additions are welcome. Retiring a baseline class or shrinking it requires review.
+          class_minimum = {
+              "test_accept_g_a.CleanupSchemeContract": 2,
+              "test_acceptance.PublicAcceptance": 9,
+              "test_action.Batch": 8,
+              "test_backup.CleanPasteBackupTest": 10,
+              "test_browser_autofill_guard.AutofillGuardTests": 4,
+              "test_build_facts.BuildFactsTests": 15,
+              "test_bump_version.BumpTests": 18,
+              "test_clean_paste_extended.CleanPasteExtendedTest": 5,
+              "test_clean_paste_extended.CleanPasteCliHardeningTest": 4,
+              "test_clean_paste_extended.CleanPasteJsParityAndRedosTest": 2,
+              "test_cli_package.CliPackageTest": 9,
+              "test_clock_range.ClockRangeTest": 1,
+              "test_distribution.DistributionTest": 6,
+              "test_distribution.UnpackedCliTest": 4,
+              "test_editor_ui.EditorUiStaticAndCspTest": 4,
+              "test_editor_ui.EditorUiNodeUnitTest": 3,
+              "test_editor_ui.EditorUiBrowserTest": 4,
+              "test_extension.ExtensionTests": 8,
+              "test_facts_extended.ExtendedCorrectnessTest": 16,
+              "test_facts_extended.ExtendedParityAndPerfTest": 3,
+              "test_facts_extended.ExtendedCLITest": 2,
+              "test_integration_facts.IntegrationTest": 8,
+              "test_integration_facts.IntegrationParityTest": 1,
+              "test_integration_gate.ArtifactBoundary": 7,
+              "test_isolated_delta_counts.IsolatedDeltaCountsTest": 3,
+              "test_links.LinkTest": 8,
+              "test_lint.RulesFileTest": 3,
+              "test_lint.PhraseRulesTest": 7,
+              "test_lint.MetricsTest": 7,
+              "test_lint.StructuralAdvisoriesTest": 1,
+              "test_lint.CliTest": 4,
+              "test_lint.JsParityTest": 5,
+              "test_months.MonthsOracleTest": 3,
+              "test_months.MonthsMutationTest": 9,
+              "test_months.MonthsCliTest": 3,
+              "test_narrative_stage_labels.TestNarrativeStageLabels": 1,
+              "test_nyx_a.NyxATest": 2,
+              "test_nyx_b.NyxB": 3,
+              "test_nyx_c.BundleBinding": 2,
+              "test_nyx_c.Consumer": 10,
+              "test_nyx_d.ReleaseEvidence": 4,
+              "test_nyx_d.VersionField": 2,
+              "test_nyx_d.IsolatedCorpus": 2,
+              "test_nyx_e.DatedNarrativeContract": 4,
+              "test_nyx_f.ArchiveCoverage": 12,
+              "test_preserve_code.PreserveCode": 2,
+              "test_preserve_url.PreserveURL": 2,
+              "test_receipt_quotes.ReceiptTest": 5,
+              "test_receipt_quotes.ServiceTest": 7,
+              "test_receipt_quotes.SpeechTest": 5,
+              "test_receipt_quotes.DatedStageTest": 1,
+              "test_receipt_quotes.ParityTest": 1,
+              "test_relay_c.RelayC": 6,
+              "test_relay_d.AdditiveWitness": 2,
+              "test_release_bundle.Admission": 10,
+              "test_release_consumer_binding.SmokeBindingTest": 2,
+              "test_release_consumer_binding.CheckoutBindingTest": 1,
+              "test_repo.RepoTest": 16,
+              "test_repo.ReferencesTest": 7,
+              "test_repo.DirectoryTest": 7,
+              "test_repo.CheckScriptsTest": 4,
+              "test_review_astra.InPlaceReview": 1,
+              "test_review_astra.ConsumerReview": 9,
+              "test_review_carbon.CarbonReviewRegressions": 5,
+              "test_review_neon.ReviewNeonRegressionTest": 9,
+              "test_scripts.CheckFactsTest": 81,
+              "test_scripts.CleanPasteTest": 14,
+              "test_site.SiteNotesTest": 1,
+              "test_site.SiteFactsTest": 2,
+              "test_site_ux.SiteStaticContractsTest": 3,
+              "test_site_ux.NotesJsExtendedTest": 1,
+              "test_site_ux.SiteBrowserUxTest": 7,
+              "test_values.ValueTest": 5,
+              "test_values.ValueParityTest": 1,
+              "test_verifiers.PublicInputsTest": 4,
+              "test_verifiers.ParityTest": 4,
+              "test_verifiers.ComparisonTest": 4,
+              "test_verifiers.IsolationTest": 6,
+              "test_verifiers.ArchiveInventoryTest": 4,
+              "test_verifiers.ArchivedNotesTest": 1,
+          }
+          consumer_ids = {
               "test_nyx_c.Consumer.test_extension_archives_offer_loadable_local_popup_options_and_background",
               "test_nyx_c.Consumer.test_engine_inside_both_extension_archives_cleans_offline",
               "test_nyx_c.Consumer.test_wheel_commands_resolve_and_core_dependencies_are_offline",
               "test_nyx_c.Consumer.test_preinstalled_bound_tools_cli_uses_utf8_stdin_without_touching_cwd",
               "test_nyx_c.Consumer.test_installed_mcp_recovers_with_same_session_and_keeps_result_forms_in_sync",
           }
-          allowed_reasons = {name: "No accepted bundle supplied; use the offline integration gate"
-                             for name in allowed}
+          posix_mode = "test_bump_version.BumpTests.test_posix_file_modes_are_preserved"
+          contract = "test_public_gate.PublicGateContract."
+          required_ids = consumer_ids | {posix_mode} | {contract + method for method in (
+              "test_sparse_success_and_exact_allowed_reasons",
+              "test_forbidden_skips_and_subtests",
+              "test_floor_and_required_population",
+              "test_execution_identity_and_duplicates",
+              "test_failed_outcomes",
+          )}
+          strict = os.environ.get("HUMANIZER_REQUIRE_CONSUMERS", "").strip().lower() not in ("", "0", "false", "no", "off")
+          bound = any(key in os.environ for key in ("HUMANIZER_ACCEPTED_BUNDLE", "HUMANIZER_ACCEPTED_MANIFEST_SHA"))
+          allowed_reasons = {} if strict or bound else {
+              name: "No accepted bundle supplied; use the offline integration gate" for name in consumer_ids
+          }
           if os.name == "nt":
-              allowed_reasons["test_bump_version.BumpTests.test_posix_file_modes_are_preserved"] = "POSIX mode bits"
-          unexpected = [case.id() for case, why in result.skipped
-                        if case.id() not in allowed_reasons or why != allowed_reasons[case.id()]]
-          if (result.testsRun < 500 or result.testsRun != len(planned)
-                  or not allowed <= set(planned) or not result.wasSuccessful()
-                  or result.expectedFailures or unexpected):
-              raise SystemExit(f"Public unit suite failed or skipped required checks: unexpected_skips={unexpected}")
+              allowed_reasons[posix_mode] = "POSIX mode bits"
+
+          def ids(node):
+              if isinstance(node, unittest.TestSuite):
+                  for item in node:
+                      yield from ids(item)
+              else:
+                  yield node.id()
+
+          suite = unittest.defaultTestLoader.discover("tests", top_level_dir="tests")
+          planned = list(ids(suite))
+          if len(planned) != len(set(planned)):
+              raise SystemExit("Duplicate public test ID")
+          private = [name for name in planned if name.split(".", 1)[0] in ("test_eval", "test_voice")]
+          counts = Counter(name.rpartition(".")[0] for name in planned)
+          short = {name: (counts[name], floor) for name, floor in class_minimum.items() if counts[name] < floor}
+          missing = sorted(required_ids.difference(planned))
+          if len(planned) < 488 or private or short or missing:
+              raise SystemExit(f"Incomplete public discovery: planned={len(planned)}, class_counts_actual_min={short}, "
+                               f"missing_ids={missing}, private_ids={private}")
+
+          class PublicResult(unittest.TextTestResult):
+              def __init__(self, *args, **kwargs):
+                  super().__init__(*args, **kwargs)
+                  self.started_ids = []
+                  self.success_ids = []
+
+              def startTest(self, case):
+                  self.started_ids.append(case.id())
+                  super().startTest(case)
+
+              def addSuccess(self, case):
+                  self.success_ids.append(case.id())
+                  super().addSuccess(case)
+
+          result = unittest.TextTestRunner(verbosity=2, resultclass=PublicResult).run(suite)
+          skipped = [(case.id(), why) for case, why in result.skipped]
+          unexpected = [(name, why) for name, why in skipped
+                        if name not in allowed_reasons or why != allowed_reasons[name]]
+          expected = Counter(planned)
+          started = Counter(result.started_ids)
+          finished = Counter(result.success_ids) + Counter(name for name, why in skipped)
+          if (result.testsRun != len(planned) or started != expected or finished != expected
+                  or not result.wasSuccessful() or result.expectedFailures or result.unexpectedSuccesses or unexpected):
+              raise SystemExit(f"Public unit suite failed: planned={len(planned)}, ran={result.testsRun}, "
+                               f"not_started={list((expected-started).elements())}, extra_starts={list((started-expected).elements())}, "
+                               f"no_success_or_skip={list((expected-finished).elements())}, extra_outcomes={list((finished-expected).elements())}, "
+                               f"failures={len(result.failures)}, errors={len(result.errors)}, "
+                               f"expected_failures={len(result.expectedFailures)}, unexpected_successes={len(result.unexpectedSuccesses)}, "
+                               f"unexpected_skips={unexpected}")
           PY
           python scripts/check_scripts.py --against "$BASE"
           python scripts/check_site_facts.py

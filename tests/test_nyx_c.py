@@ -42,8 +42,8 @@ def sha(b):
 
 
 def unavailable(reason):
-    if (os.environ.get(STRICT_ENV) == "1" or os.environ.get(BUNDLE_ENV)
-            or os.environ.get(PIN_ENV)):
+    strict = os.environ.get(STRICT_ENV, "").strip().lower() not in ("", "0", "false", "no", "off")
+    if strict or BUNDLE_ENV in os.environ or PIN_ENV in os.environ:
         raise AssertionError("Required consumer prerequisite: " + reason)
     raise unittest.SkipTest(reason)
 
@@ -111,12 +111,27 @@ class HtmlAssets(HTMLParser):
 
 class BundleBinding(unittest.TestCase):
     def test_missing_input_is_optional_only_for_plain_source_discovery(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(unittest.SkipTest):
+        # Keep ordinary OS prerequisites; clear only the three acceptance controls.
+        with mock.patch.dict(os.environ):
+            for key in (STRICT_ENV, BUNDLE_ENV, PIN_ENV):
+                os.environ.pop(key, None)
+            reason = "No accepted bundle supplied; use the offline integration gate"
+            with self.assertRaisesRegex(unittest.SkipTest, reason):
                 bundle_zip(CHROME)
-            os.environ[STRICT_ENV] = "1"
-            with self.assertRaisesRegex(AssertionError, "No accepted bundle"):
-                bundle_zip(CHROME)
+            for method in ("test_engine_inside_both_extension_archives_cleans_offline",
+                           "test_wheel_commands_resolve_and_core_dependencies_are_offline"):
+                with self.subTest(parent=method):
+                    case = Consumer(method)
+                    outcome = unittest.TestResult()
+                    case.run(outcome)
+                    self.assertTrue(outcome.wasSuccessful(), outcome.errors + outcome.failures)
+                    self.assertEqual(outcome.testsRun, 1)
+                    self.assertEqual([(c.id(), why) for c, why in outcome.skipped], [(case.id(), reason)])
+            for key, value in ((STRICT_ENV, "1"), (STRICT_ENV, "true"),
+                               (BUNDLE_ENV, ""), (PIN_ENV, ""), (PIN_ENV, "0" * 64)):
+                with self.subTest(key=key, value=value), mock.patch.dict(os.environ, {key: value}):
+                    with self.assertRaisesRegex(AssertionError, "No accepted bundle"):
+                        bundle_zip(CHROME)
             os.environ[BUNDLE_ENV] = "relative folder"
             with self.assertRaisesRegex(AssertionError, "absolute local"):
                 bundle_zip(CHROME)
@@ -304,6 +319,8 @@ class Consumer(unittest.TestCase):
                 self.assertTrue(json.loads(members["rules.json"]))
 
     def test_engine_inside_both_extension_archives_cleans_offline(self):
+        # A missing bundle is a parent-case prerequisite, never a parameterized skip.
+        engines = {name: bundle_zip(name)["engine.js"] for name in (CHROME, FIREFOX)}
         node = shutil.which("node", path=self.env.get("PATH"))
         if not node:
             unavailable("No preinstalled Node: archived engines not executed")
@@ -311,21 +328,21 @@ class Consumer(unittest.TestCase):
         after = "Mail: a@example.invalid\r\nLine two"
         suffix = ("\nprocess.stdout.write(JSON.stringify(module.exports.cleanPaste("
                   + json.dumps(before) + ")));\n").encode()
-        for name in (CHROME, FIREFOX):
+        for name, js in engines.items():
             with self.subTest(archive=name):
-                js = bundle_zip(name)["engine.js"]
                 p = self.cmd([node, "-"], js + suffix)
                 self.rc(p, 0)
                 result = json.loads(p.stdout)
                 self.assertEqual((result["text"], result["counts"]), (after, {"invisible": 1}))
 
     def test_wheel_commands_resolve_and_core_dependencies_are_offline(self):
+        wheels = {name: bundle_zip(name) for name in (CORE, MCP)}
         for name, dist, expected in (
             (CORE, "humanizer_ru_tools", {"humanizer-ru-tools": "humanizer_ru_tools.cli:main",
              "humanizer-ru-lint-paths": "humanizer_ru_tools.lint_paths:main"}),
             (MCP, "humanizer_ru_tools_mcp", {"humanizer-ru-tools-mcp": "humanizer_ru_mcp.server:main"})):
             with self.subTest(wheel=name):
-                members = bundle_zip(name)
+                members = wheels[name]
                 info = dist + "-4.6.0.dist-info/"
                 m = BytesParser().parsebytes(members[info + "METADATA"])
                 self.assertEqual(m["Version"], "4.6.0")
