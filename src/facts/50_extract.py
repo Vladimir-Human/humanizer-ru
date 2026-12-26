@@ -43,10 +43,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             pass_taken.append((a, b))
 
     def sent_of(pos: int) -> int:
-        if not facts.starts:
-            return 0
-        idx = bisect.bisect_right(facts.starts, pos) - 1
-        return idx if idx >= 0 else 0
+        return max(0, bisect.bisect_right(facts.starts, pos) - 1)
 
     def free(a: int, b: int) -> bool:
         if prior_taken:
@@ -346,7 +343,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 re.search(r"(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[ \t\u00a0\u202f]+$",
                           text[max(0, m.start()-32):m.start()], re.I))
 
-    alternative = re.compile(rf"{_SPACE}или{_SPACE}([0-9]{{1,3}})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)", re.I)
+    alternative = re.compile(rf"{_SPACE}(?:или|либо){_SPACE}([0-9]{{1,3}})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)", re.I)
     for m in re.finditer(rf"(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?{_SPACE}(?:№[{SEP}\t]*)?(\*{{0,2}})([0-9]{{1,3}})\1"
                          r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I) if labels else ():
         if free(m.start(), m.end()) and not (qty_tail(m.end()) or quantity_after(m)):
@@ -371,9 +368,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         take(m.start(1), m.end(1))
     flush_taken()
 
-    def _units_compat(u1: str, u2: str) -> bool:
-        return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
-
     def read_number(start: int, digits: str, glued: bool = True, prefix_unit: str = "") -> Optional[Tuple[str, str, int]]:
         end = start + len(digits)
         scale, unit = 1, ""
@@ -382,7 +376,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             nonlocal unit, end
             if m_u:
                 u_m = _canon_unit(m_u.group(1))
-                if not prefix_unit or (u_m and _units_compat(u_m, prefix_unit)):
+                if not prefix_unit or (u_m and _units_match(u_m, prefix_unit)):
                     unit = prefix_unit if (prefix_unit and u_m == "¥") else u_m
                     end = m_u.end()
                 elif fallback_prefix:

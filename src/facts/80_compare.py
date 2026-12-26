@@ -8,11 +8,7 @@
 # SIDE_EFFECTS: none.
 # END_CONTRACT: compare
 def compare(before: str, after: str) -> Dict:
-    paired_years = []
-    report = _compare_calendar_scoped(before, after, paired_years)
-    if paired_years and paired_years[0]:
-        report["counts"]["number"] += paired_years[0]
-    return report
+    return _compare_calendar_scoped(before, after)
 
 
 def _dated_stage_markers(before, fb, after, fa, skip=()):
@@ -80,11 +76,9 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
     if changed:
         return set(), set(), changed
     # Explicit IDs are required.
-    omitted = {old.pos for old, new in zip(src, dst)
-               if old is not None and new is None and not old.raw[0].isdecimal()}
-    supplied = {new.pos for old, new in zip(src, dst)
-                if new is not None and old is None and not new.raw[0].isdecimal()}
-    return omitted, supplied, []
+    def missing(row, other):
+        return {f.pos for f, g in zip(row, other) if f and not g and not f.raw[0].isdecimal()}
+    return missing(src, dst), missing(dst, src), []
 
 
 def _separate_common_years(fb, fa, before, after):
@@ -127,7 +121,7 @@ def _separate_common_years(fb, fa, before, after):
     return sum(paired.values())
 
 
-def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dict:
+def _compare_calendar_scoped(before: str, after: str) -> Dict:
     before_st = _strip_tracking(before, keep_stress=True)
     after_st = _strip_tracking(after, keep_stress=True)
     before = _strip_prose_stress(before_st)
@@ -157,50 +151,62 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         return groups
 
     def optional(f):
-        return f.raw.lower().startswith("этап") and "№" not in f.raw
+        return f.raw.lower().startswith(("этап", "шаг")) and "№" not in f.raw
 
-    heads = [sorted((f for f in (*fs.stage_refs.values(), *fs.of("number"))
-             if f.unit == "номер" and (f.raw.lower().startswith("этап") or f.raw.lower().split()[-1].startswith("этап"))
-             and heading(fs, f)), key=lambda f: f.pos) for fs in sides]
-    words = [Counter(f.value for f in h if not optional(f)) for h in heads]
-    labels = [Counter(f.value for f in h if optional(f)) for h in heads]
+    def counts(row, post):
+        return Counter(f.value for f in row if optional(f) == post)
+
+    promoted = set(), set()
+    def promote(i, row, other, mixed=False):
+        budget = (counts(other, False) - counts(row, False)) & (counts(row, True) - counts(other, True))
+        for f in row:
+            if optional(f) and (budget[f.value] or mixed and len(row) == 1 and not optional(other[0])):
+                promoted[i].add(f.pos)
+                budget[f.value] -= 1
+
+    def remainder(row, other):
+        rest = Counter(f.value for f in row) - Counter(f.value for f in other)
+        if sum(rest.values()) == 1:
+            return next(f for f in row if f.value in rest)
+
     changed_heads = []
-    if all(heads):
+    for noun in ("этап", "шаг"):
+        heads = [sorted((f for f in (*fs.stage_refs.values(), *fs.of("number"))
+                 if f.unit == "номер" and (f.raw.lower().startswith(noun) or f.raw.lower().split()[-1].startswith(noun))
+                 and heading(fs, f)), key=lambda f: f.pos) for fs in sides]
+        if noun == "этап":
+            for i in range(2):
+                promote(i, heads[i], heads[1-i])
+        if not all(heads):
+            continue
         single = all(len(h) == 1 for h in heads)
         groups = [heading_titles(fs, h, single) for fs, h in zip(sides, heads)]
-        seen = [(w + ids).keys() for w, ids in zip(words, labels)]
-        def remainder(row, other):
-            rest = Counter(f.value for f in row) - Counter(f.value for f in other)
-            if sum(rest.values()) == 1:
-                return next(f for f in row if f.value in rest)
-
+        seen = [{f.value for f in h} for h in heads]
         for k, left in groups[0].items():
             right = groups[1].get(k, ())
             if len(left) != len(right):
                 continue
+            if noun == "шаг":
+                promote(0, left, right, True)
+                promote(1, right, left, True)
             a, b = (left[0], right[0]) if len(left) == 1 else (remainder(left, right), remainder(right, left))
-            if a and b:
-                if a.value != b.value and (optional(a) and optional(b) or a.value in seen[1] and b.value in seen[0]):
-                    changed_heads.append({"kind": "changed", "what": "номер этапа", "detail": a.raw + " → " + b.raw})
+            if a and b and a.value != b.value and (optional(a) and optional(b) or a.value in seen[1] and b.value in seen[0]):
+                changed_heads.append({"kind": "changed", "what": "номер " + noun + "а", "detail": a.raw + " → " + b.raw})
     shared = []
     for i, fs in enumerate(sides):
-        j = 1-i
-        budget = (words[j]-words[i]) & (labels[i]-labels[j])
         used = {f.pos + len(f.raw) for f in fs.of("number") if f.unit == "номер"}
         refs = {}
         for p, f in fs.stage_refs.items():
             if f.pos + len(f.raw.split()[0]) in used:
                 continue
-            if "№" not in f.raw and heading(fs, f):
-                if f.raw.lower().startswith("шаг") or not budget[f.value]:
-                    continue
-                budget[f.value] -= 1
+            if optional(f) and f.pos not in promoted[i] and heading(fs, f):
+                continue
             refs[p] = f
         fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
         fs.items.extend(refs.values())
         shared.append(Counter(f.value for f in refs.values() if f.raw.lower().startswith("этап")))
     shared = shared[0] & shared[1]
-    paired_years.append(_separate_common_years(fb, fa, before, after))
+    paired_years = _separate_common_years(fb, fa, before, after)
     _pair_short_dates(fb, fa)
     _pair_short_dates(fa, fb)
     errors: List[Dict] = changed_heads
@@ -275,12 +281,9 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
 
     def service_only(kind: str, items: List[Fact]) -> bool:
         allowed = tail_spans if kind in ("date", "month") else service_spans
-        if not allowed or not items or kind not in ("number", "date", "month", "name", "quote"):
-            return False
-        for f in items:
-            if (kind == "number" and f.unit) or (kind == "quote" and f.speech) or not any(a <= f.pos < b for a, b in allowed):
-                return False
-        return True
+        return bool(allowed and items and kind in ("number", "date", "month", "name", "quote")) and all(
+            not (kind == "number" and f.unit or kind == "quote" and f.speech)
+            and any(a <= f.pos < b for a, b in allowed) for f in items)
 
     def in_service(kind: str, f: Fact) -> bool:
         key = (kind, group_key(kind, f))
@@ -320,9 +323,6 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
 
     def unit_of(f: Fact) -> str:
         return "время" if f.unit == "время?" else f.unit
-
-    def _units_match(u1: str, u2: str) -> bool:
-        return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
 
     def lost_unit(items: List[Fact], other: List[Fact]) -> Optional[Fact]:
         """Return an input unit absent from a still-typed output."""
@@ -1228,7 +1228,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)
-        counts[k] = len(items) + (len(omitted) if k == "number" else 0)
+        counts[k] = len(items) + ((len(omitted) + paired_years) if k == "number" else 0)
         if k in ("number", "date", "name", "quote"):
             for key, group in service_items[k].items():
                 if in_service(k, group[0]):

@@ -163,8 +163,9 @@ def _ordinal_forms() -> dict:
     forms = {}
     words = ("первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый одиннадцатый "
              "двенадцатый тринадцатый четырнадцатый пятнадцатый шестнадцатый семнадцатый восемнадцатый "
-             "девятнадцатый двадцатый тридцатый").split()
-    for n, word in zip((*range(1, 21), 30), words):
+             "девятнадцатый двадцатый тридцатый сороковой пятидесятый шестидесятый семидесятый "
+             "восьмидесятый девяностый").split()
+    for n, word in zip((*range(1, 20), *range(20, 100, 10)), words):
         tails = ("ьего", "ьему", "ьем", "ьим", "ье") if word == "третий" else ("ого", "ому", "ом", "ым", "ое")
         forms[word] = (n, "й")
         for tail, suffix in zip(tails, ("го", "му", "м", "м", "е")):
@@ -175,7 +176,7 @@ def _ordinal_forms() -> dict:
 _ORDINALS = _ordinal_forms()
 _TENS = rf"(?:(?:двадцать|тридцать)[{SEP}]+)?"
 _DAY = (r"(?:\d{1,2}(?:-(?:го|му|е))?|%s(?:%s))" %
-        (_TENS, "|".join(w for w, (_, suffix) in _ORDINALS.items() if suffix in ("го", "му", "е"))))
+        (_TENS, "|".join(w for w, (n, suffix) in _ORDINALS.items() if n <= 30 and suffix in ("го", "му", "е"))))
 DATE_NAMED_RX = re.compile(
     rf"(?<![.:,/])\b({_DAY})(?:[{SEP}\t]*(?:[–—-]|,|или|и|по|до)[{SEP}\t]*({_DAY}))?"
     rf"[{SEP}\t]+({MONTHS})\b(?:[{SEP}\t]+([12]\d{{3}})(?=\b|г(?:\.|од[ауе]?\b)))?", re.I)
@@ -185,9 +186,9 @@ _HUNDREDS = "сто|двести|триста|четыреста|(?:пять|ш�
 _LABEL_TENS = "двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто"
 _RANK = rf"(?:{_DIGIT_ORD}|(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)}))"
 # Groups: elided ordinal (if any), final ordinal, head, case.
-LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}или{_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
+LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}(?:или|либо){_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
 ORDERED_RX = re.compile(
-    rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(_ORDINALS)}))"
+    rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(w for w, (n, _) in _ORDINALS.items() if n <= 30)}))"
     rf"[{SEP}]+(пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
 VERSION_CUE_RX = re.compile(r"\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$", re.I)
 DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))", re.I)

@@ -14,6 +14,10 @@ def _ordinal(raw: str) -> Tuple[int, str]:
     return n, suffix
 
 
+def _units_match(u1: str, u2: str) -> bool:
+    return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
+
+
 def _calendar_day(day: int, month: int, year: str = "") -> bool:
     if not 1 <= month <= 12:
         return False
