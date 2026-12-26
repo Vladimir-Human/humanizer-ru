@@ -1962,17 +1962,22 @@
         // END_BLOCK_DATES_TIMES
 
         // START_BLOCK_NUMBERS
-        facts.stage_refs = new Map();
-        for (const m of finditer(r`(?<![^\s(«])этап(?:а|у|е|ом)?[${SEP}]+(?:№[${SEP}]*)?([0-9]{1,3})(?=$|[\s.,:;!?…»)\]])(?![.,:]\w)`, prose_text, "i")) {
-            const end = m.end();
+        function qty_tail(end, unit = false) {
             let q = end;
             while (q < len(text) && (SEP + "\t").includes(char(text, q))) ++q;
-            if (free(m.start(), end) && !(_match_unit(text, q) || SCALE_RX.match(" " + slice(text, q, q + 32)) || AMOUNT_TAIL_RX.match(text, end) ||
-                compile(r`[‰‱]|[+−–—-]\s*[0-9]`).match(text, q))) {
+            return _match_unit(text, q) || SCALE_RX.match(" " + slice(text, q, q + 32)) || (!unit && (AMOUNT_TAIL_RX.match(text, end) ||
+                compile(r`[‰‱]|[+−–—-]\s*[0-9]`).match(text, q)));
+        }
+        facts.stage_refs = new Map();
+        for (const m of finditer(r`(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[${SEP}]+(?:№[${SEP}]*)?([0-9]{1,3})(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, prose_text, "i")) {
+            if (free(m.start(), m.end()) && !qty_tail(m.end())) {
                 facts.stage_refs.set(m.start(1), new Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
             }
         }
-        for (const m of finditer(r`(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)`, text, "i")) take(m.start(1), m.end(1));
+        for (const m of finditer(r`(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)`, text, "i")) {
+            const n = NUM_RX.match(text, m.start(1));
+            if (!(lower(m.group()).startsWith("этап") && n && qty_tail(n.end(), true))) take(m.start(1), m.end(1));
+        }
         const sp = r`[ \t\u00a0\u202f]`;
         for (const m of finditer(r`^[ \t\u00a0\u202f\ufeff]*(?:>${sp}*)*(?:#{1,6}${sp}+)?(?:[-*+]${sp}+)?(?:\*\*|__|\*|_)?(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])`, text, "m")) take(m.start(1), m.end(1));
         for (const m of finditer(r`(\d)\ufe0f?\u20e3`, text)) take(m.start(1), m.end(1));
@@ -4372,22 +4377,38 @@
         flush_view_cache();
         const fa = extract(after, true, true);
         flush_view_cache();
-        const ords = [fb, fa].map(facts => new Counter(facts.of("number").filter(f => f.unit === "номер").map(f =>
-            JSON.stringify([f.value, split_space(lower(f.raw)).slice(-1)[0].slice(0, 3)]))));
-        const increased = (a, b) => Array.from(a).some(([k, n]) => n > b.get(k));
-        const stage_pair = (fb.stage_refs.size && increased(ords[1], ords[0])) || (fa.stage_refs.size && increased(ords[0], ords[1]));
-        const shared = new Map();
-        if (stage_pair) {
-            for (const facts of [fb, fa]) {
-                const used = new Set(facts.of("number").filter(f => f.unit === "номер").map(f => f.pos + len(f.raw)));
-                const refs = new Map(Array.from(facts.stage_refs).filter(([, f]) => !used.has(f.pos + len(split_space(f.raw)[0]))));
-                facts.stage_refs = refs;
-                facts.items = facts.items.filter(f => !(f.kind === "number" && !f.unit && refs.has(f.pos)));
-                for (const f of refs.values()) facts.items.push(f);
-            }
-            const [b, a] = [fb, fa].map(facts => new Counter(Array.from(facts.stage_refs.values(), f => f.value)));
-            for (const [k, n] of b) if (a.has(k)) shared.set(k, Math.min(n, a.get(k)));
+        function heading(fs, f) {
+            const s = fs.sentences[f.sent].replace(/^(?:(?:[>#*+-]|\d{1,2}[.)])\s*)+/, "");
+            return s.startsWith(f.raw) && /^(?:[.*]*$|:| [—–-] )/.test(s.slice(f.raw.length));
         }
+        const sides = [fb, fa], refCounts = [];
+        const writtenHeads = sides.map(fs => new Counter(fs.of("number").concat(Array.from(fs.stage_refs.values())).filter(f => f.unit === "номер" &&
+            (f.raw.includes("№") || split_space(lower(f.raw)).slice(-1)[0].startsWith("этап")) && heading(fs, f)).map(f => f.value)));
+        const labels = sides.map(fs => new Counter(Array.from(fs.stage_refs.values()).filter(f => !f.raw.includes("№") && heading(fs, f)).map(f => f.value)));
+        for (const [i, facts] of sides.entries()) {
+            const j = 1-i, budget = new Map();
+            for (const [k, n] of labels[i]) {
+                const spare = Math.min(n - labels[j].get(k), writtenHeads[j].get(k) - writtenHeads[i].get(k));
+                if (spare > 0) budget.set(k, spare);
+            }
+            const used = new Set(facts.of("number").filter(f => f.unit === "номер").map(f => f.pos + len(f.raw)));
+            const refs = new Map();
+            for (const [p, f] of facts.stage_refs) {
+                if (used.has(f.pos + len(split_space(f.raw)[0]))) continue;
+                if (!f.raw.includes("№") && heading(facts, f)) {
+                    const spare = budget.get(f.value) || 0;
+                    if (!spare) continue;
+                    budget.set(f.value, spare - 1);
+                }
+                refs.set(p, f);
+            }
+            facts.items = facts.items.filter(f => !(f.kind === "number" && !f.unit && refs.has(f.pos)));
+            for (const f of refs.values()) facts.items.push(f);
+            refCounts.push(new Counter(Array.from(refs.values(), f => f.value)));
+        }
+        const [b, a] = refCounts;
+        const shared = new Map();
+        for (const [k, n] of b) if (a.has(k)) shared.set(k, Math.min(n, a.get(k)));
         paired_years.push(_separate_common_years(fb, fa, before, after));
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
@@ -4535,7 +4556,7 @@
             const remaining = new Map(shared);
             for (const f of facts.of(kind)) {
                 let key = f.value;
-                if (stage_pair && f.unit === "номер") {
+                if (f.unit === "номер") {
                     if (lower(f.raw).startsWith("этап")) {
                         const n = remaining.get(f.value) || 0;
                         key = (n ? "ref:" : "stage:") + f.value;

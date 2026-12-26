@@ -1568,20 +1568,22 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_DATES_TIMES
 
     # START_BLOCK_NUMBERS
-    facts.stage_refs = {}
-    for m in re.finditer(rf"(?<![^\s(«])этап(?:а|у|е|ом)?[{SEP}]+(?:№[{SEP}]*)?([0-9]{{1,3}})"
-                         r"(?=$|[\s.,:;!?…»)\]])(?![.,:]\w)", prose_text, re.I):
-        end = q = m.end()
+    def qty_tail(end, unit=False):
+        q = end
         while q < len(text) and text[q] in SEP + "\t":
             q += 1
-        if (free(m.start(), end) and not (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32])
-                or AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q))):
+        return (_match_unit(text, q) or SCALE_RX.match(" " + text[q:q+32]) or not unit and (
+                AMOUNT_TAIL_RX.match(text, end) or re.compile(r"[‰‱]|[+−–—-]\s*[0-9]").match(text, q)))
+
+    facts.stage_refs = {}
+    for m in re.finditer(rf"(?<![^\s(«\[\"*])этап(?:а|у|е|ом)?[{SEP}]+(?:№[{SEP}]*)?([0-9]{{1,3}})"
+                         r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", prose_text, re.I):
+        if free(m.start(), m.end()) and not qty_tail(m.end()):
             facts.stage_refs[m.start(1)] = Fact("number", m[1], m[0], sent_of(m.start()), m.start(),
                                                 hedge_before(m.start()), "номер")
-    # Heading numbers mark structure, not facts.
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
-        take(m.start(1), m.end(1))
-    # Ignore line-initial list markers, including inside Markdown markup.
+        if not (m[0].lower().startswith("этап") and (n := NUM_RX.match(text, m.start(1))) and qty_tail(n.end(), True)):
+            take(m.start(1), m.end(1))
     sp = "[ \\t\\u00a0\\u202f]"
     for m in re.finditer(r"(?m)^[ \t\u00a0\u202f\ufeff]*(?:>%s*)*(?:#{1,6}%s+)?(?:[-*+]%s+)?(?:\*\*|__|\*|_)?"
                          r"(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])" % (sp, sp, sp), text):
@@ -3699,7 +3701,7 @@ def compare(before: str, after: str) -> Dict:
 
 
 def _dated_stage_markers(before, fb, after, fa, skip=()):
-    """Identify redundant position labels, not arbitrary ordinal-valued facts."""
+    """Find redundant dated stage labels."""
     empty = (set(), set(), [])
     if "этап" not in before.lower() or not any(f.unit == "номер" for f in fb.of("number")):
         return empty
@@ -3722,7 +3724,7 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
             else:
                 amounts[-1][(f.value, f.unit, f.hedge)] += 1
 
-        # Exclude postposed numbers, cross-references and unattached ordinals.
+        # Exclude unattached ordinals.
         scan = _mask_spans(text, spans) if spans else text
         if len(years) < 3 or len(re.findall(
                 r"(?<![а-яё])этап(?:а|у|е|ом|ы|ов|ам|ами|ах)?(?![а-яё])", scan, re.I)) != len(marks):
@@ -3751,7 +3753,7 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
     def consecutive(slots):
         return all(f is not None and f.value == str(i) for i, f in enumerate(slots, 1))
 
-    # Require one complete sequence; fill gaps only with two source labels.
+    # Fill gaps only from a complete row and two source labels.
     if not consecutive(src) and not (consecutive(dst) and sum(f is not None for f in src) >= 2):
         return empty
     changed = [
@@ -3771,10 +3773,10 @@ def _dated_stage_markers(before, fb, after, fa, skip=()):
 
 
 def _separate_common_years(fb, fa, before, after):
-    # Reserve year spans, not equal-valued prices.
+    # Reserve years, not prices.
     if min(len(fb.calendar_years), len(fa.calendar_years)) < 2:
         return 0
-    # Defer to calendar checks only for unambiguous owners.
+    # Require unambiguous owners.
     bound = []
     for group, text in ((fb, before), (fa, after)):
         rows = list(_date_links(group, _person_groups(group, text)))
@@ -3818,19 +3820,32 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     prose_before = _mask_code_fences(before)
     prose_after = _mask_code_fences(after)
     fb, fa = extract(before, stripped=True), extract(after, edited=True, stripped=True)
-    fs2 = fb, fa
-    ords = [Counter((f.value, f.raw.lower().split()[-1][:3]) for f in fs.of("number") if f.unit == "номер")
-            for fs in fs2]
-    stage_pair = (fb.stage_refs and ords[1]-ords[0]) or (fa.stage_refs and ords[0]-ords[1])
-    if stage_pair:
-        for fs in fs2:
-            used = {f.pos + len(f.raw) for f in fs.of("number") if f.unit == "номер"}
-            refs = {p:f for p,f in fs.stage_refs.items() if f.pos + len(f.raw.split()[0]) not in used}
-            fs.stage_refs = refs
-            fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
-            fs.items.extend(refs.values())
-        common = [Counter(f.value for f in fs.stage_refs.values()) for fs in fs2]
-        shared = common[0] & common[1]
+    def heading(fs, f):
+        s = re.sub(r"^(?:(?:[>#*+-]|\d{1,2}[.)])\s*)+", "", fs.sentences[f.sent])
+        return s.startswith(f.raw) and re.match(r"[.*]*$|:| [—–-] ", s[len(f.raw):])
+
+    sides = fb, fa
+    words = [Counter(f.value for f in (*fs.of("number"), *fs.stage_refs.values()) if f.unit == "номер" and
+             ("№" in f.raw or f.raw.lower().split()[-1].startswith("этап")) and heading(fs, f)) for fs in sides]
+    labels = [Counter(f.value for f in fs.stage_refs.values() if "№" not in f.raw and heading(fs, f)) for fs in sides]
+    shared = []
+    for i, fs in enumerate(sides):
+        j = 1-i
+        budget = (words[j]-words[i]) & (labels[i]-labels[j])
+        used = {f.pos + len(f.raw) for f in fs.of("number") if f.unit == "номер"}
+        refs = {}
+        for p, f in fs.stage_refs.items():
+            if f.pos + len(f.raw.split()[0]) in used:
+                continue
+            if "№" not in f.raw and heading(fs, f):
+                if not budget[f.value]:
+                    continue
+                budget[f.value] -= 1
+            refs[p] = f
+        fs.items = [f for f in fs.items if not (f.kind == "number" and not f.unit and f.pos in refs)]
+        fs.items.extend(refs.values())
+        shared.append(Counter(f.value for f in refs.values()))
+    shared = shared[0] & shared[1]
     paired_years.append(_separate_common_years(fb, fa, before, after))
     _pair_short_dates(fb, fa)
     _pair_short_dates(fa, fb)
@@ -3844,7 +3859,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
-    # Do not hide author facts in an offer. A service count or format describes the edit.
+    # Keep author facts inside service offers.
     suspect = {a for a, b, _ in offers if any(
         a <= f.pos < b and f.kind != "subject" and not is_counter(before, f) and not (
             f.kind == "name" and re.search(r"(?i)\bв формате\s+(?:\w+\s+)?$", before[a:f.pos])) for f in fb.items)}
@@ -3856,9 +3871,9 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         held = sum(1 for f in eligible if any(a <= f.pos < b for a, b in service_spans))
         if sum(b - a for a, b in service_spans) > 0.4 * len(before) and held > 0.4 * len(fb.items):
             service_spans, tail_spans, offers = [], [], []
-    # Remove footer counts before grouping: 120 words cannot account for a price of 120.
+    # Remove footer counts before price matching.
     if service_spans:
-        # Subtract surviving counts, including those in the body.
+        # Subtract surviving counts.
         missing_counters = Counter(f.value for f in fb.of("number") if is_counter(before, f))
         missing_counters.subtract(f.value for f in fa.of("number") if is_counter(after, f))
         body = []
@@ -3922,7 +3937,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    # A variant tally after an offer has uncertain ownership.
+    # An offer tally may be prose.
     uncertain = {}
     for _, end, _ in offers:
         tally = SERVICE_TALLY_RX.match(before, end)
@@ -3935,10 +3950,10 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
 
     def bag(facts: Facts, kind: str) -> Dict[str, List[Fact]]:
         d: Dict[str, List[Fact]] = {}
-        shared_refs = shared.copy() if stage_pair and kind == "number" else {}
+        shared_refs = shared.copy() if kind == "number" else {}
         for f in facts.of(kind):
             k = f.value
-            if stage_pair and f.unit == "номер":
+            if f.unit == "номер":
                 post = f.raw.lower().startswith("этап")
                 if post and shared_refs.get(k):
                     shared_refs[k] -= 1
@@ -3955,8 +3970,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
 
     def lost_unit(items: List[Fact], other: List[Fact]) -> Optional[Fact]:
-        """A mention whose unit is in none of the mentions of the edit: the fact is lost, not
-        only rarer. The edit keeps a unit of its own: if it kept none, the unit check says so."""
+        """Return an input unit absent from a still-typed output."""
         have = {unit_of(f) for f in other if f.unit}
         if not have:
             return None
@@ -3977,7 +3991,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         for value, items in bb.items():
             missing = len(items) - len(ba.get(value, []))
             if missing > 0 and kind == "number" and uncertain:
-                # Only blame the tally if every other value/unit survives.
+                # Other values and units must survive.
                 possible = [f for f in items if not f.unit and f.pos in uncertain]
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
                         f.unit for f in ba.get(value, [])):
@@ -3994,7 +4008,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                     continue
                 errors.append({"kind": "lost", "what": label, "detail": items[0].raw})
             elif missing > 0:
-                # A missing unit can mean a lost fact, not just fewer mentions.
+                # A missing unit is a lost fact.
                 gone = lost_unit(items, ba[value]) if kind == "number" else None
                 if gone is not None:
                     errors.append({"kind": "lost", "what": label, "detail": gone.raw})
@@ -4031,7 +4045,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
                 elif units_b and not units_a:
                     checks.append({"kind": "unit", "what": "единица",
                                    "detail": "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)})
-            # Count hedge mentions by class; allow for a dropped number taking its hedge with it.
+            # Discount hedges lost with their numbers.
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
             gone = max(0, len(items) - len(ba[value]))
@@ -4045,7 +4059,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
             for h in sorted(lost.difference(_RANGE_BOUNDS)):
                 checks.append({"kind": "hedge", "what": "оговорка",
                                "detail": _hedge_detail(h, items, ba[value])})
-            # With both bounds in the source, losing one is a loss above, not a reversal.
+            # A lost bound is not a reversal.
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):
@@ -4201,7 +4215,7 @@ def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dic
         return idx_map
 
     def _anchor(needle, index):
-        # Anchor on the rarest three-letter prefix; even stem matches share it.
+        # Use the rarest three-letter prefix.
         offset, hits = 0, index.get(_qkey(needle[0]), ())
         for j in range(1, len(needle)):
             if not hits:
