@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
 # PURPOSE: Run the three standalone skill CLIs from the tools wheel, or check the installation.
-# SCOPE: Route only the first argument. The selected script owns all flags, I/O, reports and
+# SCOPE: article compares full texts and independently confirmed article bodies; no release verdict.
+#        For check, lint and clean route only the first argument. The selected script owns flags, I/O, reports and
 #        exit codes. No checkout lookup, subprocess, network or fallback dictionary.
 # DEPENDS: Python 3.8+ stdlib; bundled scripts, scripts/rules.json, skill/SKILL.md, prompt/chat.md.
 # LINKS: M-CHECK-FACTS; M-CLEAN-PASTE; M-LINT-STYLE; M-SKILL; M-PROMPT-CHAT; R-FACTS;
@@ -9,12 +10,17 @@
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
 # _document / _self_test: read package resources and check the answers on short local examples.
+# _article / _note_ranges: check two texts; keep raw results alongside the caller-specified scope.
 # _run_script: pass the argument tail untouched to the selected script's main(argv).
-# main: humanizer-ru-tools lint|clean|check|version, --version, --self-test and help.
+# main: humanizer-ru-tools lint|clean|check|article|version, --version, --self-test and help.
 # END_MODULE_MAP
 from __future__ import annotations
 
+import argparse
+import json
+import re
 import sys
+from pathlib import Path
 from importlib import import_module, metadata, resources
 from typing import List
 
@@ -24,6 +30,7 @@ HELP = """Проверка русского текста без сети.
   humanizer-ru-tools lint текст.txt          Проверить стиль и найти технические следы.
   humanizer-ru-tools clean текст.txt         Вывести очищенный текст, не меняя файл.
   humanizer-ru-tools check до.txt после.txt  Сверить факты до и после правки.
+  humanizer-ru-tools article до.txt после.txt  Сверить полные тексты и статьи отдельно (справка: article --help).
   humanizer-ru-tools version                 Показать версию пакета (можно и --version).
   humanizer-ru-tools --self-test             Проверить установку.
 
@@ -78,6 +85,69 @@ def _self_test() -> None:
         raise ValueError("проверка стиля неверно подсчитала невидимые символы.")
 
 
+def _note_ranges(text, specs):
+    """Blank only user-designated physical lines. A newline remains between retained neighbours."""
+    lines = text.split("\n")
+    size = len(lines) - int(text.endswith("\n"))
+    ranges = []
+    for spec in specs:
+        m = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*)", spec)
+        if not m:
+            raise ValueError("Для границы укажите две строки: например, 3:5.")
+        first, last = map(int, m.groups())
+        if not (1 <= first <= last <= size):
+            raise ValueError("Граница выходит за пределы текста или задана в обратном порядке.")
+        ranges.append((first, last))
+    ranges.sort()
+    for i, (first, last) in enumerate(ranges):
+        if i and ranges[i - 1][1] >= first:
+            raise ValueError("Границы одного текста пересекаются.")
+        if not any(line.strip() for line in lines[first - 1:last]):
+            raise ValueError("Указаны только пустые строки.")
+        lines[first - 1:last] = [""] * (last + 1 - first)
+    body = "\n".join(lines)
+    if not body.strip():
+        raise ValueError("Нужен непустой текст статьи с каждой стороны.")
+    return body, ranges
+
+
+def _article(args):
+    """Operational second look only; neither editor-selected ranges nor this exit code admit a release."""
+    from .scripts import check_facts
+
+    parser = argparse.ArgumentParser(prog="humanizer-ru-tools article", allow_abbrev=False,
+                                     description="Локальная сверка полных текстов и подтверждённых границ статьи.")
+    parser.add_argument("before", metavar="ДО")
+    parser.add_argument("after", metavar="ПОСЛЕ")
+    for option in ("source", "answer"):
+        parser.add_argument("--" + option + "-note", action="append", default=[], metavar="N:M",
+                            help="Подтверждённые строки заметки, от N до M включительно; можно повторить.")
+    opts = parser.parse_args(args)
+    if opts.before == opts.after == "-":
+        parser.error("stdin допустим только для одного текста.")
+    try:
+        def read(path):
+            # Match the ordinary UTF-8 check command; one physical CR/LF/CRLF line is one index.
+            if path == "-":
+                data = sys.stdin.buffer.read()
+            else:
+                data = Path(path).read_bytes()
+            return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+        raw_source, raw_answer = read(opts.before), read(opts.after)
+        source, left = _note_ranges(raw_source, opts.source_note)
+        answer, right = _note_ranges(raw_answer, opts.answer_note)
+    except (OSError, ValueError) as exc:
+        print("Не удалось сверить статьи: %s" % exc, file=sys.stderr)
+        return 2
+    raw = check_facts.compare(raw_source, raw_answer)
+    article = check_facts.compare(source, answer) if left or right else raw
+    decision = "article_errors" if article["errors"] else "manual_checks" if article["checks"] else "no_signals"
+    print(json.dumps({"raw": raw, "article": article, "scope": {"source": left, "answer": right},
+                      "decision": decision}, ensure_ascii=False))
+    return int(bool(article["errors"]))
+
+
 def _run_script(name: str, args: List[str]) -> int:
     try:
         script = import_module(".scripts." + name, __package__)
@@ -101,6 +171,8 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    if args and args[0] == "article":
+        return _article(args[1:])
     if args and args[0] in COMMANDS:
         return _run_script(COMMANDS[args[0]], args[1:])
     if args in (["--help"], ["-h"]):

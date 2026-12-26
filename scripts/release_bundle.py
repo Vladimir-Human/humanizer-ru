@@ -1,4 +1,13 @@
-"""Build, check and admit the *same* public package. No publishing commands."""
+"""Build, check and admit the *same* public package. No publishing commands.
+
+START_MODULE_CONTRACT: M-RC-BUNDLE / R-RC-DISTRIBUTION.artifacts / R-ADMISSION-V2.attestation
+PURPOSE: verify one public bundle and independently attested protected dispatch.
+SCOPE: build, verify, installed smoke and admission; no writes to release services.
+DEPENDS: stdlib, declared build tools, read-only gh for admission.
+END_MODULE_CONTRACT
+START_MODULE_MAP: build/verify (bytes); check_run/check_protected_run (CI); admit (identity).
+END_MODULE_MAP
+"""
 import argparse
 import hashlib
 import json
@@ -286,7 +295,7 @@ def check_run(run, jobs, repo, identity):
 def check_archive_status(result, actor, run, digest):
     valid(actor, r"[1-9][0-9]*", "ID службы закрытой сверки")
     need(isinstance(result, list), "Неверный ответ статусов коммита")
-    statuses = [r for r in result if isinstance(r, dict) and r.get("context") == "humanizer/isolated-archive"]
+    statuses = [r for r in result if isinstance(r, dict) and r.get("context") == "humanizer/isolated-archive-v2"]
     need(statuses and statuses[0].get("state") == "success" and
          isinstance(statuses[0].get("creator"), dict) and statuses[0]["creator"].get("id") == int(actor),
          "Нет действующей независимой отметки для этих байтов")
@@ -316,7 +325,8 @@ def check_protected_run(run, jobs, repo, identity, digest, proof):
          row.get("conclusion") == "success" and row.get("runner_group_name") == "humanizer-protected" and
          "humanizer-offline" in (row.get("labels") or []), "Неверное задание или группа раннеров")
     steps = row.get("steps") or []
-    for name in ("Verify sealed input", "Protected parity", "Protected baseline and properties", "Protected offline unit modules"):
+    for name in ("Verify sealed input", "Protected parity", "Protected baseline and properties",
+                 "Protected offline unit modules", "Protected V2 admission"):
         match = [s for s in steps if s.get("name") == name]
         need(len(match) == 1 and match[0].get("status") == "completed" and
              match[0].get("conclusion") == "success", "Закрытая проверка не пройдена: " + name)
@@ -367,12 +377,13 @@ def admit(p, phase):
                                      e["ARCHIVE_ATTESTOR_ID"],run,digest)
         check_protected_run(api("actions/runs/"+proof),api(f"actions/runs/{proof}/attempts/1/jobs?per_page=100"),
                             repo,identity,digest,proof)
+        return proof
     def rel_gate(local):
         rid = valid(e["ACCEPT_RELEASE"],r"[1-9][0-9]*","релиз")
         need(tag_target(api) == identity["commit"], "Тег указывает на другой SHA")
         check_release(api("releases/"+rid),rid,phase,local,api(f"releases/{rid}/assets?per_page=100"),
                       commit=identity["commit"])
-    run_gate()
+    proof = run_gate()
     meta = api("actions/artifacts/"+aid)
     wr = meta["workflow_run"]
     need(meta["id"] == int(aid) and meta["name"] == f"humanizer-460-{run}-1-{identity['commit']}"
@@ -399,7 +410,7 @@ def admit(p, phase):
         verify(staged,identity,digest)
         if phase != "candidate":
             rel_gate(staged)
-        run_gate()
+        need(run_gate() == proof, "Закрытая аттестация изменилась во время приёмки")
         need(not p.exists() and not p.is_symlink(), "Нужен новый каталог назначения")
         p.mkdir()
         try:
@@ -410,7 +421,7 @@ def admit(p, phase):
             shutil.rmtree(p, ignore_errors=True)
             raise
     print(json.dumps(dict(status="verified", phase=phase, **identity, artifact=aid,
-                          repository=repo, manifest=digest),sort_keys=True))
+                          repository=repo, manifest=digest, protected_run=proof, admission="humanizer-release-v2"),sort_keys=True))
 
 
 def main():

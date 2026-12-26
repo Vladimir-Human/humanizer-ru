@@ -40,12 +40,15 @@
     <module id="M-RC-PRECOMMIT" file=".pre-commit-hooks.yaml" purpose="Pre-commit integration; check staged content without rewriting it" depends="M-RC-CLI" />
     <module id="M-RC-EXT" file="extension/manifest.json" purpose="Local browser extension; user action and stale-selection safeguards" depends="M-SITE-FACTS, M-SITE-CHECK" />
     <module id="M-RC-BUNDLE" file="scripts/release_bundle.py" purpose="Build the frozen bundle; verify the public matrix, attestor and protected offline dispatch for the same revision, comparison base, push run and manifest; no publishing" depends="M-BUILD-ZIP, M-BUILD-DIRECTORY, M-RC-CLI" />
+    <module id="M-RC-WITNESS" file="scripts/release_v2_witness.py" purpose="Collect a fixed two-track comparison witness; no admission authority" depends="M-CHECK-SCRIPTS" />
+    <module id="M-RC-POLICY" file="scripts/release_v2.py, scripts/release_v2_entry.py" purpose="Compare the witness to independently provisioned evidence and adjudicate exact report differences" depends="Python stdlib; trusted operator-provisioned authority outside candidate" />
     <module id="M-RC-INTEGRATIONS" file="scripts/check_integrations.py" purpose="Exercise built artifacts and adapters, compare with CLI, fail on missing mandatory capabilities" depends="M-RC-BUNDLE, M-RC-MCP, M-RC-ACTION, M-RC-PRECOMMIT, M-RC-EXT" />
   </modules>
   <flows>
     <flow id="DF-SKILL" path="user text -> M-SKILL (clean, anchors, rewrite) -> optional M-CLEAN-PASTE / M-CHECK-FACTS / M-LINT-STYLE -> edited text + 1-3 notes" />
     <flow id="DF-EVAL" path="briefs -> M-EVAL-CORPUS -> texts; systems.json -> M-EVAL-FETCH -> M-EVAL-RUN (API) or M-EVAL-BATCH (subagents) -> outputs -> M-EVAL-JUDGE (API, dsh:) or M-EVAL-BATCH (subagent judge) -> judgments -> M-EVAL-REPORT -> summary; outputs -> M-EVAL-PATTERNS -> patterns.md" />
     <flow id="DF-DIRECTORY" path="released main -> M-BUILD-DIRECTORY (links made absolute, verify) -> commit to the git branch directory -> the owner's Validate and Submit in the developer portal, which reads that branch -> security scan of each new commit -> an Anthropic reviewer, who publishes each version" />
+    <flow id="DF-RC-V2" modules="M-CHECK-SCRIPTS M-RC-WITNESS M-RC-POLICY M-RC-BUNDLE" path="sealed input and full comparison -> one-way witness -> separately commissioned policy image + independent evidence -> protected step + service attestation -> release verifier" />
     <flow id="DF-RC-TOOLS" path="accepted engine -> M-RC-GENERATOR -> standalone file -> M-RC-ACCEPT and M-RC-MONTHS -> packaged CLI and adapters -> M-RC-INTEGRATIONS on M-RC-BUNDLE -> owner decision" />
   </flows>
 </graph>

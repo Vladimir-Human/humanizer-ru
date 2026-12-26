@@ -1,0 +1,77 @@
+"""Public article preflight: explicit ranks, verbatim speech and named participants."""
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = ROOT / "skills" / "humanizer-ru" / "scripts" / "check_facts.py"
+JS = ROOT / "site" / "check" / "facts.js"
+NODE = """
+const fs = require('node:fs'), engine = require(process.argv[1]);
+const pairs = JSON.parse(fs.readFileSync(0, 'utf8'));
+process.stdout.write(JSON.stringify(pairs.map(([a,b]) => engine.compare(a,b))));
+"""
+
+
+def cases():
+    for head, order, act in (("Шаг", "второй", "откройте журнал"),
+                             ("Этап", "четвёртый", "проверка креплений")):
+        heading = f"{head} {order}: {act}."
+        old_form = f"{order.capitalize()} {head.lower()}: {act}."
+        yield "restatement", heading, old_form, "clean"
+        yield "restatement-reverse", old_form, heading, "clean"
+        yield "changed", heading, heading.replace(order, "девятый"), "число"
+        yield "rank-lost", heading, f"{head}: {act}.", "число"
+        yield "rank-added", f"{head}: {act}.", heading, "число"
+        yield "head-changed", heading, heading.replace(head, "Шаг" if head == "Этап" else "Этап"), "число"
+    rows = [
+        ("format", "# Этап\u00a0ТРЕТИЙ: сверка.", "# Третий этап: сверка.", "clean"),
+        ("arabic", "Шаг второй: получите ключ.", "Шаг 2: получите ключ.", "clean"),
+        ("binding", "Шаг первый: собрать.\nШаг второй: отвезти.",
+         "Шаг второй: собрать.\nШаг первый: отвезти.", "номер шага"),
+        ("chronology-is-not-membership", "На третьем этапе Вера измерила шум.",
+         "Затем Вера измерила шум.", "число"),
+        ("not-a-heading", "Нужен шаг второй смены.", "Нужен шаг смены.", "no-number"),
+        ("not-agreement", "Шаг второго: сверка.", "Шаг: сверка.", "no-number"),
+        ("not-a-title-inside-quotation", "Она сказала: «Шаг второй: держите ключ».",
+         "Она сказала: «Второй шаг: держите ключ».", "цитата"),
+        ("name-lost", "Эксперт Ольга Ветрова изучила образец.", "Эксперт изучила образец.",
+         "имя или название"),
+        ("literal", "Ирина ответила: «Я приеду позже».", "Ирина ответила: «Я вернусь позже».", "цитата"),
+    ]
+    for text in ('Она прочла вслух: «\nШаг второй: откройте журнал.\nЭто всё».',
+                 '\x60\x60\x60text\nШаг второй: откройте журнал.\n\x60\x60\x60',
+                 '> Шаг второй: откройте журнал.'):
+        yield 'quoted-not-heading', text, text, 'zero'
+    yield from rows
+
+
+class ArticleAnchorTest(unittest.TestCase):
+    def test_article_preflight(self):
+        rows = list(cases())
+        pairs = [[a, b] for _, a, b, _ in rows]
+        compare = runpy.run_path(str(SKILL))["compare"]
+        proc = subprocess.run(["node", "-e", NODE, str(JS)], input=json.dumps(pairs),
+                              stdout=subprocess.PIPE, check=True, text=True, encoding="utf-8")
+        web = json.loads(proc.stdout)
+        self.assertEqual(len(web), len(rows))
+        for (label, before, after, expected), js in zip(rows, web):
+            with self.subTest(label=label, before=before):
+                report = compare(before, after)
+                self.assertEqual(report, js)
+                if expected == "clean":
+                    self.assertFalse(report["errors"], report)
+                    self.assertFalse([x for x in report["checks"] if x["kind"] == "added"], report)
+                elif expected == "zero":
+                    self.assertEqual(report["counts"]["number"], 0)
+                elif expected == "no-number":
+                    self.assertNotIn("число", [x["what"] for x in report["errors"]])
+                else:
+                    self.assertIn(expected, [x["what"] for x in report["errors"]], report)
+
+
+if __name__ == "__main__":
+    unittest.main()

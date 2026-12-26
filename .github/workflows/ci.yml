@@ -227,6 +227,8 @@ jobs:
               "test_receipt_quotes.ParityTest": 1,
               "test_relay_c.RelayC": 6,
               "test_relay_d.AdditiveWitness": 2,
+              "test_release_v2.PolicyTests": 21,
+              "test_release_v2_adversarial.Adversarial": 12,
               "test_release_bundle.Admission": 10,
               "test_release_consumer_binding.SmokeBindingTest": 2,
               "test_release_consumer_binding.CheckoutBindingTest": 1,
@@ -292,7 +294,13 @@ jobs:
           private = [name for name in planned if name.split(".", 1)[0] in ("test_eval", "test_voice")]
           counts = Counter(name.rpartition(".")[0] for name in planned)
           short = {name: (counts[name], floor) for name, floor in class_minimum.items() if counts[name] < floor}
+          required_v2_modules = set("""
+          test_release_v2 test_release_v2_adversarial test_release_v2_entry
+          test_v2_protected_receipt test_v2_adapter_acceptance test_v2_workflow
+          test_editorial_preflight test_article_anchors test_v2_product_acceptance
+          """.split())
           missing = sorted(required_ids.difference(planned))
+          missing.extend(sorted(required_v2_modules - {case.split(".", 1)[0] for case in planned}))
           if len(planned) < 488 or private or short or missing:
               raise SystemExit(f"Incomplete public discovery: planned={len(planned)}, class_counts_actual_min={short}, "
                                f"missing_ids={missing}, private_ids={private}")
@@ -371,9 +379,18 @@ jobs:
           umask 077
           [[ "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ && "$PUBLIC_RUN" =~ ^[1-9][0-9]*$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$PUBLIC_BASE" =~ ^[0-9a-f]{40}$ && "$PUBLIC_MANIFEST" =~ ^[0-9a-f]{64}$ ]]
-          ticket="/etc/humanizer-offline/$GITHUB_REPOSITORY_ID/$GITHUB_SHA.$PUBLIC_RUN.$PUBLIC_BASE.$PUBLIC_MANIFEST"
-          image=$(cat "$ticket" 2>/dev/null) || { echo 'No authorized input'; exit 2; }
-          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ID" != "$PUBLIC_RUN" && "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 2
+          # Separate immutable images: the candidate cannot read the review envelope.
+          sealed=/etc/humanizer-offline
+          root="$sealed/$GITHUB_REPOSITORY_ID"
+          ticket="$root/$GITHUB_SHA.$PUBLIC_RUN.$PUBLIC_BASE.$PUBLIC_MANIFEST.v2.$GITHUB_RUN_ID.1"
+          for part in /etc "$sealed" "$root" "$ticket.input" "$ticket.policy"; do
+            [[ ! -L "$part" && $(stat -c %u -- "$part" 2>/dev/null) == 0 ]] || exit 2
+            mode=$(stat -c %a -- "$part") && (( (8#$mode & 8#022) == 0 )) || exit 2
+          done
+          [[ -d "$root" && -f "$ticket.input" && -f "$ticket.policy" ]] || exit 2
+          image=$(cat -- "$ticket.input") && policy=$(cat -- "$ticket.policy") || exit 2
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ && "$policy" =~ ^sha256:[0-9a-f]{64}$ && "$image" != "$policy" ]] || exit 2
           tool=$(mktemp "$RUNNER_TEMP/private-run.XXXXXXXX")
           cat >"$tool" <<'SH'
           #!/bin/bash
@@ -401,14 +418,21 @@ jobs:
           test -s /tmp/index-state
           if grep -qv "^H " /tmp/index-state; then exit 2; else test "$?" -eq 1; fi
           python -I -B scripts/release_bundle.py verify /bundle "$1" "$2" 1 "$3" "$4"' verify "$GITHUB_SHA" "$PUBLIC_RUN" "$PUBLIC_BASE" "$PUBLIC_MANIFEST"
-          printf 'OFFLINE_TOOL=%s\nSEALED_IMAGE=%s\n' "$tool" "$image" >>"$GITHUB_ENV"
+          printf 'OFFLINE_TOOL=%s\nSEALED_IMAGE=%s\nPOLICY_IMAGE=%s\n' "$tool" "$image" "$policy" >>"$GITHUB_ENV"
       - name: Protected parity
         shell: bash
         run: '"$OFFLINE_TOOL" python -I -B scripts/check_site_facts.py --isolated'
       - name: Protected baseline and properties
+        id: equality
         if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         shell: bash
-        run: '"$OFFLINE_TOOL" python -I -B scripts/check_scripts.py --isolated --against "$PUBLIC_BASE"'
+        run: |
+          set -euo pipefail
+          strict_rc=0
+          "$OFFLINE_TOOL" python -I -B scripts/check_scripts.py --isolated --against "$PUBLIC_BASE" || strict_rc=$?
+          printf 'strict_rc=%s\n' "$strict_rc" >>"$GITHUB_OUTPUT"
+          printf 'Strict comparison exit: %s (measurement, not admission).\n' "$strict_rc" >>"$GITHUB_STEP_SUMMARY"
+          case "$strict_rc" in 0|1) ;; *) exit 2 ;; esac
       - name: Protected offline unit modules
         if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
         shell: bash
@@ -421,6 +445,25 @@ jobs:
               result = unittest.TextTestRunner().run(suite)
               ok = ok and result.testsRun > 0 and result.wasSuccessful() and not result.skipped and not result.expectedFailures
           sys.exit(0 if ok else 1)'
+      - name: Protected V2 admission
+        if: ${{ success() }}
+        shell: bash
+        env:
+          STRICT_RC: ${{ steps.equality.outputs.strict_rc }}
+        run: |
+          set -euo pipefail
+          [[ "$STRICT_RC" == 0 || "$STRICT_RC" == 1 ]] || exit 2
+          common=(run --rm --pull=never --network=none --read-only --log-driver=none --ipc=none
+            --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 --pids-limit=256
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 -e HOME=/tmp -e PYTHONUTF8=1 -e REQUIRE_NODE=1)
+          # Private, one-way machine channel; only exit codes reach Actions.
+          # Neither an untrusted witness nor an old green status admits a candidate.
+          docker "${common[@]}" --workdir=/input -e GIT_OPTIONAL_LOCKS=0 -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/input --entrypoint python "$SEALED_IMAGE" \
+            -I -B scripts/release_v2_witness.py "$PUBLIC_BASE" </dev/null 2>/dev/null \
+          | docker "${common[@]}" -i --workdir=/ --entrypoint python "$POLICY_IMAGE" \
+            -I -B /opt/humanizer-v2/release_v2_entry.py "$PUBLIC_BASE" "$GITHUB_SHA" "$PUBLIC_RUN" \
+            "$GITHUB_RUN_ID" "$PUBLIC_MANIFEST" "$STRICT_RC" "$GITHUB_REPOSITORY_ID" >/dev/null 2>&1
 
   skill:
     name: skill-${{ matrix.py }}

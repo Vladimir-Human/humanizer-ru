@@ -198,7 +198,7 @@ class CarbonReviewRegressions(unittest.TestCase):
             }
             psteps = [{"name": s, "status": "completed", "conclusion": "success"} for s in (
                 "Verify sealed input", "Protected parity",
-                "Protected baseline and properties", "Protected offline unit modules",
+                "Protected baseline and properties", "Protected offline unit modules", "Protected V2 admission",
             )]
             pjob = {"name": "protected-archive", "run_id": 88, "runner_group_name": "humanizer-protected",
                     "labels": ["humanizer-offline"], "status": "completed", "conclusion": "success", "steps": psteps}
@@ -244,7 +244,7 @@ class CarbonReviewRegressions(unittest.TestCase):
                     status_calls += 1
                     state = "success" if status_calls == 1 else "failure"
                     return json.dumps([{
-                        "context": "humanizer/isolated-archive", "state": state,
+                        "context": "humanizer/isolated-archive-v2", "state": state,
                         "creator": {"id": 101}, "description": f"run=35 manifest={mdigest} proof=88",
                     }]).encode("utf-8")
                 if route.endswith("/actions/runs/35"):
@@ -274,6 +274,7 @@ class CarbonReviewRegressions(unittest.TestCase):
                     mock.patch.object(subprocess, "run", side_effect=fake_gh):
                 with self.assertRaises(ValueError):
                     release.admit(dest, "candidate")
+            self.assertEqual(status_calls, 2, "revocation is checked again after the download")
             self.assertFalse(dest.exists())
 
     def test_frozen_extension_matches_independent_build_for_both_browsers(self):

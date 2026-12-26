@@ -332,6 +332,17 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                     if g == 2:
                         bound_ends.add(end)
             flush_taken()
+        bare = None
+        for m in re.finditer(rf"^(?:#{{1,6}} )?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
+            p = m.start(1)
+            n, case = _ORDINALS.get(m[3].lower(), (0, ""))
+            if case == "й" and free(p, m.end()):
+                bare = bare or _unquoted_rows(text, all_fences)
+                if bare[p] == " ":
+                    continue
+                facts.items.append(label_fact(p, m.end(), n))
+                facts.rank_heads[p] = m[2].lower()
+                take(p, m.end())
         for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
             if free(m.start(1), m.end()):
                 facts.items.append(label_fact(m.start(1), m.end(), m[2]))

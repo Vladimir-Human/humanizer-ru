@@ -2018,6 +2018,17 @@
                 }
                 flush_taken();
             }
+            let bare;
+            if (labels) for (const m of finditer(r`^(?:#{1,6} )?((шаг|этап)${rankGap}([а-я]+))(?=:)`, stages, "im")) {
+                const p = m.start(1), ordinal = _ORDINALS[lower(m.group(3))];
+                if (ordinal && ordinal[1] === "й" && free(p, m.end())) {
+                    bare = bare || _unquoted_rows(text, all_fences);
+                    if (char(bare, p) === " ") continue;
+                    facts.items.push(new Fact("number", String(ordinal[0]), slice(text, p, m.end()), sent_of(p), p, hedge_before(p), "номер"));
+                    facts.rank_heads.set(p, lower(m.group(2)));
+                    take(p, m.end());
+                }
+            }
             if (labels) for (const m of finditer(r`(?<!\w)на[${SEP}\t]+(([0-9]{1,3})[${SEP}\t]+этапе)\b`, stageProse, "i")) {
                 const p = m.start(1);
                 if (free(p, m.end())) {
@@ -4404,27 +4415,31 @@
         return changed.length ? [new Set(), new Set(), changed] : [omitted, supplied, []];
     }
 
+    function _unquoted_rows(text, fences) {
+        let scan = _label_prose(text, fences);
+        const mask = m => " ".repeat(m.end() - m.start());
+        scan = sub(r`(?m)^[${SEP}\t]*>[^\r\n]*`, mask, scan);
+        const ends = {"«": "»", "„": "“”", "“": "”", '"': '"'};
+        const opens = [], quoteSpans = [];
+        for (const m of finditer(r`[«»„“”"]`, scan)) {
+            const c = m.group();
+            if (opens.length && opens[opens.length - 1].includes(c)) {
+                opens.pop();
+                if (!opens.length) quoteSpans[quoteSpans.length - 1][1] = m.end();
+            } else if (c in ends) {
+                if (!opens.length) quoteSpans.push([m.start(), len(scan)]);
+                opens.push(ends[c]);
+            }
+        }
+        return _mask_spans(scan, quoteSpans);
+    }
+
     function _stage_swaps(fb, before, fa, after) {
         // Every label must identify one complete, unambiguous collection clause.
         function bindings(fs, text) {
             const nums = fs.of("number"), rows = new Map();
             if (nums.filter(f => f.unit === "номер").length < 2) return rows;
-            let scan = _label_prose(text, _code_fence_spans(text));
-            const mask = m => " ".repeat(m.end() - m.start());
-            scan = sub(r`(?m)^[${SEP}\t]*>[^\r\n]*`, mask, scan);
-            const ends = {"«": "»", "„": "“”", "“": "”", '"': '"'};
-            const opens = [], quoteSpans = [];
-            for (const m of finditer(r`[«»„“”"]`, scan)) {
-                const c = m.group();
-                if (opens.length && opens[opens.length - 1].includes(c)) {
-                    opens.pop();
-                    if (!opens.length) quoteSpans[quoteSpans.length - 1][1] = m.end();
-                } else if (c in ends) {
-                    if (!opens.length) quoteSpans.push([m.start(), len(scan)]);
-                    opens.push(ends[c]);
-                }
-            }
-            scan = _mask_spans(scan, quoteSpans);
+            const scan = _unquoted_rows(text, _code_fence_spans(text));
             const at = new Map(nums.map(f => [f.pos, f]));
             const labels = nums.filter(f => stageLabel(fs, f) && scan.startsWith(f.raw, to_utf16(scan, f.pos))).length;
             const ids = new Set(), commas = new Set(), contexts = new Set();
@@ -4554,7 +4569,7 @@
         const changedHeads = [], stepRefs = [new Set(), new Set()];
         let stageBudgets;
         for (const noun of ["этап", "шаг"]) {
-            const optional = f => lower(f.raw).startsWith(noun) && !f.raw.includes("№");
+            const optional = f => lower(f.raw).startsWith(noun) && !f.raw.includes("№") && !/[а-яё]$/iu.test(f.raw);
             const heads = allHeads.map(rows => rows.filter(f => {
                 const raw = lower(f.raw);
                 return raw.startsWith(noun) || split_space(raw).slice(-1)[0].startsWith(noun);
@@ -4798,7 +4813,7 @@
                 if (f.unit === "номер") {
                     const raw = lower(f.raw);
                     let head = facts.rank_heads.get(f.pos) || (raw.startsWith("шаг") ? "шаг" : "этап");
-                    if (raw.startsWith("этап") && remaining.get(key)) {
+                    if (raw.startsWith("этап") && !facts.rank_heads.has(f.pos) && remaining.get(key)) {
                         remaining.set(key, remaining.get(key) - 1);
                         head = "ref";
                     }

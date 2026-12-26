@@ -90,6 +90,7 @@ class ArchiveCoverage:
         self.registered_h5 = {}  # results-relative answer path -> qualified source path
         self.registered_leap = {}
         self.h4_flip_counts = None
+        self.witness = None  # Optional closed-run observer, never consulted for strict admission.
         self.article_compared = set()
         self.article_counts = collections.Counter()
 
@@ -533,14 +534,18 @@ def _compare_pair(identity, source, edit, old, new):
     return before, after, changes, flipped, unflipped
 
 
-def _article_delta(split, identity, source, edit, old, new, raw_delta):
+def _article_delta(split, identity, source, edit, old, new, raw_delta, observe=None):
     parts = split(edit, source)
     if not isinstance(parts, tuple) or len(parts) != 2 or not all(isinstance(s, str) for s in parts):
         raise inputs.VerificationError("Неверный результат отделения примечаний.")
     body, notes = parts
     if body == edit:
+        if observe is not None:
+            observe(body, notes, None, None)  # same evaluations as RAW
         return (bool(notes),) + raw_delta
     before, after, changes, flipped, unflipped = _compare_pair(identity, source, body, old, new)
+    if observe is not None:
+        observe(body, notes, before, after)
     full_change = _report_key(before) != _report_key(after)
     return bool(notes), bool(changes or full_change), flipped, unflipped
 
@@ -597,7 +602,13 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
             protected = cohort is not None if coverage is not None else inputs.protected_label(*identity)
             changed = bool(changes or other_only)
             _count_archive_delta(stats, protected, changed, flipped, unflipped, changes)
-            delta = _article_delta(split, identity, source, edit, old, new, (changed, flipped, unflipped))
+            observe = None
+            if coverage is not None and coverage.witness is not None:
+                def observe(body, notes, article_old, article_new):
+                    coverage.witness.pair(key, cohort or "other", source, edit, body, notes, before, after,
+                                          before if article_old is None else article_old,
+                                          after if article_new is None else article_new)
+            delta = _article_delta(split, identity, source, edit, old, new, (changed, flipped, unflipped), observe)
             for group in (("all", cohort) if cohort is not None else ("all",)):
                 for field, value in zip(_ARTICLE_FIELDS, (1,) + delta):
                     article["article", group, field] += value
@@ -754,7 +765,9 @@ def report_changes(args, edits, cf, controls, emit, *, coverage=None):
 # END_BLOCK_REPORT
 
 
-def _verify(args, emit):
+def _verify(args, emit, *, witness=None):
+    if witness is not None and not (args.isolated and args.against):
+        raise inputs.VerificationError("Witness requires complete isolated comparison.")
     if args.isolated and (args.rows is not None or args.audited):
         raise inputs.VerificationError("В изолированном режиме доступны только счётчики.")
     if (args.rows is not None or args.audited) and args.against is None:
@@ -767,6 +780,7 @@ def _verify(args, emit):
         snapshot = inputs.archive(EVAL, probes=False)
         if args.against is not None:
             coverage = ArchiveCoverage()
+            coverage.witness = witness
             snapshot = _full_comparison_snapshot(snapshot, coverage)
             try:
                 coverage.index = inputs.corpus_sets(EVAL)
@@ -797,7 +811,10 @@ def _verify(args, emit):
             emit("  ARTICLE available=0")
             return 2
         _emit_article(coverage.article_counts, ("all", "h4", "h5", "leap"), emit)
-    return int(bool(fails or changed))
+    code = int(bool(fails or changed))
+    if witness is not None:
+        witness.finish(code, sum(map(len, fails.values())), coverage)
+    return code
 
 
 def main(argv=None) -> int:

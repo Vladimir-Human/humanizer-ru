@@ -128,7 +128,7 @@ class Admission(unittest.TestCase):
         self.assertNotEqual(r.tag_target(data.__getitem__),C)
 
     def test_private_gate_binds_actor_manifest_and_latest_result(self):
-        rec = dict(context="humanizer/isolated-archive",creator={"id":101},state="success",
+        rec = dict(context="humanizer/isolated-archive-v2",creator={"id":101},state="success",
                    description="run=35 manifest="+"e"*64+" proof=88")
         self.assertEqual(r.check_archive_status([rec],"101","35","e"*64), "88")
         with self.assertRaises(ValueError):
@@ -144,7 +144,8 @@ class Admission(unittest.TestCase):
         digest = "e"*64
         run = dict(fake_run()[0],id=88,event="workflow_dispatch",display_title="protected 35 "+B+" "+digest)
         labels = ["self-hosted", "humanizer-offline"]
-        names = ("Verify sealed input", "Protected parity", "Protected baseline and properties", "Protected offline unit modules")
+        names = ("Verify sealed input", "Protected parity", "Protected baseline and properties",
+                 "Protected offline unit modules", "Protected V2 admission")
         row = dict(name="protected-archive",run_id=88,runner_group_name="humanizer-protected",labels=labels,
                    status="completed",conclusion="success",
                    steps=[dict(name=n,status="completed",conclusion="success") for n in names])

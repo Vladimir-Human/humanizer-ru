@@ -23,6 +23,9 @@ test_integration_facts test_integration_gate test_isolated_delta_counts test_lin
 test_lint test_months test_narrative_stage_labels test_nyx_a test_nyx_b test_nyx_c
 test_nyx_d test_nyx_e test_nyx_f test_preserve_code test_preserve_url test_public_gate
 test_receipt_quotes test_relay_c test_relay_d test_release_bundle test_release_consumer_binding
+test_release_v2 test_release_v2_adversarial test_release_v2_entry
+test_v2_protected_receipt test_v2_adapter_acceptance test_v2_workflow
+test_editorial_preflight test_article_anchors test_v2_product_acceptance
 test_repo test_review_astra test_review_carbon test_review_neon test_scripts test_site
 test_site_ux test_values test_verifiers
 """.split()
@@ -216,6 +219,7 @@ class PublicGateContract(unittest.TestCase):
         # Keep the raw count unchanged. An entire module, one class of a still
         # present module, one case below a class minimum, or a required exact ID.
         for victims in ([CLOCK],
+                        [n for n in self.names if n.startswith("test_v2_workflow.")],
                         [n for n in self.names if n.startswith("test_repo.CheckScriptsTest.")],
                         candidates[80:], [BUNDLE_IDS[0]], [MODE_ID],
                         ["test_public_gate.PublicGateContract.test_failed_outcomes"]):

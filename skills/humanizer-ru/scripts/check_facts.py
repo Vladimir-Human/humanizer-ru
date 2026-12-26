@@ -2,31 +2,19 @@
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
 # PURPOSE: Detect loss, addition, rebinding or reversal in Russian edits.
-# Exact numbers: units, ranges, ratios, versions/IPs, accounts, ordinals, compounds.
-# Dates, clocks, durations, names, acronyms, rates, links, phones, email, speech
-# (nested quotes, direct speech, punctuation, blockquotes), code, negation, hedges, deltas;
-# person/item/date/tax ID links, appositives, full names, action/object modality, degree,
-# scope, direction, HTML, service text. Ignore assistant utm_source, chat citations, invisibles, homoglyphs.
-# SCOPE: Offline heuristic. Checks block ready notes pending review.
-# Errors are likely; receipts count source items, not verified facts.
+# SCOPE: Offline heuristic for values, names, dates, times, speech, links, code,
+# conditions, bindings and service text. Receipts count source items, not proven
+# matches; unresolved checks block ready notes.
 # DEPENDS: Python 3.8+ stdlib.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# _canon_num: exact decimal scaling.
-# _ordinal / _calendar_day / _pair_short_dates: ranks vs dates.
-# _hour_unit / _align_hours / _time_change: clocks vs durations.
-# _term_groups / _term_changes: zones, durations, rates.
-# extract: text -> Facts.
-# _quotes: line-local quotes, speech punctuation.
-# clause_spans / list_clauses / clause_span / is_list: binding spans.
-# _link_changes / _local_checks: cancel intact links, even repeats.
-# _person_groups / _binding_checks: dates, people, labelled org IDs.
-# compare: errors, checks, service, counts.
-# _service_regions: wrappers, tails, offers for both modality passes.
-# render / receipt / receipt_hint: findings and source counts.
-# main: CLI; exit 0/1/2.
+# Numbers/time: _canon_num, _ordinal, _calendar_day, _pair_short_dates, _align_hours.
+# extract / _quotes: positioned facts and speech. _term_changes: units and zones.
+# clause_spans / _link_changes / _binding_checks: relationships, including repeats.
+# compare / _service_regions: errors, checks, service items, source counts.
+# render / receipt / receipt_hint: output. main: CLI, exits 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 
@@ -1613,6 +1601,17 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                     if g == 2:
                         bound_ends.add(end)
             flush_taken()
+        bare = None
+        for m in re.finditer(rf"^(?:#{{1,6}} )?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
+            p = m.start(1)
+            n, case = _ORDINALS.get(m[3].lower(), (0, ""))
+            if case == "й" and free(p, m.end()):
+                bare = bare or _unquoted_rows(text, all_fences)
+                if bare[p] == " ":
+                    continue
+                facts.items.append(label_fact(p, m.end(), n))
+                facts.rank_heads[p] = m[2].lower()
+                take(p, m.end())
         for m in re.finditer(rf"(?<!\w)на{_SPACE}(([0-9]{{1,3}}){_SPACE}этапе)\b", stage_text, re.I) if labels else ():
             if free(m.start(1), m.end()):
                 facts.items.append(label_fact(m.start(1), m.end(), m[2]))
@@ -3796,9 +3795,8 @@ def _label_prose(text, fences):
     return _mask_spans(_quote_scan(text), [f[:2] for f in fences])
 
 
-def _stage_swaps(fs, text):
-    original = text
-    text = _label_prose(text, _code_fence_spans(text))
+def _unquoted_rows(text, fences):
+    text = _label_prose(text, fences)
     # Mask multiline/nested quotes; keep offsets.
     text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
     ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
@@ -3813,7 +3811,12 @@ def _stage_swaps(fs, text):
             if not opens:
                 spans.append([m.start(), len(text)])
             opens.append(ends[c])
-    text = _mask_spans(text, spans)
+    return _mask_spans(text, spans)
+
+
+def _stage_swaps(fs, text):
+    original = text
+    text = _unquoted_rows(text, _code_fence_spans(text))
     nums = fs.of("number")
     labels = sum(_stage_label(fs, f) and text.startswith(f.raw, f.pos) for f in nums)
     if labels < 2:
@@ -3919,7 +3922,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         return groups
 
     def optional(f):
-        return f.raw.lower().startswith(("этап", "шаг")) and "№" not in f.raw
+        return f.raw.lower().startswith(("этап", "шаг")) and "№" not in f.raw and not re.search("[а-яё]$", f.raw, re.I)
 
     def counts(row, post):
         return Counter(f.value for f in row if optional(f) == post)
@@ -4085,7 +4088,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             if f.unit == "номер":
                 raw = f.raw.lower()
                 head = facts.rank_heads.get(f.pos, "шаг" if raw.startswith("шаг") else "этап")
-                if raw.startswith("этап") and shared_refs.get(k):
+                if raw.startswith("этап") and f.pos not in facts.rank_heads and shared_refs.get(k):
                     shared_refs[k] -= 1
                     head = "ref"
                 k = head + ":" + k

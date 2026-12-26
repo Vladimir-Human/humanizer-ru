@@ -86,9 +86,8 @@ def _label_prose(text, fences):
     return _mask_spans(_quote_scan(text), [f[:2] for f in fences])
 
 
-def _stage_swaps(fs, text):
-    original = text
-    text = _label_prose(text, _code_fence_spans(text))
+def _unquoted_rows(text, fences):
+    text = _label_prose(text, fences)
     # Mask multiline/nested quotes; keep offsets.
     text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
     ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
@@ -103,7 +102,12 @@ def _stage_swaps(fs, text):
             if not opens:
                 spans.append([m.start(), len(text)])
             opens.append(ends[c])
-    text = _mask_spans(text, spans)
+    return _mask_spans(text, spans)
+
+
+def _stage_swaps(fs, text):
+    original = text
+    text = _unquoted_rows(text, _code_fence_spans(text))
     nums = fs.of("number")
     labels = sum(_stage_label(fs, f) and text.startswith(f.raw, f.pos) for f in nums)
     if labels < 2:
@@ -209,7 +213,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         return groups
 
     def optional(f):
-        return f.raw.lower().startswith(("этап", "шаг")) and "№" not in f.raw
+        return f.raw.lower().startswith(("этап", "шаг")) and "№" not in f.raw and not re.search("[а-яё]$", f.raw, re.I)
 
     def counts(row, post):
         return Counter(f.value for f in row if optional(f) == post)
@@ -375,7 +379,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             if f.unit == "номер":
                 raw = f.raw.lower()
                 head = facts.rank_heads.get(f.pos, "шаг" if raw.startswith("шаг") else "этап")
-                if raw.startswith("этап") and shared_refs.get(k):
+                if raw.startswith("этап") and f.pos not in facts.rank_heads and shared_refs.get(k):
                     shared_refs[k] -= 1
                     head = "ref"
                 k = head + ":" + k
