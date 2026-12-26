@@ -19,6 +19,8 @@ import json
 import subprocess
 import sys
 import unittest
+
+from test_article_comparison import plain_article
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -376,7 +378,8 @@ class IsolationTest(unittest.TestCase):
             return self.sources, self.answers
 
         self.archive.side_effect = snapshot
-        for stub in (mock.patch.object(inputs, "corpus_sets", return_value={"h4_01": "holdout4"}),
+        for stub in (mock.patch.object(scripts, "_load_article_splitter", return_value=plain_article),
+                     mock.patch.object(inputs, "corpus_sets", return_value={"h4_01": "holdout4"}),
                      mock.patch.object(scripts, "H4_WITNESS", (1, 1)),
                      mock.patch.object(scripts, "H5_RUN", registered_run),
                      mock.patch.object(scripts, "LEAP_RUN", None),

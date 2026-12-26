@@ -6,6 +6,8 @@ import io
 import json
 import sys
 import unittest
+
+from test_article_comparison import plain_article
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -132,6 +134,7 @@ class ArchiveCoverage(unittest.TestCase):
                 return value
             return SimpleNamespace(compare=compare)
 
+        stack.enter_context(patch.object(self.script, "_load_article_splitter", return_value=plain_article))
         stack.enter_context(patch.object(self.script, "_baseline",
                                          return_value=engine(self.old_bad, self.seen_old)))
         stack.enter_context(patch.object(self.script, "load", return_value=engine(self.new_bad, self.seen_new, self.new_warn)))

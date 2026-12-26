@@ -6,6 +6,8 @@ import json
 import sys
 import tempfile
 import unittest
+
+from test_article_comparison import plain_article
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath as Rel
 from types import SimpleNamespace
@@ -292,6 +294,7 @@ class RegisteredH5(unittest.TestCase):
                 return {"errors": [issue] if negative and edit in changed_answers else [],
                         "checks": []}
             return SimpleNamespace(compare=compare)
+        self.st.enter_context(mock.patch.object(scripts, "_load_article_splitter", return_value=plain_article))
         old = engine(seen_old, False)
         expected = collections.Counter(all_rows.values())
         st = self.st

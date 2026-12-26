@@ -4,6 +4,8 @@ import importlib.util
 import io
 import sys
 import unittest
+
+from test_article_comparison import plain_article
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -130,7 +132,8 @@ class IsolatedCorpus(unittest.TestCase):
         after = SimpleNamespace(compare=lambda *_: dict(errors=[], checks=[warning]))
         cases = [(*ident, "TOY_CANARY_SOURCE", "TOY_CANARY_EDIT")]
         lines = []
-        with patch.object(VERIFY, "_baseline", return_value=before), \
+        with patch.object(VERIFY, "_load_article_splitter", return_value=plain_article), \
+                patch.object(VERIFY, "_baseline", return_value=before), \
                 patch.object(VERIFY.inputs, "archive", side_effect=AssertionError("no archive I/O")):
             changed = VERIFY.report_changes(SimpleNamespace(against="fake", isolated=True), cases, after, (), lines.append)
         self.assertTrue(changed)

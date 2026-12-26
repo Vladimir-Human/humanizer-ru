@@ -2,6 +2,8 @@
 import io
 import sys
 import unittest
+
+from test_article_comparison import plain_article
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +74,7 @@ class H4FlipDiagnostic(unittest.TestCase):
             st.enter_context(mock.patch.object(gate, "LEAP_RUN", None))
             st.enter_context(mock.patch.object(gate, "_baseline", return_value=SimpleNamespace(compare=old_compare)))
             st.enter_context(mock.patch.object(gate, "load", return_value=SimpleNamespace(compare=new_compare)))
+            st.enter_context(mock.patch.object(gate, "_load_article_splitter", return_value=plain_article))
             st.enter_context(mock.patch.object(gate, "properties", return_value={}))
             if crash:
                 st.enter_context(mock.patch.object(gate, "_h4_flip", side_effect=RuntimeError(SECRET)))

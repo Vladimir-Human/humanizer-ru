@@ -6,6 +6,7 @@
 # SCOPE: No archive access by default. --isolated runs the full original corpus/output
 #        checks and emits counters only. Public changes require explicit ID-by-ID review;
 #        a reviewed difference never waives a property failure or an isolated regression.
+#        Isolated comparisons gate both raw answers and R-NOTES-NOT-TEXT article bodies.
 # DEPENDS: Python 3.8+ stdlib; check_inputs.py; git for --against and the isolated inventory.
 # LINKS: M-CHECK-SCRIPTS; R-FACTS; R-PASTE; R-HOLDOUT; V-M-CHECK-SCRIPTS.
 # END_MODULE_CONTRACT
@@ -15,6 +16,7 @@
 # properties: texts, check_facts, clean_paste -> {property: [failures]}.
 # differences / against: multiset diff by channel and cause, plus per-system flip counts.
 # report_changes: aggregate frequencies; details and reviewed IDs in public mode only.
+# _load_article_splitter / _article_delta: same complete source; both engines see the same body.
 # _h4_flip: fixed count-only evidence for added errors on indexed H4 flips; never a waiver.
 # main: CLI [--isolated] [--against REF [--rows FILE] [--audited ID ...]] [--show N].
 # END_MODULE_MAP
@@ -88,6 +90,8 @@ class ArchiveCoverage:
         self.registered_h5 = {}  # results-relative answer path -> qualified source path
         self.registered_leap = {}
         self.h4_flip_counts = None
+        self.article_compared = set()
+        self.article_counts = collections.Counter()
 
     def cohort(self, key):
         # Authenticated joins take precedence over a coincident global stem.
@@ -511,11 +515,51 @@ def _emit_archive_delta(stats, emit):
                     emit(line)
 
 
+def _load_article_splitter():
+    # Match report.py's call, not its driver. Only the isolated quality gate loads
+    # this code dependency; never search the archive or silently skip a missing helper.
+    split = inputs.load("_quality_notes_reference", ROOT / "eval" / "evallib.py").split_notes
+    if not callable(split):
+        raise inputs.VerificationError("Недоступно отделение редакторских примечаний.")
+    return split
+
+
+def _compare_pair(identity, source, edit, old, new):
+    before = old.compare(source, edit)
+    after = new.compare(source, edit)
+    changes = list(differences(identity, before, after))
+    flipped = bool(after["errors"] and not before["errors"])
+    unflipped = bool(before["errors"] and not after["errors"])
+    return before, after, changes, flipped, unflipped
+
+
+def _article_delta(split, identity, source, edit, old, new, raw_delta):
+    parts = split(edit, source)
+    if not isinstance(parts, tuple) or len(parts) != 2 or not all(isinstance(s, str) for s in parts):
+        raise inputs.VerificationError("Неверный результат отделения примечаний.")
+    body, notes = parts
+    if body == edit:
+        return (bool(notes),) + raw_delta
+    before, after, changes, flipped, unflipped = _compare_pair(identity, source, body, old, new)
+    full_change = _report_key(before) != _report_key(after)
+    return bool(notes), bool(changes or full_change), flipped, unflipped
+
+
+_ARTICLE_FIELDS = ("pairs", "split_notes", "changed", "clean_error", "error_clean")
+
+
+def _emit_article(stats, groups, emit):
+    for group in groups:
+        emit("  ARTICLE [%s] " % group + " ".join("%s=%d" % (f, stats["article", group, f])
+                                                   for f in _ARTICLE_FIELDS))
+
+
 # START_CONTRACT: against
 # PURPOSE: Compare the same edit in two versions before aggregating anything (R-FACTS).
 # INPUTS: ref; optional validated snapshot, current engine, labelled controls and frequency counter.
 # OUTPUTS: changed rows, per-system error flips in each direction, totals, both holdout flip counts.
 # SIDE_EFFECTS: read the requested revision locally; update stats, never print source data.
+# ISOLATED: raw is unchanged. ARTICLE gates the full report on canonical split_notes(edit, source)[0].
 # END_CONTRACT: against
 def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isolated=False, coverage=None):
     if edits is None:
@@ -527,6 +571,9 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
     rows, seen = [], set()
     flips, unflips, total = collections.Counter(), collections.Counter(), collections.Counter()
     h5_flips = h5_unflips = 0
+    if isolated:
+        split = _load_article_splitter()
+        article = coverage.article_counts if coverage is not None else stats
     h4 = collections.Counter() if isolated and coverage is not None and coverage.index is not None else None
     for run, system, name, source, edit in edits:
         identity = run, system, name
@@ -534,17 +581,13 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
             raise inputs.VerificationError("При сравнении версий повторился идентификатор пары.")
         seen.add(identity)
         total[system] += 1
-        before = old.compare(source, edit)
-        after = new.compare(source, edit)
-        changes = list(differences(identity, before, after))
+        before, after, changes, flipped, unflipped = _compare_pair(identity, source, edit, old, new)
         rows.extend(changes)
         for version, report in (("old", before), ("new", after)):
             for channel in ("errors", "checks"):
                 stats[version, channel] += bool(report[channel])
             if name in controls:
                 stats[version, "alarms"] += bool(report["errors"] or report["checks"])
-        flipped = bool(after["errors"] and not before["errors"])
-        unflipped = bool(before["errors"] and not after["errors"])
         if isolated:
             key = "/".join(x for x in (run, system, name + ".txt") if x)
             full_change = _report_key(before) != _report_key(after)
@@ -554,8 +597,13 @@ def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isol
             protected = cohort is not None if coverage is not None else inputs.protected_label(*identity)
             changed = bool(changes or other_only)
             _count_archive_delta(stats, protected, changed, flipped, unflipped, changes)
+            delta = _article_delta(split, identity, source, edit, old, new, (changed, flipped, unflipped))
+            for group in (("all", cohort) if cohort is not None else ("all",)):
+                for field, value in zip(_ARTICLE_FIELDS, (1,) + delta):
+                    article["article", group, field] += value
             if coverage is not None:
                 coverage.compared.add(key)
+                coverage.article_compared.add(key)
                 if cohort is not None:
                     for field, value in (("pairs", 1), ("changed", changed),
                                          ("clean_error", flipped), ("error_clean", unflipped)):
@@ -651,6 +699,12 @@ def report_changes(args, edits, cf, controls, emit, *, coverage=None):
     if args.isolated:
         # No verdict about false alarms on an unlabelled archive; even a swap with zero
         # net change must be noticed. No run, system, ID, ref, path or message is printed.
+        article = coverage.article_counts if coverage is not None else stats
+        if coverage is None:
+            _emit_article(article, ("all",), emit)
+        article_changed = article["article", "all", "changed"]
+        if article["article", "all", "pairs"] != len(edits):
+            raise inputs.VerificationError("Неполный набор сравнений ARTICLE.")
         if stats["other_only"]:
             emit("  Пар с изменениями только прочих полей отчёта: %d." % stats["other_only"])
         if coverage is not None and coverage.index is not None:
@@ -661,7 +715,7 @@ def report_changes(args, edits, cf, controls, emit, *, coverage=None):
                      "с ошибками → без ошибок %d." % ((group,) + values))
         if coverage is None or coverage.index is not None:
             _emit_archive_delta(stats, emit)
-        return bool(incomplete or rows or stats["other_only"] or h5_flips or h5_unflips)
+        return bool(incomplete or rows or stats["other_only"] or h5_flips or h5_unflips or article_changed)
 
     if controls:
         emit("  Ложные тревоги на чистых примерах: %d → %d из %d (разных исходников: %d)."
@@ -738,8 +792,11 @@ def _verify(args, emit):
                 emit("    %s: %s" % (name, detail))
     changed = args.against is not None and report_changes(
         args, edits, cf, controls, emit, **({"coverage": coverage} if coverage is not None else {}))
-    if coverage is not None and not _archive_coverage(coverage, emit):
-        return 2
+    if coverage is not None:
+        if not _archive_coverage(coverage, emit) or coverage.article_compared != coverage.joined:
+            emit("  ARTICLE available=0")
+            return 2
+        _emit_article(coverage.article_counts, ("all", "h4", "h5", "leap"), emit)
     return int(bool(fails or changed))
 
 

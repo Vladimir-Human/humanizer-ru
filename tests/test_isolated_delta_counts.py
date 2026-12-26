@@ -1,6 +1,8 @@
 """Synthetic isolated-verifier contracts; no Git, archive, engines or subprocesses."""
 import sys
 import unittest
+
+from test_article_comparison import plain_article
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -34,7 +36,8 @@ class IsolatedDeltaCountsTest(unittest.TestCase):
         previous = SimpleNamespace(compare=lambda source, edit: old_by_edit[edit])
         current = SimpleNamespace(compare=lambda source, edit: new_by_edit[edit])
         lines = []
-        with mock.patch.object(verifier, "_baseline", return_value=previous), \
+        with mock.patch.object(verifier, "_load_article_splitter", return_value=plain_article), \
+                mock.patch.object(verifier, "_baseline", return_value=previous), \
                 mock.patch.object(verifier, "_approved_public_rows",
                                   side_effect=AssertionError("no isolated allowlist")):
             failed = verifier.report_changes(
