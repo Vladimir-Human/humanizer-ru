@@ -1,0 +1,592 @@
+[
+  {
+    "id": "1",
+    "change": "+",
+    "channel": "checks",
+    "kind": "direction",
+    "what": "направление изменения",
+    "before": null,
+    "after": "«Цена выросла на 10%» → «Цена упала на 10%»",
+    "audited": false
+  },
+  {
+    "id": "2",
+    "change": "+",
+    "channel": "checks",
+    "kind": "direction",
+    "what": "открытие или закрытие",
+    "before": null,
+    "after": "«Мы открываем точку 2 ноября» → «Мы закрываем точку 2 ноября»",
+    "audited": false
+  },
+  {
+    "id": "4",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "ограничение",
+    "before": null,
+    "after": "«Возврат возможен только с чеком» → «Возврат возможен с чеком»",
+    "audited": false
+  },
+  {
+    "id": "4",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«только» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "5",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "степень обязательности",
+    "before": null,
+    "after": "«Можно оплатить картой» → «Нужно оплатить картой»",
+    "audited": false
+  },
+  {
+    "id": "5",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«может» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "6",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "дата",
+    "before": "5 марта",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "7",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "три часа",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "7",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "число",
+    "before": "15:00",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "8",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "число",
+    "before": "12:00",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "13",
+    "change": "+",
+    "channel": "errors",
+    "kind": "added",
+    "what": "дата",
+    "before": null,
+    "after": "шестого марта",
+    "audited": false
+  },
+  {
+    "id": "14",
+    "change": "~",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "три часа",
+    "after": "три часа ночи",
+    "audited": false
+  },
+  {
+    "id": "15",
+    "change": "+",
+    "channel": "checks",
+    "kind": "unit",
+    "what": "время",
+    "before": null,
+    "after": "«в 15:00» → «в три»: в правке не указана часть суток",
+    "audited": false
+  },
+  {
+    "id": "15",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "три",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "15",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "число",
+    "before": "15:00",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "17",
+    "change": "+",
+    "channel": "checks",
+    "kind": "direction",
+    "what": "направление изменения",
+    "before": null,
+    "after": "«Цена выросла с 10 до 15 рублей» → «Цена упала с 10 до 15 рублей»",
+    "audited": false
+  },
+  {
+    "id": "20",
+    "change": "+",
+    "channel": "checks",
+    "kind": "hedge",
+    "what": "срок",
+    "before": null,
+    "after": "«за 3 дня» → «через 3 дня»: проверь, не изменился ли срок",
+    "audited": false
+  },
+  {
+    "id": "23",
+    "change": "+",
+    "channel": "checks",
+    "kind": "date_binding",
+    "what": "привязка дат",
+    "before": null,
+    "after": "Иван — 5 мая → 6 мая; Пётр — 6 мая → 5 мая",
+    "audited": false
+  },
+  {
+    "id": "24",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "усиление повелительной формы",
+    "before": null,
+    "after": "«Оплатите картой» → «Обязательно оплатите картой»",
+    "audited": false
+  },
+  {
+    "id": "25",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "степень обязательности",
+    "before": null,
+    "after": "«Рекомендуем оплатить картой» → «Нужно оплатить картой»",
+    "audited": false
+  },
+  {
+    "id": "26",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "1000 рублей",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "27",
+    "change": "+",
+    "channel": "checks",
+    "kind": "unit",
+    "what": "время",
+    "before": null,
+    "after": "«в 15:00» → «продлится 15 часов»: проверь, не перепутаны ли время и длительность",
+    "audited": false
+  },
+  {
+    "id": "31",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "степень обязательности",
+    "before": null,
+    "after": "«Оплата по желанию» → «Оплата обязательна»",
+    "audited": false
+  },
+  {
+    "id": "38",
+    "change": "~",
+    "channel": "checks",
+    "kind": "hedge",
+    "what": "оговорка",
+    "before": "«не менее» перед 14 секунд не найдено",
+    "after": "«не менее 14 секунд» → «больше 14 секунд»: граница теперь исключена",
+    "audited": false
+  },
+  {
+    "id": "40",
+    "change": "+",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": null,
+    "after": "21:13",
+    "audited": false
+  },
+  {
+    "id": "48",
+    "change": "+",
+    "channel": "checks",
+    "kind": "punctuation",
+    "what": "цитата",
+    "before": null,
+    "after": "изменилась пунктуация в прямой речи: «Нет, ждать нельзя» → «Нет ждать, нельзя»",
+    "audited": false
+  },
+  {
+    "id": "50",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "ограничение",
+    "before": null,
+    "after": "«Только редактор утверждает заявку» → «Редактор утверждает заявку»; «Стажёр читает замечания» → «Только стажёр читает замечания»",
+    "audited": false
+  },
+  {
+    "id": "56",
+    "change": "+",
+    "channel": "checks",
+    "kind": "unit",
+    "what": "валюта",
+    "before": null,
+    "after": "«¥40» → «40 юаней»: по знаку ¥ неясно, иены это или юани",
+    "audited": false
+  },
+  {
+    "id": "R1",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "степень обязательности",
+    "before": null,
+    "after": "«Можно оплатить картой» → «Нужно оплатить картой»; «нужно сохранить чек» → «можно сохранить чек»",
+    "audited": false
+  },
+  {
+    "id": "R3",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "степень обязательности",
+    "before": null,
+    "after": "«Поставщик обязан доставить груз» → «Поставщик вправе доставить груз»",
+    "audited": false
+  },
+  {
+    "id": "R5",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«если» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "R5",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "условие",
+    "before": null,
+    "after": "не найдено «Если бюджет согласуют»",
+    "audited": false
+  },
+  {
+    "id": "R8",
+    "change": "+",
+    "channel": "checks",
+    "kind": "hedge",
+    "what": "период лимита",
+    "before": null,
+    "after": "«10 заявок»: день → месяц",
+    "audited": false
+  },
+  {
+    "id": "R10",
+    "change": "+",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "ограничение",
+    "before": null,
+    "after": "«С 1 мая доставка бесплатна только в Москве» → «С 1 мая доставка бесплатна в Москве»",
+    "audited": false
+  },
+  {
+    "id": "R10",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«только» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D2",
+    "change": "+",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "имя или название",
+    "before": null,
+    "after": "А. С. Пушкин",
+    "audited": false
+  },
+  {
+    "id": "round3-D6",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "05.03",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D6",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "дата",
+    "before": "5 марта",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D7",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "2",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D8",
+    "change": "+",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": null,
+    "after": "0,1234567890124",
+    "audited": false
+  },
+  {
+    "id": "round3-D8",
+    "change": "+",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "число",
+    "before": null,
+    "after": "0,1234567890123",
+    "audited": false
+  },
+  {
+    "id": "round3-D9",
+    "change": "+",
+    "channel": "errors",
+    "kind": "inverted",
+    "what": "отрицание",
+    "before": null,
+    "after": "«не ел» в правке стоит без отрицания",
+    "audited": false
+  },
+  {
+    "id": "round3-D10",
+    "change": "-",
+    "channel": "checks",
+    "kind": "hedge",
+    "what": "оговорка",
+    "before": "«до» перед 200 рублей не найдено",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D10",
+    "change": "-",
+    "channel": "checks",
+    "kind": "hedge",
+    "what": "оговорка",
+    "before": "«от» перед 100 не найдено",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D11",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«если» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D11",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«может» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D13",
+    "change": "+",
+    "channel": "errors",
+    "kind": "changed",
+    "what": "имя",
+    "before": null,
+    "after": "«Иван Петров» → «Пётр Иванов»",
+    "audited": false
+  },
+  {
+    "id": "round3-D14",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«может» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D17",
+    "change": "+",
+    "channel": "checks",
+    "kind": "added",
+    "what": "цитата",
+    "before": null,
+    "after": "«… запись и остался»",
+    "audited": false
+  },
+  {
+    "id": "round3-D17",
+    "change": "+",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "цитата",
+    "before": null,
+    "after": "«… запись и ушёл»",
+    "audited": false
+  },
+  {
+    "id": "round3-D26",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«если» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D26",
+    "change": "-",
+    "channel": "checks",
+    "kind": "modality",
+    "what": "уверенность и охват",
+    "before": "«может» встречается реже (1 → 0): не стало ли утверждение сильнее?",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-D26",
+    "change": "+",
+    "channel": "checks",
+    "kind": "service_boundary",
+    "what": "число",
+    "before": null,
+    "after": "Неясна граница служебной реплики: «вариантов 2». Возможно, потеряно число 2",
+    "audited": false
+  },
+  {
+    "id": "round3-K25-inn",
+    "change": "+",
+    "channel": "checks",
+    "kind": "tax_binding",
+    "what": "привязка ИНН",
+    "before": null,
+    "after": "ООО «Альфа» — ИНН 7701234567 → 7809876543; ООО «Бета» — ИНН 7809876543 → 7701234567",
+    "audited": false
+  },
+  {
+    "id": "round3-K25-groups",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "0001234",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-K25-groups",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "4 000",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-K25-groups",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "40702",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-K25-groups",
+    "change": "-",
+    "channel": "errors",
+    "kind": "added",
+    "what": "число",
+    "before": "810",
+    "after": null,
+    "audited": false
+  },
+  {
+    "id": "round3-K25-groups",
+    "change": "-",
+    "channel": "errors",
+    "kind": "lost",
+    "what": "число",
+    "before": "40702810400000001234",
+    "after": null,
+    "audited": false
+  }
+]

@@ -337,7 +337,7 @@
         return spans;
     }
 
-    function isCodeFence(info, fbody) {
+    function isCodeFence(info, fbody, forCleanup) {
         const letters = fbody.match(/[A-Za-zА-Яа-яЁё]/gu) || [];
         if (letters.filter(ch => ch > "z").length < 0.3 * Math.max(1, letters.length)) return true;
         const trimmed = strip(info);
@@ -353,10 +353,12 @@
         }
         outside.push(fbody.slice(pos));
         const outLetters = outside.join("").match(/[A-Za-zА-Яа-яЁё]/gu) || [];
+        // A JSON object's only letters may occur in its double-quoted keys and values.
+        if (forCleanup && !outLetters.length && tag === "json" && lits.every(([s]) => fbody[s] === '"')) return true;
         return outLetters.length > 0 && outLetters.filter(ch => ch > "z").length < 0.3 * outLetters.length;
     }
 
-    function codeFenceSpans(text, precomputed) {
+    function codeFenceSpans(text, precomputed, forCleanup = false) {
         const all = precomputed || allFenceSpans(text);
         const spans = [];
         for (const [s, e] of all) {
@@ -367,7 +369,7 @@
             const hm = FENCE_HEAD_RX.exec(head);
             const info = hm ? head.slice(hm[0].length) : "";
             const fbody = nl >= 0 && nl < lastNl ? block.slice(nl + 1, lastNl) : "";
-            if (isCodeFence(info, fbody)) {
+            if (isCodeFence(info, fbody, forCleanup)) {
                 spans.push([s, e]);
             }
         }
@@ -1282,12 +1284,6 @@
     ]);
     const UTF8_DECODER = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", {fatal: false, ignoreBOM: true}) : null;
 
-    const CP_USES_NETLOC = new Set([
-        "", "ftp", "http", "gopher", "nntp", "telnet", "imap", "wais", "file", "mms",
-        "https", "shttp", "snews", "prospero", "rtsp", "rtsps", "rtspu", "rsync", "svn",
-        "svn+ssh", "sftp", "nfs", "git", "git+ssh", "ws", "wss", "itms-services"
-    ]);
-
     function pyUnquote(str) {
         if (!str.includes("%") || !UTF8_DECODER) return str;
         return str.replace(/(?:%[0-9A-Fa-f]{2})+/gu, encoded => {
@@ -1335,22 +1331,6 @@
         return {scheme, netloc, path: rest, query, fragment};
     }
 
-    function pyUrlunsplit(parts) {
-        let url = parts.path;
-        if (parts.netloc) {
-            if (url && !url.startsWith("/")) url = "/" + url;
-            url = "//" + parts.netloc + url;
-        } else if (url.startsWith("//")) {
-            url = "//" + url;
-        } else if (parts.scheme && CP_USES_NETLOC.has(parts.scheme) && (!url || url.startsWith("/"))) {
-            url = "//" + url;
-        }
-        if (parts.scheme) url = parts.scheme + ":" + url;
-        if (parts.query) url += "?" + parts.query;
-        if (parts.fragment) url += "#" + parts.fragment;
-        return url;
-    }
-
     function isAssistantUtm(param) {
         const eq = param.indexOf("=");
         const key = eq < 0 ? param : param.slice(0, eq);
@@ -1366,11 +1346,16 @@
             return [url, 0];
         }
         if (!parts.query) return [url, 0];
-        const sep = parts.query.includes("&amp;") ? "&amp;" : "&";
-        const params = parts.query.split(/&(?:amp;)?/);
-        const kept = params.filter(p => !isAssistantUtm(p));
-        if (kept.length === params.length) return [url, 0];
-        return [pyUrlunsplit({...parts, query: kept.join(sep)}), params.length - kept.length];
+        const fields = parts.query.split(/(&(?:amp;)?)/);
+        const kept = [];
+        let removed = 0;
+        for (let i = 0; i < fields.length; i += 2) {
+            if (isAssistantUtm(fields[i])) removed++;
+            else kept.push((kept.length ? fields[i - 1] : "") + fields[i]);
+        }
+        if (!removed) return [url, 0];
+        const q = url.indexOf("?"), h = url.indexOf("#", q + 1), query = kept.join("");
+        return [url.slice(0, q) + (query ? "?" + query : "") + (h >= 0 ? url.slice(h) : ""), removed];
     }
 
     function firstChar(s) {
@@ -1636,9 +1621,10 @@
         let body = code;
         let tail = "";
         let allowBt = false;
-        if (code.includes("\n") && FENCE_HEAD_RX.test(code)) {
-            const nl = code.indexOf("\n");
-            const lastNl = code.lastIndexOf("\n");
+        const lineView = code.includes("\r") ? code.replace(/\r(?!\n)/gu, "\n") : code;
+        if (lineView.includes("\n") && FENCE_HEAD_RX.test(lineView)) {
+            const nl = lineView.indexOf("\n");
+            const lastNl = lineView.lastIndexOf("\n");
             if (nl >= 0 && nl < lastNl) {
                 head = code.slice(0, nl + 1);
                 body = code.slice(nl + 1, lastNl);
@@ -1688,8 +1674,9 @@
             return Array.from(word).map(ch => CP_HOMOGLYPHS[ch] || ch).join("").normalize("NFC");
         });
 
-        const fenceSpans = codeFenceSpans(cur);
-        const spans = fenceSpans.concat(inlineCodeSpans(cur, fenceSpans)).sort((a, b) => a[0] - b[0]);
+        const lineView = cur.includes("\r") ? cur.replace(/\r(?!\n)/gu, "\n") : cur;
+        const fenceSpans = codeFenceSpans(lineView, null, true);
+        const spans = fenceSpans.concat(inlineCodeSpans(lineView, fenceSpans)).sort((a, b) => a[0] - b[0]);
         const parts = [];
         let pos = 0;
         for (const [s, e] of spans) {
@@ -1739,12 +1726,34 @@
                 bump("cite", nOpen);
                 step += nOpen;
                 const beforeUrl = chunk;
-                chunk = chunk.replace(CP_URL_RX, url => {
-                    const stripped = url.replace(/[.,;:!?…*_~]+$/u, "");
+                chunk = chunk.replace(CP_URL_RX, (url, offset, source) => {
+                    // A complete Markdown destination owns its final character.
+                    const end = offset + url.length;
+                    let lead = offset;
+                    while (lead && (source[lead - 1] === " " || source[lead - 1] === "\t")) lead--;
+                    const enclosed = source[offset - 1] === "<" && source[end] === ">" ||
+                        source.slice(Math.max(0, lead - 2), lead) === "](" && [")"," ","\t"].includes(source[end]);
+                    let stripped = enclosed ? url : url.replace(/[.,;:!?…]+$/u, "");
+                    if (!enclosed) {
+                        const prefix = source.slice(Math.max(0, offset - 512), offset);
+                        for (const marker of ["***","**","*","___","__","_","~~"]) {
+                            if (!stripped.endsWith(marker)) continue;
+                            const pos = prefix.lastIndexOf(marker);
+                            if (pos < 0) continue;
+                            const right = prefix.slice(pos + marker.length), left = offset - prefix.length + pos;
+                            if ((!left || /[\s([«“]/u.test(source[left - 1])) &&
+                                (!right || !/^\s/u.test(right)) && !/[\r\n]/u.test(right)) {
+                                stripped = stripped.slice(0, -marker.length);
+                                break;
+                            }
+                        }
+                    }
                     const tail = url.slice(stripped.length);
                     const [cleanedUrl, n] = stripUtm(stripped);
                     bump("utm", n);
-                    return cleanedUrl + tail;
+                    // Legacy bare-link cleanup folds only HTTP(S), never the host or path.
+                    const out = n && !enclosed ? cleanedUrl.replace(/^https?(?=:\/\/)/i, s => s.toLowerCase()) : cleanedUrl;
+                    return out + tail;
                 });
                 if (chunk !== beforeUrl) step += 1;
                 const [invCleaned, invN] = stripInvisiblesChunk(chunk, prevCh, nextCh);

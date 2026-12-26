@@ -1,0 +1,9 @@
+# Developer/release gate only; no change to the standalone CLI's dependencies.
+build>=1,<2
+setuptools>=70.1
+wheel
+packaging
+mcp>=1.12,<2
+pre-commit>=3.7,<5
+playwright>=1.48,<2
+Pillow>=10

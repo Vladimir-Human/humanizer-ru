@@ -3,21 +3,32 @@
 # START_MODULE_CONTRACT
 # PURPOSE: Compare an original Russian text with its edited version and report lost, invented,
 #          rebound or inverted facts: numbers (with SI/IT/currency units, ranges, ratios, versions/IPs,
-#          bank accounts, compound adjectives), dates (days, months, weekdays), times, names/acronyms,
-#          URLs (assistant utm_source ignored), phones, e-mails, quotes (nested guillemets, direct
-#          speech, blockquotes), inline/fenced code, negations, directional hedges, comparison deltas,
-#          person/item bindings (incl. appositives), modality/intensifiers, HTML tags, and assistant
-#          service wrappers. Source and edit are read without chat citations, invisibles and homoglyphs.
+#          exact decimals, grouped bank accounts, ordinals, compound adjectives), dates, clock times vs
+#          durations, names/acronyms, rate limits, URLs (assistant utm_source ignored), phones, e-mails,
+#          quotes (nested guillemets, direct speech and its punctuation, blockquotes), inline/fenced code,
+#          negations, directional hedges, comparison deltas,
+#          person/item/date/tax ID bindings (incl. appositives), full names, action/object modality,
+#          intensifiers, scope, direction, HTML tags and assistant service wrappers. Both texts are read
+#          without chat citations, invisibles and homoglyphs.
 # SCOPE: heuristic, offline, stdlib only. Errors are likely real; checks need a human look.
+#        A receipt counts source items, not confirmed facts. Checks block a ready-to-copy note.
 # DEPENDS: Python 3.8+ standard library.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
+# KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
+# _canon_num: a numeric token and a decimal scale -> exact comparison key (no binary rounding).
+# _ordinal / _calendar_day / _pair_short_dates: agreed ordinals and calendar days, not version numbers.
+# _hour_unit / _align_hours / _time_change: keep clock precision distinct from elapsed hours.
+# _term_groups / _term_changes: compare explicit zones, duration qualifiers and per-object rate limits.
 # extract: text -> Facts (numbers, ratios, dates, months, urls, emails, phones, names, quotes, negations, code, sentences).
+# _quotes: same-line quotations outside code, including long direct speech. Unique word matches retain punctuation.
 # clause_spans / list_clauses / clause_span / is_list: clause/appositive/«и» splitting for binding checks.
+# _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
+# _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
 # compare: (before, after) -> {"errors", "checks", "service", "counts"}.
-# _service_spans: assistant wrapper spans (head, tail, parenthetical length notes).
-# render / receipt / receipt_hint: Russian report and «Сверка скриптом: …» receipt line.
+# _service_regions: removed wrappers, tail notes and offer spans shared by both modality passes.
+# render / receipt / receipt_hint: Russian report, source counts, losses and manual review.
 # main: CLI `check_facts.py before.txt after.txt [--json] [--encoding ENC]`; exit 0/1/2.
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
@@ -27,7 +38,7 @@
     python check_facts.py - после.txt                      # исходник из stdin
     python check_facts.py до.txt после.txt --encoding cp1251
 
-В конце отчёта — готовая строка для заметок «Сверка скриптом: …».
+В конце отчёта — строка для заметок «Сверка скриптом: …» или подсказка, что проверить.
 Код выхода: 0 — ошибок нет, 1 — есть ошибки, 2 — файл не читается или неверные аргументы.
 """
 from __future__ import annotations
@@ -144,7 +155,7 @@ GLUED_UNITS = tuple(
     "неделя недели недель нед месяц месяца месяцев мес год года лет году человек человека чел °C °С".split())
 GLUED_UNIT_RX = re.compile(r"(%s)(?![0-9A-Za-zА-Яа-яЁё²³])" % "|".join(
     sorted((re.escape(u) for u in GLUED_UNITS), key=len, reverse=True)))
-PREFIX_CURR_RX = re.compile(r"(?:(?<![\w.,])([+\-−]))?([$€£¥₽])[ \u00a0\u202f]*$")
+PREFIX_CURR_RX = re.compile(r"(?:(?<![\w.,])([+\-−]))?([$€£¥₽])[ \u00a0\u202f]*([+\-−]?)$")
 PREFIX_TIME_CURR_RX = re.compile(r"[$€£¥₽][ \u00a0\u202f]*[+\-−]?$")
 DIM_RX = re.compile(r"[хx]((?:\d{1,3}(?:[%s]\d{3})+|\d+)(?:[.,]\d+)?)" % SEP)
 NAME_RX = re.compile(r"(?<![\w-])([A-ZА-ЯЁ][\w-]*[a-zа-яё][\w-]*|[A-Z]{2,}[\w-]*|[А-ЯЁ]{2,4}(?![\w-]))")
@@ -188,8 +199,10 @@ SCALE_ALT = "|".join(re.escape(k) for k in sorted(SCALE, key=len, reverse=True))
 SCALE_RX = re.compile(r"[%s]+(%s)(?![а-я])" % (SEP, SCALE_ALT), re.I)
 GLUED_SCALE_RX = re.compile(r"(%s)(?![а-яёa-z])" % SCALE_ALT)
 SEP_STRIP_RX = re.compile(r"[%s]|&nbsp;" % SEP, re.I)
-SIGN_RX = re.compile(r"^[+\-−]")
 ACCT_RX = re.compile(r"\d{16,}")
+ACCT_FIELD_RX = re.compile(
+    rf"\bсч[её]т\b[{SEP}]*(?:[:№][{SEP}]*){{0,2}}([0-9](?:[{SEP}]*[0-9]){{19}})(?!\w|[.,]\d|[{SEP}]*\d)", re.I)
+THOUSAND_RX = re.compile(rf"\b(?:одн(?:[ау]|ой)[{SEP}]+)?тысяч(?:[ауеи]|ей)\b", re.I)
 NUM_RX = re.compile(
     r"(?:(?<![\w.,%%₽$€£¥°])[+\-−]|(?<![\w.,]))(?:\d{1,3}(?:(?:[%s]|&nbsp;)\d{3})+|\d+)(?:[.,]\d+)?" % SEP, re.I)
 HTML_ENTITY_RX = re.compile(r"&(?:[A-Za-z]{2,8}|#x[0-9a-fA-F]{1,6}|#[0-9]{1,7});")
@@ -204,12 +217,46 @@ MONTHS = ("января|февраля|марта|апреля|мая|июня|�
           "январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь")
 MONTH_STEM = {m[:3]: i for i, m in enumerate("янв фев мар апр мая июн июл авг сен окт ноя дек".split(), 1)}
 MONTH_STEM["май"] = MONTH_STEM["мае"] = 5
+
+
+def _ordinal_forms() -> dict:
+    forms = {}
+    words = ("первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый одиннадцатый "
+             "двенадцатый тринадцатый четырнадцатый пятнадцатый шестнадцатый семнадцатый восемнадцатый "
+             "девятнадцатый двадцатый тридцатый").split()
+    for n, word in zip((*range(1, 21), 30), words):
+        tails = ("ьего", "ьему", "ьем", "ьим", "ье") if word == "третий" else ("ого", "ому", "ом", "ым", "ое")
+        forms[word] = (n, "й")
+        for tail, suffix in zip(tails, ("го", "му", "м", "м", "е")):
+            forms[word[:-2] + tail] = (n, suffix)
+    return forms
+
+
+_ORDINALS = _ordinal_forms()
+_TENS = rf"(?:(?:двадцать|тридцать)[{SEP}]+)?"
+_DAY = (r"(?:\d{1,2}(?:-(?:го|му|е))?|%s(?:%s))" %
+        (_TENS, "|".join(w for w, (_, suffix) in _ORDINALS.items() if suffix in ("го", "му", "е"))))
 DATE_NAMED_RX = re.compile(
-    r"(?<![.:,/])\b(\d{1,2})(?:[ \t\u00a0]*(?:[–—-]|,|или|и|по|до)[ \t\u00a0]*(\d{1,2}))?"
-    r"[ \t\u00a0]+(%s)(?:[ \t\u00a0]+(\d{4}))?" % MONTHS, re.I)
-DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b")
+    rf"(?<![.:,/])\b({_DAY})(?:[{SEP}\t]*(?:[–—-]|,|или|и|по|до)[{SEP}\t]*({_DAY}))?"
+    rf"[{SEP}\t]+({MONTHS})\b(?:[{SEP}\t]+([12]\d{{3}})(?=\b|г(?:\.|од[ауе]?\b)))?", re.I)
+ORDERED_RX = re.compile(
+    rf"(?<![\w.,:/-])(\d{{1,3}}-(?:й|го|му|м)|{_TENS}(?:{'|'.join(_ORDINALS)}))"
+    rf"[{SEP}]+(?:этап|шаг|пункт|тур|раунд)(а|у|е|ом)?\b", re.I)
+VERSION_CUE_RX = re.compile(r"\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$", re.I)
+DATE_DOT_RX = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))", re.I)
+YEAR_MARK_RX = re.compile(rf"[{SEP}\t]*(?:г\.|год[ауе]?\b)", re.I)
+AMOUNT_TAIL_RX = re.compile(rf"[.,]\d|[-–—]\d|[{SEP}\t]+\d{{3}}(?!\d)")
+CLOCK_AFTER_FROM_RX = re.compile(rf"[{SEP}\t]+(?:[01]?\d|2[0-3])(?:[:.][0-5]\d\b|[{SEP}]+(?:утра|дня|вечера|ночи)\b)", re.I)
 TIME_RX = re.compile(r"(?<!\d:)\b([01]?\d|2[0-3])[:.]([0-5]\d)\b(?![.,:]\d)")
 TIME_PREP_RX = re.compile(r"(?<![а-яё])(?:в|к|до|после)[ \t\u00a0]+$")
+_HOUR = r"0?[1-9]|1[0-2]|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать"
+CLOCK_WORD_RX = re.compile(
+    rf"\b(полдень|полудн[яю]|полночь|полуночи)\b|(?<![\w.,:/+−-])"
+    rf"(?:час|({_HOUR})(?:[{SEP}]+(ч|час(?:а|ов)?))?)[{SEP}]+(дня|ночи|утра|вечера)\b"
+    rf"|\b(один[{SEP}]+час)\b", re.I)
+AT_HOUR_RX = re.compile(
+    rf"\b(?:в|к|(?:назнач|запланир|перен[её]с)[а-яё]*(?:[{SEP}]+[а-яё]+){{0,2}}[{SEP}]+на)[{SEP}]+$", re.I)
+ZONE_RX = re.compile(rf"[{SEP}]+(?:(мск|utc|gmt)|по[{SEP}]+([а-яё-]+(?:ому|ему))[{SEP}]+времени)\b", re.I)
 RATIO_CUE_RX = re.compile(
     r"(?<![а-яё])(?:масштаб|пропорц|соотношен|отношен|формат|разрешен|сторон|экран|"
     r"счет|разбав|развед|концентрац|шанс|вероятност|коэффициент|рейтинг|баланс)", re.I)
@@ -262,7 +309,33 @@ INVISIBLE_CPS = frozenset((
     0xE200, 0xE201, 0xE202, 0xE203, 0xE204, 0xEA01, 0xEA02))
 SPACE_SPOOFERS = frozenset((0x2800, 0x3164, 0xFFA0, 0x115F, 0x1160))
 _WS = frozenset(" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
-URL_TAIL = ".,;:!?…*_~"
+URL_TAIL = ".,;:!?…"
+_MD_URL_END = re.compile(r"""(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*\)""")
+
+
+def _fact_url(m):
+    text, a, b, url = m.string, m.start(), m.end(), m.group()
+    i = a
+    while i and text[i - 1] in " \t":
+        i -= 1
+    if ((text[max(0, i - 2):i] == "](" and _MD_URL_END.match(text, b))
+            or (a and text[a - 1] == "<" and text[b:b + 1] == ">")):
+        return url
+    url = url.rstrip(URL_TAIL)
+    ch = url[-1:]
+    if ch in ("*", "_", "~"):
+        j = text.rfind(ch, 0, a)
+        if j >= 0:
+            k = j + 1
+            while j and text[j - 1] == ch:
+                j -= 1
+            mark = text[j:k]
+            if (mark in ("*", "**", "***", "_", "__", "___", "~~") and url.endswith(mark)
+                    and (not j or text[j - 1].isspace() or text[j - 1] in "([«:;,.!?")
+                    and (k == a or not text[k].isspace())
+                    and "\n" not in text[k:a] and "\r" not in text[k:a]):
+                return url[:-len(mark)].rstrip(URL_TAIL)
+    return url
 
 
 def _url_key(url: str) -> str:
@@ -333,7 +406,9 @@ HEDGE_G1 = tuple("не более,не менее,не свыше,не боль�
 HEDGE_G2 = tuple("более свыше менее больше меньше короче дольше дешевле дороже старше моложе".split())
 HEDGE_G3 = tuple("до от после кроме без".split())
 HEDGES = HEDGE_G1 + HEDGE_G2 + HEDGE_G3
-HEDGE_SAME = {"около": "≈", "примерно": "≈", "приблизительно": "≈", "порядка": "≈",
+_RANGE_BOUNDS = ("начало диапазона", "конец диапазона")
+HEDGE_SAME = {_RANGE_BOUNDS[0]: "от", _RANGE_BOUNDS[1]: "до",
+              "около": "≈", "примерно": "≈", "приблизительно": "≈", "порядка": "≈",
               "не менее": "≥", "не меньше": "≥", "минимум": "≥", "не короче": "≥", "не дешевле": "≥", "не моложе": "≥",
               "не позже за": "≥", "не позднее за": "≥",
               "не более": "≤", "не больше": "≤", "максимум": "≤", "не старше": "≤", "не свыше": "≤",
@@ -352,16 +427,22 @@ HEDGE_CLEAN_RX = re.compile(r"[ \u00a0\u202f*_]+")
 CYR_ANY_RX = re.compile(r"[а-яё]")
 HEDGE_TOK_PARTS = tuple(tuple(h.replace("ё", "е").split(" ")) for h in sorted(HEDGES, key=len, reverse=True)
                         if h not in ("без", "кроме"))
+# The last alternative is for direct speech only. Each unbounded run stops at either
+# delimiter or the end of the line, even on a long string of unmatched opening marks.
 QUOTE_RX = re.compile(
-    r"«((?:[^«»\n]|«[^«»\n]{0,500}»){1,500})»|„([^“”\n]{1,500})[“”]|“([^”\n]{1,500})”|(?<!\w)\"(?!\s)([^\"\n]{1,80})(?<!\s)\"")
+    r'«(?:[^«»\n]|«[^«»\n]{0,500}»){1,500}»|„[^“”\n]{1,500}[“”]|“[^”\n]{1,500}”|(?<!\w)"(?!\s)[^"\n]{1,80}(?<!\s)"|'
+    r'((?<!\w)"(?!\s)[^"\r\n]{81,}(?<!\s)"|«[^«»\r\n]{501,}»|„[^„“”\r\n]{501,}[“”]|“[^“”\r\n]{501,}”)')
 DASH_AFTER_RX = re.compile(r"[*_]*(,?)[ \t\u00a0]+[—–-][ \t\u00a0]")
 LINE_EM_RX = re.compile(r"[ \t\u00a0>*_]*[—–][ \t\u00a0]*")
 LINE_HY_RX = re.compile(r"[ \t\u00a0>*_]*-[ \t\u00a0]*")
 COLON_BEFORE_QUOTE_RX = re.compile(r":(?:[ \t\u00a0]*\r?\n[ \t\u00a0]*>)?[ \t\u00a0*_]*$")
+# Keep extraction and lookup in sync. «Ел», «ем» are predicates, unlike «на», «до», «ли».
+_NEG_TARGET = r"(?:[а-яё]{3,}|(?<!\w)е[лм](?!\w))"
 NEG_RX = re.compile(
-    r"(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?([а-яё]{3,})"
-    r"|(?<![а-яё])(нет|нельзя)(?![а-яё])")
-NEG_WORDS_SCAN_RX = re.compile(r"(?<![а-яё])(не|ни|без|нет|нельзя)[ \t\u00a0\u202f]+(?:[а-яё]+[ \t\u00a0\u202f]+){0,2}([а-яё]{3,})")
+    r"(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?(%s)"
+    r"|(?<![а-яё])(нет|нельзя)(?![а-яё])" % _NEG_TARGET)
+NEG_WORDS_SCAN_RX = re.compile(
+    r"(?<![а-яё])(не|ни|без|нет|нельзя)[ \t\u00a0\u202f]+(?:[а-яё]+[ \t\u00a0\u202f]+){0,2}(%s)" % _NEG_TARGET)
 COMP_DELTA_WORDS = (
     r"(?:больше|меньше|выше|ниже|дороже|дешевле|старше|моложе|раньше|позже|позднее|"
     r"дольше|короче|быстрее|медленнее|крупнее|мельче|шире|уже|тяжелее|легче|лучше|хуже|чаще|реже)")
@@ -440,6 +521,17 @@ SERVICE_FIRST_RX = re.compile(r"(?i)могу|сделаю|напишу|пере�
 SERVICE_ABOUT_RX = re.compile(
     r"(?i)текст|вариант|верси|пост(?:а|у|ом|е)?\b|письм|сообщени|объявлени|рассылк|описани|карточк|"
     r"ваканси|резюме|стать[яи]|объ[её]м|знак|символ|публикац|отправк|абзац|заголов|год\s+в\s+дат")
+SERVICE_OFFER_RX = re.compile(
+    r"(?i)^[\s*_—–-]*(?:если\s+(?:нужно|хотите)\b[ \t\u00a0,—–-]+)?(?:я\s+)?"
+    r"(?:могу\s+(?:(?:ещ[её]|также)\s+)?(?:изменить|сократить|переделать|переписать|доработать|сделать|"
+    r"оформить|подготовить|адаптировать|расширить|предложить|переработать|отредактировать)|"
+    r"сокращу|переделаю|перепишу|доработаю|адаптирую)\b([^,:;.!?…—–\r\n]*)")
+_OUTPUT_NOUN = r"(?:вариант|верси|редакци|формулиров)\w*"
+SERVICE_COUNTER_RX = re.compile(
+    r"(?i)[ \t\u00a0\u202f*_]*(?:(?:знак|символ|слов)(?:ов|а|о|и|ы)?\b|%s(?=[ \t\u00a0\u202f]*(?:текста\b|[.!?…]|$)))" % _OUTPUT_NOUN)
+SERVICE_TALLY_RX = re.compile(
+    rf"[:;—–-][{SEP}\t]*({_OUTPUT_NOUN}[{SEP}\t:—–-]+(\d+)|(\d+)[{SEP}\t]+{_OUTPUT_NOUN})"
+    rf"(?=[{SEP}\t]*(?:[.,](?!\d)|[;!?…\r\n]|$))", re.I)
 SERVICE_SIZE_RX = re.compile(r"(?i)готов(?:о|ый|ая|ое|ые)(?![а-яё])|(?<![а-яё])(?:знак|символ|слов)(?:ов|а|о|и|ы)?(?![а-яё])")
 SERVICE_PAREN_RX = re.compile(
     r"\([~≈]?\s*(?:около\s+|примерно\s+|порядка\s+|до\s+)?\d+(?:[ \t\u00a0]+\d+)*[ \t\u00a0]*"
@@ -481,6 +573,11 @@ ITEM_INTRO_VERB_RX = re.compile(
 
 def _norm(s: str) -> str:
     return s.replace("ё", "е").replace("Ё", "Е")
+
+
+def _fold_spaces(s: str) -> str:
+    # A scan view only: keep every offset, line boundary and original snippet.
+    return s.replace("\u00a0", " ").replace("\u202f", " ")
 
 
 CASE_ENDINGS = frozenset(("",) + tuple(
@@ -738,7 +835,7 @@ def clause_spans(sentence: str) -> List[Tuple[int, int]]:
 
 ITEM_HEAD_RX = re.compile(r"(?:(?:[Вв]|[Вв]о|[Уу]|[Кк]|[Кк]о|[Дд]ля)\s+)?[*_«\"]*[A-ZА-ЯЁ]")
 ITEM_PAD_RX = re.compile(r"[*_]*")
-AND_SPLIT_RX = re.compile(r"\s+и\s+")
+AND_SPLIT_RX = re.compile(r"(?<!\s)\s+и\s+")
 SRC_PREP_TAIL_RX = re.compile(r"(?<![а-яё])(?:от|через)\s+[A-ZА-ЯЁ][\w.\s-]*$", re.I)
 _CAP_WORD_RX = re.compile(r"[A-ZА-ЯЁ][\w-]*")
 _LOWER_CYR_RX = re.compile(r"[а-яё]{2,}")
@@ -931,35 +1028,62 @@ def split_sentences(text: str) -> List[Tuple[int, str]]:
     return [(s, t) for s, t in out if t.strip()]
 
 
-def _canon_num(raw: str) -> Optional[float]:
-    s = SEP_STRIP_RX.sub("", raw).replace(",", ".").lstrip("+")
-    s = s.replace("−", "-")
-    try:
-        return float(s)
-    except ValueError:
-        return None
+def _ordinal(raw: str) -> Tuple[int, str]:
+    if raw[0].isdecimal():
+        digits, _, suffix = raw.partition("-")
+        return int(digits), suffix.lower()
+    words = raw.lower().split()
+    n, suffix = _ORDINALS[words[-1]]
+    if len(words) == 2:
+        n = WORD_NUM[words[0]] + n if n < 10 else 0
+    return n, suffix
 
 
-def _big_num_str(raw: str, scale_zeros: int = 0) -> str:
-    s = SEP_STRIP_RX.sub("", raw).replace(",", ".").lstrip("+").replace("−", "-")
-    neg = s.startswith("-")
-    body = s[1:] if neg else s
-    int_part, _, frac_part = body.partition(".")
-    int_part = re.sub(r"\D", "", int_part).lstrip("0") or "0"
-    frac_part = re.sub(r"\D", "", frac_part)
-    if scale_zeros >= len(frac_part):
-        int_part = (int_part + frac_part + "0" * (scale_zeros - len(frac_part))).lstrip("0") or "0"
-        frac_part = ""
-    elif scale_zeros > 0:
-        int_part = (int_part + frac_part[:scale_zeros]).lstrip("0") or "0"
-        frac_part = frac_part[scale_zeros:]
-    frac_part = frac_part.rstrip("0")
-    sign = "-" if neg and (int_part != "0" or frac_part) else ""
-    return sign + int_part + ("." + frac_part if frac_part else "")
+def _calendar_day(day: int, month: int, year: str = "") -> bool:
+    if not 1 <= month <= 12:
+        return False
+    last = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
+    if month == 2 and year:
+        y = int(year)
+        if y % 4 or (y % 100 == 0 and y % 400):
+            last = 28
+    return 1 <= day <= last
+
+
+def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
+    """A scheduled hour can lack a day part. Neither duration nor «на» alone implies a clock."""
+    if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
+        return unit
+    cue = AT_HOUR_RX.search(text[max(0, start - 48):start])
+    if not cue or (not unit and cue.group()[0].lower() == "к"):
+        # In «13 к 21» neither side is an hour.
+        return unit
+    tail = text[end:end + 20]
+    if not unit and not (re.match(rf"[{SEP}]*(?:$|[.,;!?…\n\r»)]|(?:в|у|на|по)\b)", tail, re.I)
+                         or ZONE_RX.match(tail)):
+        return unit  # «в три раза», «в два этапа»
+    if re.match(r"\s+(?:работы|пути|езды|сна|ожидания)\b", tail, re.I):
+        return unit
+    return "время?" if 1 <= int(value) <= 12 and text[start] != "0" else "время"
+
+
+def _canon_num(raw: str, scale: int = 1) -> str:
+    """Shift the decimal point on the matched digits. Long unsigned IDs keep every zero."""
+    s = SEP_STRIP_RX.sub("", raw) if len(raw) >= 5 else raw
+    shift = len(str(scale)) - 1
+    if len(s) >= 16 and ACCT_RX.fullmatch(s):
+        return s + "0" * shift
+    if not s.isascii():
+        s = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in s)
+    whole, _, frac = s.lstrip("+−-").replace(",", ".").partition(".")
+    whole = (whole + frac[:shift].ljust(shift, "0")).lstrip("0") or "0"
+    frac = frac[shift:].rstrip("0")
+    sign = "-" if s.startswith(("-", "−")) and (whole != "0" or frac) else ""
+    return sign + whole + ("." + frac if frac else "")
 
 
 def _fmt(v: float) -> str:
-    # 12 significant digits: "%g" kept 6 and made 100000,01 equal to 100000,02.
+    # Only for values computed from the finite lexicon of number words, not literal digits.
     if not math.isfinite(v):
         return str(v)
     return str(int(v)) if v == int(v) else ("%.12g" % v)
@@ -973,6 +1097,9 @@ def _match_unit(text: str, pos: int):
     if raw_u.lower() == "с":
         if raw_u != "с":
             return None  # uppercase spaced "С" ("1 С") is not seconds
+        if (CLOCK_AFTER_FROM_RX.match(text, um.end()) and
+                re.search(r"(?<![\w.,])\d{1,2}\.\d{2}$", text[max(0, pos - 7):pos])):
+            return None  # The preposition starts a time interval, not seconds.
         tail = text[um.end():um.end() + 24]
         if tail.startswith("."):
             dm = BARE_S_DOT_LOWER_RX.match(_norm(tail))
@@ -1109,18 +1236,52 @@ def _mask_code_fences(text: str) -> str:
     return _mask_spans(text, [(a, b) for a, b, _, _, is_code in _code_fence_spans(text) if is_code])
 
 
+def _quote_scan(text: str) -> str:
+    # Keep backticks as non-space boundaries when the speaker quotes a command.
+    return _mask_spans(text, [(a + 1, b - 1) for a, b in _code_spans(text)]) if "`" in text else text
+
+
+def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
+    """Use the same spans and speech cues for the plain and stress-preserving passes."""
+    quote_text = _fold_spaces(_quote_scan(text))
+    out = []
+    for m in QUOTE_RX.finditer(quote_text):
+        q = text[m.start() + 1:m.end() - 1].strip()
+        dash = DASH_AFTER_RX.match(quote_text[m.end():m.end() + 8])
+        speech = bool(COLON_BEFORE_QUOTE_RX.search(quote_text[max(0, m.start() - 24):m.start()]) or
+                      (dash and (dash.group(1) or q.endswith(("?", "!", "…")))))
+        if not speech:
+            k_left = m.start() - 1
+            while k_left >= 0 and quote_text[k_left] in " \t\u00a0>*_—–-":
+                k_left -= 1
+            if k_left < 0 or quote_text[k_left] == "\n":
+                line_start = quote_text[k_left + 1:m.start()]
+                if LINE_EM_RX.fullmatch(line_start):
+                    speech = True
+                elif LINE_HY_RX.fullmatch(line_start):
+                    k_right = m.end()
+                    while k_right < len(quote_text) and quote_text[k_right] in ".!?…*_ \t\u00a0":
+                        k_right += 1
+                    speech = (k_right == len(quote_text) or quote_text[k_right] in "\r\n")
+        # Losing an external colon or comma does not remove the marks around a known quote.
+        if matching or speech or not m.group(1):
+            out.append((m.start(), q, speech))
+    return out
+
+
 # START_CONTRACT: extract
 # PURPOSE: Pull checkable facts out of one text.
 # INPUTS: text (str); edited (bool): the text is the edit, so bold and italic marks between a
 #         hedge and its number do not hide the hedge.
-# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times, urls, emails, names,
-#          quotes, negations; plus the sentence list used for bindings.
+# OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» lacks a day part),
+#          urls, emails, names, quotes, negations; pos and raw locate the original span.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: extract
 def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     if not stripped:
         text = _strip_tracking(text)
     facts = Facts()
+    facts.calendar_years = {}  # digit offset -> (date start, normalized year)
     sents = split_sentences(text)
     facts.sentences = [t for _, t in sents]
     facts.starts = [s for s, _ in sents]
@@ -1198,7 +1359,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # START_BLOCK_URLS
     if "://" in text or "w." in text or "W." in text:
         for m in re.finditer(URL_RX, text):
-            url = m.group().rstrip(URL_TAIL)
+            url = _fact_url(m)
             facts.items.append(Fact("url", _url_key(url), url, sent_of(m.start()), m.start()))
             take(m.start(), m.start() + len(url))
         flush_taken()
@@ -1208,10 +1369,19 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("email", m.group().lower(), m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # Phones are compared by digits: +7 (999) 123-45-67 = 8 999 123 45 67.
+    # Reserve labelled accounts before phones.
+    if has_cyr:
+        for m in ACCT_FIELD_RX.finditer(text):
+            pos = m.start(1)
+            if free(pos, m.end()) and not (_match_unit(text, m.end()) or SCALE_RX.match(text, m.end())):
+                facts.items.append(Fact("number", _canon_num(m.group(1)), m.group(1), sent_of(pos), pos))
+                take(pos, m.end())
+        flush_taken()
+    # Normalize domestic 8 and +7 to the same digits.
     if "+" in text or "8" in text:
-        phone_rx = (r"(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?"
-                    r"\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-])")
+        # Do not split a decimal into phones.
+        phone_rx = (r"(?<!\d[.,])(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?"
+                    r"\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-]|[.,]\d)")
         for m in re.finditer(phone_rx, text):
             digits = re.sub(r"\D", "", m.group())
             if free(m.start(), m.end()) and 10 <= len(digits) <= 15:
@@ -1220,8 +1390,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("phone", digits, m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # HTML entities other than &nbsp; (which acts as a thousands/unit space in NUM_RX/UNIT_RX)
-    # are not numbers or names (&REG;, &COPY;, &#8212;).
+    # Ignore entities except &nbsp;, a separator for numbers and units.
     nbsp_spans: List[Tuple[int, int]] = []
     if "&" in text:
         for m in HTML_ENTITY_RX.finditer(text):
@@ -1235,44 +1404,57 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_URLS
 
     # START_BLOCK_DATES_TIMES
+    norm_text = _norm(text)
     if "." in text:
-        for m in re.finditer(r"(?<![\w.])(?:v(?=\d))?(\d+(?:\.\d+){2,})(?![\w]|\.\d)", text, re.I):
+        for m in re.finditer(r"(?<![\w.])(?:v(?=\d))?(\d+(?:\.\d+)+)(?![\w]|\.\d)", text, re.I):
             parts = m.group(1).split(".")
-            cue = m.group()[0] in "vV" or re.search(r"(?i)(?:верси\w*|релиз\w*|сборк\w*|version|release|build)\s*$",
-                                                     text[max(0, m.start() - 20):m.start()])
-            if (len(parts) == 3 and not cue and len(parts[0]) <= 2 and 1 <= int(parts[0]) <= 31
-                    and 1 <= int(parts[1]) <= 12
-                    and (len(parts[2]) == 4 or len(parts[1]) == len(parts[2]) == 2)):
+            cue = m.group()[0] in "vV" or VERSION_CUE_RX.search(text[max(0, m.start() - 24):m.start()])
+            if not cue and len(parts) == 2:
+                continue  # decimal, short date or time
+            if (not cue and len(parts) == 3 and max(len(parts[0]), len(parts[1])) <= 2
+                    and (len(parts[2]) == 4 or len(parts[1]) == len(parts[2]) == 2)
+                    and _calendar_day(int(parts[0]), int(parts[1]), parts[2])):
                 continue
             if free(m.start(), m.end()):
                 facts.items.append(Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
     if has_cyr:
-        for m in DATE_NAMED_RX.finditer(text):
-            days = [int(d) for d in filter(None, (m.group(1), m.group(2)))]
-            if not all(1 <= d <= 31 for d in days) or not free(m.start(), m.end()):
-                continue
+        for m in DATE_NAMED_RX.finditer(norm_text):
+            days = [_ordinal(d)[0] for d in (m.group(1), m.group(2)) if d]
             month = MONTH_STEM.get(m.group(3).lower()[:3], 0)
-            for day in days:
-                facts.items.append(Fact("date", "%02d.%02d" % (day, month), m.group(),
-                                        sent_of(m.start()), m.start(), hedge_before(m.start())))
-            if m.group(4):
-                facts.items.append(Fact("number", m.group(4), m.group(4), sent_of(m.start()), m.start()))
-            take(m.start(), m.end())
+            year, end = m.group(4), m.end()
+            unit = _match_unit(text, end) if year else None
+            if unit and unit.group(1) == "с" and CLOCK_AFTER_FROM_RX.match(text, unit.end()):
+                unit = None
+            if year and not YEAR_MARK_RX.match(text, end) and (
+                    not ("1800" <= year <= "2100") or AMOUNT_TAIL_RX.match(text, end)
+                    or unit or SCALE_RX.match(text, end)):
+                year, end = "", m.end(3)
+            if not all(_calendar_day(d, month, year) for d in days) or not free(m.start(), end):
+                continue
+            bound_range = m.group(2) and re.search(r"\b(?:по|до)\b", norm_text[m.end(1):m.start(2)], re.I)
+            for index, day in enumerate(days):
+                hedge_pos = m.start(2) if index and bound_range else m.start()
+                facts.items.append(Fact("date", "%02d.%02d" % (day, month), text[m.start():end],
+                                        sent_of(m.start()), m.start(), hedge_before(hedge_pos)))
+            if year:
+                facts.calendar_years[m.start(4)] = (m.start(), year)
+                facts.items.append(Fact("number", year, year, sent_of(m.start()), m.start(4)))
+            take(m.start(), end)
         flush_taken()
     if "." in text:
         for m in DATE_DOT_RX.finditer(text):
             if free(m.start(), m.end()):
                 d_num, m_num = int(m.group(1)), int(m.group(2))
-                if 1 <= d_num <= 31 and 1 <= m_num <= 12:
+                if _calendar_day(d_num, m_num, m.group(3)):
                     facts.items.append(Fact("date", "%02d.%02d" % (d_num, m_num),
                                             m.group(), sent_of(m.start()), m.start(), hedge_before(m.start())))
                     year = m.group(3) if len(m.group(3)) == 4 else "20" + m.group(3)
-                    facts.items.append(Fact("number", year, m.group(3), sent_of(m.start()), m.start()))
+                    facts.calendar_years[m.start(3)] = (m.start(), year)
+                    facts.items.append(Fact("number", year, m.group(3), sent_of(m.start()), m.start(3)))
                     take(m.start(), m.end())
         flush_taken()
-    norm_text = _norm(text)
 
     def _ratio_cue_before(pos: int) -> bool:
         s_idx = sent_of(pos)
@@ -1299,13 +1481,36 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                                         hedge_before(m.start()), "время"))
                 take(m.start(), m.end())
         flush_taken()
+    if has_cyr:
+        for m in CLOCK_WORD_RX.finditer(norm_text):
+            if not free(m.start(), m.end()):
+                continue
+            unit = "время"
+            if m.group(1):
+                hour = 0 if m.group(1).lower() in ("полночь", "полуночи") else 12
+            elif m.group(5):
+                # Only a clock cue makes standalone «один» count here.
+                hour, unit = 1, _hour_unit(text, m.start(), m.end(), "1", "")
+                if not unit:
+                    continue
+            else:
+                num, part = (m.group(2) or "один").lower(), m.group(4).lower()
+                if part == "дня" and m.group(2) and not m.group(3):
+                    continue  # «три дня» is a duration, not «три часа дня»
+                hour = int(num) if num.isdecimal() else WORD_NUM.get(num, 1)
+                if hour == 12:
+                    hour = 0 if part == "ночи" else 12
+                elif part in ("дня", "вечера") or (part == "ночи" and hour >= 10):
+                    hour += 12
+            facts.items.append(Fact("number", str(hour), text[m.start():m.end()], sent_of(m.start()),
+                                    m.start(), hedge_before(m.start()), unit))
+            take(m.start(), m.end())
+        flush_taken()
 
     def _add_ratio(a_raw: str, b_raw: str, raw: str, pos: int) -> None:
-        va_n, vb_n = _canon_num(a_raw), _canon_num(b_raw)
-        if va_n is not None and vb_n is not None and math.isfinite(va_n) and math.isfinite(vb_n):
-            va, vb = _fmt(va_n), _fmt(vb_n)
-            if va != vb:
-                facts.items.append(Fact("ratio", "%s:%s" % (va, vb), raw, sent_of(pos), pos))
+        va, vb = _canon_num(a_raw), _canon_num(b_raw)
+        if va != vb:
+            facts.items.append(Fact("ratio", "%s:%s" % (va, vb), raw, sent_of(pos), pos))
 
     if ":" in prose_text:
         for m in RATIO_COLON_RX.finditer(prose_text):
@@ -1363,10 +1568,10 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_DATES_TIMES
 
     # START_BLOCK_NUMBERS
-    # Counters in headings ("Вариант 1", "Шаг 2") are structure, not facts.
+    # Heading numbers mark structure, not facts.
     for m in re.finditer(r"(?i)(?:вариант|шаг|этап|пункт|раздел|часть|глава|блок)\s+(\d+)", text):
         take(m.start(1), m.end(1))
-    # List markers at a line start ("1. Возьмите чек", "2) …", "## 3. Раздел", "> 4. …", "**5. Заголовок**").
+    # Ignore line-initial list markers, including inside Markdown markup.
     sp = "[ \\t\\u00a0\\u202f]"
     for m in re.finditer(r"(?m)^[ \t\u00a0\u202f\ufeff]*(?:>%s*)*(?:#{1,6}%s+)?(?:[-*+]%s+)?(?:\*\*|__|\*|_)?"
                          r"(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])" % (sp, sp, sp), text):
@@ -1374,38 +1579,22 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     for m in re.finditer(r"(\d)\ufe0f?\u20e3", text):
         take(m.start(1), m.end(1))
     flush_taken()
+    if has_cyr:
+        for m in ORDERED_RX.finditer(norm_text):
+            n, suffix = _ordinal(m.group(1))
+            if (n and suffix == {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[(m.group(2) or "").lower()]
+                    and free(m.start(), m.end())):
+                facts.items.append(Fact("number", str(n), text[m.start():m.end()], sent_of(m.start()),
+                                        m.start(), hedge_before(m.start()), "номер"))
+                take(m.start(), m.end())
+        flush_taken()
 
     def _units_compat(u1: str, u2: str) -> bool:
         return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
 
-    def _apply_scale(value, plain: str, is_acct: bool, is_big: bool, scale: int):
-        scale_zeros = len(str(scale)) - 1
-        if is_acct:
-            return value + "0" * scale_zeros
-        if is_big:
-            return _big_num_str(plain, scale_zeros)
-        value *= scale
-        return _big_num_str(plain, scale_zeros) if not math.isfinite(value) else value
-
     def read_number(start: int, digits: str, glued: bool = True, prefix_unit: str = "") -> Optional[Tuple[str, str, int]]:
-        plain = SEP_STRIP_RX.sub("", digits) if len(digits) >= 5 else digits
-        is_acct = len(plain) >= 16 and bool(ACCT_RX.fullmatch(plain))
-        if is_acct:
-            is_big, value = False, plain
-        else:
-            is_big = len(plain) >= 16 and len(SIGN_RX.sub("", plain).split(".", 1)[0].split(",", 1)[0]) >= 16
-            if is_big:
-                value = _big_num_str(plain)
-            else:
-                try:
-                    value = float(plain.replace(",", ".").replace("−", "-"))
-                except ValueError:
-                    return None
-                if not math.isfinite(value):
-                    is_big = True
-                    value = _big_num_str(plain)
         end = start + len(digits)
-        sc, unit = None, ""
+        scale, unit = 1, ""
 
         def _take_unit(m_u, fallback_prefix: bool) -> None:
             nonlocal unit, end
@@ -1426,13 +1615,11 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             else:
                 gsm = GLUED_SCALE_RX.match(text, end)
                 if gsm:
-                    sc = gsm
-                    value = _apply_scale(value, plain, is_acct, is_big, SCALE[gsm.group(1)])
+                    scale = SCALE[gsm.group(1)]
                     end = gsm.end()
                     _take_unit(_match_unit(text, end), True)
                 elif text[end] in ("к", "k") and not text[end + 1:end + 2].isalpha():
-                    sc = True
-                    value = _apply_scale(value, plain, is_acct, is_big, 1000)
+                    scale = 1000
                     end += 1
                     _take_unit(_match_unit(text, end), True)
                 else:
@@ -1443,7 +1630,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if ch_em and ch_em in SEP:
                 sc = SCALE_RX.match(text, em_end)
                 if sc:
-                    value = _apply_scale(value, plain, is_acct, is_big, SCALE[sc.group(1).lower()])
+                    scale = SCALE[sc.group(1).lower()]
                     end = em_end = sc.end()
                     ch_em = text[em_end:em_end + 1]
             um = _match_unit(text, em_end) if (ch_em and (ch_em in _unit_lead or ch_em.isalpha())) else None
@@ -1456,9 +1643,11 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             elif prefix_unit:
                 unit = prefix_unit
         unit = upgrade_pound(unit, start)
-        if unit == "г" and not sc and not isinstance(value, str) and value == int(value) and 1800 <= value <= 2100:
+        value = _canon_num(digits, scale)
+        if (unit == "г" and text[end - 1:end].lower() == "г" and scale == 1
+                and len(value) == 4 and value.isdigit() and "1800" <= value <= "2100"):
             unit = "год"
-        return (value if isinstance(value, str) else _fmt(value), unit, end)
+        return value, unit, end
 
     for m in NUM_RX.finditer(text):
         digits = m.group()
@@ -1469,7 +1658,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         if pm and free(m.start() - len(pm.group(0)), m.start()):
             num_start = m.start() - len(pm.group(0))
             prefix_unit = UNIT_CANON.get(pm.group(2).lower(), pm.group(2))
-            if pm.group(1) in ("-", "−") and not digits.startswith(("-", "−", "+")):
+            if (pm.group(1) or pm.group(3)) in ("-", "−") and not digits.startswith(("-", "−", "+")):
                 neg_prefix = True
         if not free(num_start, m.end()):
             continue
@@ -1477,7 +1666,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         if not prefix_unit and text[end:end + 1] in ("х", "x"):
             dm = DIM_RX.match(text, end)
             if dm:
-                # «160х200» is two numbers: «160 × 200». The unit belongs to the second one.
+                # In «160х200» only the second dimension owns the unit.
                 first = read_number(m.start(), digits, glued=False)
                 if first is None:
                     continue
@@ -1500,6 +1689,8 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             value = value[1:] if value.startswith("-") else "-" + value
         if not unit and prefix_unit:
             unit = prefix_unit
+        if has_cyr:
+            unit = _hour_unit(text, num_start, end, value, unit)
         facts.items.append(Fact("number", value, text[num_start:end], sent_of(num_start),
                                 num_start, hedge_before(num_start), unit))
         take(num_start, end)
@@ -1522,7 +1713,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if w0 not in WORD_NO_CONT:
                 while True:
                     nxt = WORD_CONT_RX.match(norm_text, end)
-                    if not nxt:
+                    if not nxt or not free(nxt.start(), nxt.end()):
                         break
                     w = float(WORD_NUM.get(nxt.group(1).lower(), 1))
                     last_order = 100 if v % 100 == 0 and v >= 100 else (10 if v % 10 == 0 and v >= 20 else 1)
@@ -1539,17 +1730,32 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if um:
                 unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
                 end = um.end()
-            facts.items.append(Fact("number", _fmt(v), text[m.start():end], sent_of(m.start()),
+            value = _fmt(v)
+            unit = _hour_unit(text, m.start(), end, value, unit)
+            facts.items.append(Fact("number", value, text[m.start():end], sent_of(m.start()),
                                     m.start(), hedge_before(m.start()), unit))
             take(m.start(), end)
+        flush_taken()
+        # Match a monetary thousand not already consumed as a scale.
+        for m in THOUSAND_RX.finditer(text):
+            um = _match_unit(text, m.end())
+            if not um or not free(m.start(), um.end()):
+                continue
+            hedge = hedge_before(m.start())
+            if m.group().lower() == "тысячи" and not hedge:
+                continue
+            unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
+            if unit in ("₽", "$", "€", "£", "¥", "JPY", "CNY"):
+                facts.items.append(Fact("number", "1000", text[m.start():um.end()], sent_of(m.start()),
+                                        m.start(), hedge, unit))
+                take(m.start(), um.end())
         flush_taken()
     if nbsp_spans:
         for a, b in nbsp_spans:
             take(a, b)
         flush_taken()
-    # Unspaced numeric ranges («$20–30», «20–30 долларов», «$1.50–2.50») and «от X до Y <unit>»
-    # share one unit across both bounds without touching spaced clause dashes («Заказ 15 — 300 ₽»).
-    num_idxs = [i for i, f in enumerate(facts.items) if f.kind == "number" and f.unit != "время"]
+    # Share units across tight ranges or «от X до Y», never across a spaced clause dash.
+    num_idxs = [i for i, f in enumerate(facts.items) if f.kind == "number" and f.unit not in ("время", "время?")]
     num_idxs.sort(key=lambda i: facts.items[i].pos)
     for idx_pos in range(len(num_idxs) - 1):
         i1, i2 = num_idxs[idx_pos], num_idxs[idx_pos + 1]
@@ -1557,39 +1763,18 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         if f1.sent != f2.sent:
             continue
         between = text[f1.pos + len(f1.raw):f2.pos]
-        if re.fullmatch(r"[–—-]", between):
-            if f1.unit and not f2.unit:
-                facts.items[i2] = replace(f2, unit=f1.unit)
-            elif f2.unit and not f1.unit:
-                facts.items[i1] = replace(f1, unit=f2.unit)
-        elif (f2.unit and not f1.unit and f1.hedge == "от"
-              and re.fullmatch(r"[ \t\u00a0]+(?:до|по)[ \t\u00a0]+", between, re.I)):
-            facts.items[i1] = replace(f1, unit=f2.unit)
+        if (re.fullmatch(r"[–—-]", between) or (f1.hedge == "от" and
+                re.fullmatch(rf"[{SEP}\t]+(?:до|по)[{SEP}\t]+", between, re.I))):
+            facts.items[i1] = replace(f1, unit=f1.unit or f2.unit, hedge=f1.hedge or _RANGE_BOUNDS[0])
+            facts.items[i2] = replace(f2, unit=f2.unit or f1.unit, hedge=f2.hedge or _RANGE_BOUNDS[1])
     # END_BLOCK_NUMBERS
 
     # START_BLOCK_NAMES_QUOTES
-    # Mask <30%-Cyrillic fenced code and HTML tags before quote, name & _is_initial scanning.
+    # Mask tags and low-Cyrillic code fences before matching quotes, names and initials.
     tag_spans = [(m.start(), m.end()) for m in HTML_ANY_TAG_RX.finditer(prose_text)] if "<" in prose_text else []
     quote_text = _mask_spans(prose_text, tag_spans)
-    for m in QUOTE_RX.finditer(quote_text):
-        q = next(g for g in m.groups() if g).strip()
-        dash = DASH_AFTER_RX.match(quote_text[m.end():m.end() + 8])
-        speech = bool(COLON_BEFORE_QUOTE_RX.search(quote_text[max(0, m.start() - 24):m.start()]) or
-                      (dash and (dash.group(1) or q.endswith(("?", "!", "…")))))
-        if not speech:
-            k_left = m.start() - 1
-            while k_left >= 0 and quote_text[k_left] in " \t\u00a0>*_—–-":
-                k_left -= 1
-            if k_left < 0 or quote_text[k_left] == "\n":
-                line_start = quote_text[k_left + 1:m.start()]
-                if LINE_EM_RX.fullmatch(line_start):
-                    speech = True
-                elif LINE_HY_RX.fullmatch(line_start):
-                    k_right = m.end()
-                    while k_right < len(quote_text) and quote_text[k_right] in ".!?…*_ \t\u00a0":
-                        k_right += 1
-                    speech = (k_right == len(quote_text) or quote_text[k_right] in "\r\n")
-        facts.items.append(Fact("quote", q.lower(), q, sent_of(m.start()), m.start(), speech=speech))
+    for pos, q, speech in _quotes(quote_text):
+        facts.items.append(Fact("quote", q.lower(), q, sent_of(pos), pos, speech=speech))
 
     cap_buckets: Optional[Dict[str, List[Tuple[int, str]]]] = None
 
@@ -1611,7 +1796,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return False
 
     for s_start, sent in sents:
-        # Latin acronyms of any length; Cyrillic ones up to 4 letters (США, РФ, МЧС).
+        # Only Cyrillic acronyms have a four-letter limit.
         sent_clean = quote_text[s_start:s_start + len(sent)]
         for m in NAME_RX.finditer(sent_clean):
             word = m.group(1)
@@ -1621,7 +1806,8 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             first = _is_initial(quote_text, pos)
             if word in SENT_START_STOP or POLITE_PRONOUN.fullmatch(word):
                 continue
-            if first and not (_cap_elsewhere(word, pos) or _norm(word.lower()) in FIRST_NAME_FORMS):
+            if first and not (_cap_elsewhere(word, pos) or _norm(word.lower()) in FIRST_NAME_FORMS
+                              or _name_with_initials(quote_text, pos, word)):
                 facts.items.append(Fact("subject", word, word, sent_of(pos), pos))
                 continue
             facts.items.append(Fact("name", word, word, sent_of(pos), pos))
@@ -1629,7 +1815,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
 
     # START_BLOCK_NEGATIONS
     if has_cyr:
-        low = _norm(text.lower())
+        low = _norm(prose_text.lower())
         low_stops = [sm.start() for sm in re.finditer(r"[.!?\n]", low)]
         for m in NEG_RX.finditer(low):
             if m.group(1):
@@ -1650,7 +1836,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_NEGATIONS
 
     # START_BLOCK_CODE
-    # Code is carried as is: `inline code` and fenced blocks (<30% Cyrillic on body), spaces collapsed.
+    # Keep inline and <30%-Cyrillic fenced code, normalizing whitespace.
     def _code(s: str) -> str:
         return " ".join(s.split())
     skip_inline: List[Tuple[int, int]] = []
@@ -1679,7 +1865,7 @@ class _TextIndex:
         self.text = text
         self.stops = [m.start() for m in re.finditer(r"[.!?\n]", text)]
         self.buckets = {}
-        for m in re.finditer(r"[а-яё]{3,}", text):
+        for m in re.finditer(_NEG_TARGET, text):
             self.buckets.setdefault(m.group()[:3], []).append((m.start(), m.end(), m.group()))
         self._occ, self._neg, self._instead = {}, {}, {}
         self._all_neg, self._none_neg, self._all_inst = {}, {}, {}
@@ -1758,6 +1944,15 @@ class _TextIndex:
     def sentence(self, start: int, end: int) -> Tuple[int, int]:
         i, j = bisect.bisect_left(self.stops, start), bisect.bisect_left(self.stops, end)
         return (self.stops[i - 1] + 1 if i else 0), (self.stops[j] if j < len(self.stops) else len(self.text))
+
+    def all_questions(self, hits) -> bool:
+        end = -1
+        for a, b in hits:
+            if a >= end:
+                start, end = self.sentence(a, b)
+                if not re.search(r"(?<![а-яё])ли(?![а-яё])", self.text[start:end]):
+                    return False
+        return True
 
     def negated_at(self, start: int, end: int) -> bool:
         s_from, s_to = self.sentence(start, end)
@@ -2181,9 +2376,8 @@ def _strip_prose_stress(s: str) -> str:
 
 def _strip_tracking(text: str, keep_stress: bool = False) -> str:
     def fix_url(m: "re.Match") -> str:
-        url = m.group(0)
-        tail = url[len(url.rstrip(URL_TAIL)):]
-        return strip_utm(url[:len(url) - len(tail)])[0] + tail
+        url = _fact_url(m)
+        return strip_utm(url)[0] + m.group()[len(url):]
 
     def fix_homo(m: "re.Match") -> str:
         word = m.group(1)
@@ -2248,6 +2442,56 @@ def _strip_tracking(text: str, keep_stress: bool = False) -> str:
     return text
 
 
+def _pair_short_dates(mine: Facts, other: Facts) -> None:
+    dm, do = Counter(f.value for f in mine.of("date")), Counter(f.value for f in other.of("date"))
+    if not do and not dm:
+        return
+    peer = {"%02d.%02d" % (int(m.group(1)), int(m.group(2)))
+            for f in other.of("number") if f.unit in ("", "время")
+            for m in (re.fullmatch(r"(\d{1,2})\.(\d{2})", f.raw),) if m}
+    known = set(do) | (set(dm) & peer)
+    if not known:
+        return
+    nm, no = Counter(f.value for f in mine.of("number")), Counter(f.value for f in other.of("number"))
+    # Reserve actual clock-range endpoints; another occurrence can still be a calendar date.
+    clocks = {f.pos: f.raw for f in mine.of("number") if f.unit == "время"}
+    bounds = set()
+    if len(clocks) >= 2 and any("." in raw for raw in clocks.values()):
+        token, gap = r"(\d{1,2}[:.]\d{2})", rf"[{SEP}\t]+"
+        for start, sent in zip(mine.starts, mine.sentences):
+            for m in re.finditer(rf"\bс{gap}{token}{gap}до{gap}{token}\b", sent, re.I):
+                ends = [start + m.start(k) for k in (1, 2)]
+                if (all(clocks.get(p) == raw for p, raw in zip(ends, m.groups()))
+                        and any(":" in raw or not _calendar_day(*map(int, raw.split("."))) for raw in m.groups())):
+                    bounds.update(ends)
+    items = enumerate(mine.items)
+    if bounds:
+        items = sorted(items, key=lambda pair: pair[1].pos in bounds)
+    for i, f in items:
+        if f.kind != "number" or f.unit not in ("", "время"):
+            continue
+        m = re.fullmatch(r"(\d{1,2})\.(\d{2})", f.raw)
+        if not m:
+            continue
+        key = "%02d.%02d" % (int(m.group(1)), int(m.group(2)))
+        if key not in known:
+            continue
+        pos, sent = f.pos - mine.starts[f.sent], mine.sentences[f.sent]
+        left = _norm(sent[max(0, pos - 60):pos].lower())
+        right = _norm(sent[pos + len(f.raw):pos + len(f.raw) + 32].lower())
+        inv = re.search(r"(?:№|\bномер)[ \t\u00a0\u202f]*[\w/-]+[ \t\u00a0\u202f]+от[ \t\u00a0\u202f]+$", left)
+        alt = _canon_num(f.raw)
+        if (VERSION_CUE_RX.search(left) or (not inv and RATIO_CUE_RX.search(left))
+                or re.search(r"\b(?:в|доля|число|значение|цена|время|таймер)[: \t\u00a0\u202f]*$", left)
+                or ZONE_RX.match(right) or re.match(rf"[{SEP}]+(?:утра|дня|вечера|ночи)\b", right)
+                or (dm[key] >= do[key] and (f.pos in bounds or no[f.value] >= nm[f.value]
+                                            or (alt != f.value and no[alt] > nm[alt])))):
+            continue
+        dm[key] += 1
+        nm[f.value] -= 1
+        mine.items[i] = replace(f, kind="date", value=key, unit="")
+
+
 def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
     def count(facts: Facts, value: str) -> int:
         return sum(1 for f in facts.items if f.kind == "number" and f.value == value)
@@ -2261,14 +2505,11 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
 
     dots = {}
     for i, f in enumerate(mine.items):
-        if f.kind == "number" and f.unit == "время" and "." in f.raw:
+        if f.kind == "number" and f.unit == "время" and "." in f.raw and TIME_RX.fullmatch(f.raw):
             dots.setdefault(f.value, []).append(i)
     checks = []
     for value, idxs in dots.items():
-        num = _canon_num(mine.items[idxs[0]].raw)
-        if num is None:
-            continue
-        alt = _fmt(num)
+        alt = _canon_num(mine.items[idxs[0]].raw)
         n = min(count(mine, value) - count(other, value), count(other, alt) - count(mine, alt), len(idxs))
         if n <= 0:
             continue
@@ -2298,7 +2539,9 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
     return checks
 
 
-def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, int]], List[Tuple[int, int]]]:
+def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]], ...]:
+    """Removed spans, notes eligible for service dates, and offers (start, end, end of introductory words)."""
+    before = _fold_spaces(before)
     seps = list(SERVICE_SEP_RX.finditer(before))
     parts, prev = [], 0
     if seps:
@@ -2313,20 +2556,34 @@ def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, int]
             prev = m.end()
         parts.append((prev, len(before)))
         head_rx = SERVICE_HEAD_STRICT_RX
-    spans, tails = [], []
+    while len(parts) > 1 and not before[parts[-1][0]:parts[-1][1]].strip():
+        parts.pop()
+    spans, tails, offers = [], [], []
     if len(parts) > 1:
         body = before[parts[0][0]:parts[0][1]].strip()
         if len(body) <= 300 and "\n" not in body and head_rx.match(body) and (SERVICE_SIZE_RX.search(body) or body.rstrip("*_ ").endswith(":")):
             spans.append(parts[0])
     i = len(parts) - 1
-    while i >= 0:
-        body = before[parts[i][0]:parts[i][1]].strip()
-        if not SERVICE_TAIL_RX.match(body.split("\n", 1)[0]) or not SERVICE_ABOUT_RX.search(body) or (not seps and not SERVICE_FIRST_RX.search(body)):
+    while i > 0:
+        a, b = parts[i]
+        block = before[a:b]
+        body = block.strip()
+        if not SERVICE_TAIL_RX.match(body.split("\n", 1)[0]):
             break
-        spans.append(parts[i])
-        tails.append(parts[i])
+        if re.match(r"(?i)^\W*(?:если|могу)\b", body):
+            # Delivering a letter is not editing it. Nor does an offer own the next clause.
+            offer = SERVICE_OFFER_RX.match(block)
+            if not offer or not (SERVICE_ABOUT_RX.search(offer.group(1)) or SERVICE_SIZE_RX.search(offer.group(1))):
+                break
+            b = a + offer.end()
+            offers.append((a, b, a + offer.start(1)))
+        else:
+            if not SERVICE_ABOUT_RX.search(body) or (not seps and not SERVICE_FIRST_RX.search(body)):
+                break
+            tails.append((a, b))
+        spans.append((a, b))
         i -= 1
-    after_lf = after_norm.replace("\r\n", "\n")
+    after_lf = _fold_spaces(after_norm).replace("\r\n", "\n")
     kept = []
     for a, b in spans:
         key = _norm(before[a:b].strip().replace("\r\n", "\n").lower())[:20]
@@ -2354,7 +2611,7 @@ def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, int]
                 key = _norm(before[sa:sb].strip().replace("\r\n", "\n").lower())[:20]
                 if key and key not in after_lf:
                     kept.append((sa, sb))
-    return kept, kept_tails
+    return kept, kept_tails, [sp for sp in offers if sp[:2] in kept]
 
 
 def _service_spans(before: str, after_norm: str) -> List[Tuple[int, int]]:
@@ -2897,13 +3154,653 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
     return out
 
 
+# START_BLOCK_LOCAL_LINKS
+# START_CONTRACT: _link_changes
+# PURPOSE: Ignore reordering and cancel repeated intact links before pairing residuals.
+# INPUTS: Two streams of (anchor, value, original evidence), in text order.
+# OUTPUTS: Only unambiguous one-to-one changes, including their multiplicity.
+# SIDE_EFFECTS: none.
+# END_CONTRACT: _link_changes
+def _link_changes(before, after):
+    def index(rows):
+        groups = {}
+        for key, value, raw in rows:
+            group = groups.setdefault(key, {})
+            entry = group.setdefault(value, [0, raw])
+            entry[0] += 1
+        return groups
+
+    def residual(group, other):
+        found = None
+        for value, (count, raw) in group.items():
+            n = count - other.get(value, (0,))[0]
+            if n > 0:
+                if found:
+                    return None
+                found = value, raw, n
+        return found
+
+    left, right = index(before), index(after)
+    for key, group in left.items():
+        if key in right:
+            old, new = residual(group, right[key]), residual(right[key], group)
+            if old and new and old[2] == new[2]:
+                yield key, old[0], new[0], old[1], new[1], old[2]
+
+
+_MODES = {word: mode for mode, forms in (
+    ("allow", "можно вправе разрешен разрешено разрешена разрешены разрешается допускается"),
+    ("can", "может могут можете можем могу"),
+    ("advise", "рекомендуем рекомендуют рекомендуется рекомендовано советуем советуют"),
+    ("require", "надо нужно необходимо требуется должен должна должны должно обязан обязана обязаны обязано "
+                "обязателен обязательна обязательно обязательны"),
+    ("ban", "нельзя запрещен запрещена запрещено запрещены запрещается"),
+) for word in forms.split()}
+_MODES["по желанию"] = "allow"
+_ACTION_NOUNS = {"оплата": "оплатить", "возврат": "вернуть", "доставка": "доставить", "обмен": "обменять",
+                 "вход": "войти", "проезд": "проехать", "проверка": "проверить", "отправка": "отправить"}
+_INFINITIVE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
+_LINK_SPLIT = re.compile(r"[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
+_LINK_WORDS = re.compile(r"(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]")
+_LINK_LABELS = {"mode": "степень обязательности", "scope": "ограничение", "doubt": "уверенность", "polarity": "отрицание",
+                "command": "усиление повелительной формы", "trend": "направление изменения",
+                "venue": "открытие или закрытие"}
+_LINK_KINDS = {"trend": "direction", "venue": "direction", "polarity": "inverted"}
+
+
+def _modal_link(words):
+    cues = [i for i, w in enumerate(words) if w in _MODES]
+    if len(cues) != 1 or "ли" in words:
+        return None
+    i = cues[0]
+    cue, rest = words[i], words[:i] + words[i + 1:]
+    verbs = [w for w in rest if _INFINITIVE.fullmatch(w)]
+    if not verbs:
+        # Use an action noun only when no other predicate competes.
+        verbs = [w for w in rest if w in _ACTION_NOUNS or w.endswith(("ние", "ция"))]
+        if len(verbs) != 1:
+            return None
+        rest[rest.index(verbs[0])] = _ACTION_NOUNS.get(verbs[0], verbs[0])
+    # Keep word order when several forms could be verbs (e.g. «печать»).
+    key = tuple(sorted(rest)) if len(verbs) == 1 else ("", *rest)
+    # Keep «не» and its scope: «не обязан платить» differs from «обязан не платить».
+    mode = _MODES[cue]
+    counted = "может" if cue == "можно" or mode == "can" else ""
+    if i and words[i - 1] == "не":
+        mode = "not-" + mode
+    return key, (mode, counted)
+
+
+_METRICS = frozenset("цена цены стоимость спрос выручка доход доходы расход расходы прибыль продажи доля "
+                     "ставка ставки объем количество число уровень курс тариф тарифы затраты показатель".split())
+_TREND = re.compile(
+    r"((?:вы|под)?рос(?:л[аои])?|(?:вы)?раст(?:ет|ут)|(?:повысил|увеличил|поднял)[аои]?(?:ся|сь)?)|"
+    r"упал[аои]?|пада(?:ет|ют)|упад(?:ет|ут)|(?:снизи|уменьши|сократи|понизи)л[аои]?(?:ся|сь)?")
+_VENUES = frozenset("точку точка магазин офис склад филиал отделение кафе кассу касса пункт центр зал "
+                    "ресторан завод школу школа музей станцию станция".split())
+_OPEN_CLOSE = re.compile(r"(от|за)кр(?:ы(?:ть|л[аои]?|т[аоы]?|ва(?:ем|ет|ют|ю|ть|л[аои]?))|о(?:ет|ем|ют|ю|йте))(?:ся|сь)?")
+
+
+def _venue_object(words, verb, place):
+    # A shop can open an account. Require an adjacent object, fronted accusative or clear venue state.
+    if place + 1 < len(words) and words[place + 1] in ("меню", "доступа", "зрения", "договора"):
+        return False
+    if verb < place:
+        return place == verb + 1 or (place == verb + 2 and words[verb + 1].endswith(("ый", "ий", "ой", "ую", "юю", "ое", "ее")))
+    return (verb == place + 1 or (verb == place + 2 and words[place + 1] == "мы")) and (
+        words[place].endswith("у") or bool(re.search(r"(?:ыт[аоы]?|ся|сь|ли|ют|ем)$", words[verb])))
+
+
+def _direction_links(words):
+    if any(w in NEG_WORDS or w == "ли" for w in words):
+        return
+    # Bind the metric to ordered bounds and units, not just digits.
+    if (sum(w in _METRICS for w in words) == 1 and
+            any(w[:1].isdecimal() and p in ("на", "с", "со", "до", "в", "от") for p, w in zip(words, words[1:]))):
+        hits = [(i, m) for i, w in enumerate(words) if (m := _TREND.fullmatch(w))]
+        if len(hits) == 1:
+            i, m = hits[0]
+            yield ("trend", tuple(words[:i] + words[i + 1:])), ("up" if m.group(1) else "down", "")
+    # «Открыть глаза», «закрыть вопрос» and bank accounts are not premises.
+    venues = [i for i, w in enumerate(words) if w in _VENUES]
+    if len(venues) == 1:
+        hits = [(i, m) for i, w in enumerate(words) if (m := _OPEN_CLOSE.fullmatch(w))]
+        if len(hits) == 1 and _venue_object(words, hits[0][0], venues[0]):
+            i, m = hits[0]
+            yield ("venue", tuple(words[:i] + words[i + 1:])), (m.group(1), "")
+
+
+def _clause_links(text, flags, shared_neg):
+    for part in _LINK_SPLIT.split(text):
+        raw = part.strip()
+        if not raw:
+            continue
+        words = _LINK_WORDS.findall(" ".join(_norm(raw.lower()).split()))
+        link = _modal_link(words)
+        if link and ("ban" in flags or "нельзя" not in words):
+            yield ("mode", link[0]), link[1], raw
+        if shared_neg and not link and "ли" not in words:
+            hits = [i for i, w in enumerate(words) if w in shared_neg]
+            if len(hits) == 1:
+                i = hits[0]
+                neg = i > 0 and words[i - 1] == "не"
+                if words.count("не") == int(neg) and len(words) > 1 + neg:
+                    rest = words[:i - 1] + words[i:] if neg else words
+                    yield ("polarity", tuple(sorted(rest))), (neg, ""), raw
+        if "scope" in flags:
+            marks = [i for i, w in enumerate(words) if w in ("только", "лишь")]
+            if not marks:
+                yield ("scope", tuple(sorted(words))), ("", ""), raw
+            elif len(marks) == 1:
+                i = marks[0]
+                if i and words[i - 1] == "не":
+                    yield ("scope", tuple(sorted(words[:i - 1] + words[i + 1:]))), ("", ""), raw
+                elif i + 1 < len(words) and words[i + 1] != "что" and not (i and words[i - 1] == "как"):
+                    n = 2 if words[i + 1] in ITEM_LEAD_PREPS else 1
+                    focus = " ".join(words[i + 1:i + 1 + n])
+                    yield ("scope", tuple(sorted(words[:i] + words[i + 1:]))), (focus, "только"), raw
+        if ("command" in flags and not any(w in ("не", "вы", "ли", "если") for w in words)
+                and sum(bool(re.fullmatch(r"[а-я]{2,}[ийь]те", w)) for j, w in enumerate(words)
+                        if not j or words[j - 1] not in ITEM_LEAD_PREPS) == 1):
+            rest = [w for w in words if w != "обязательно"]
+            yield ("command", tuple(sorted(rest))), (len(rest) != len(words), ""), raw
+        if "doubt" in flags and any(re.fullmatch(r"[а-я]{3,}[еиуюая]т(?:ся)?", w) for w in words):
+            rest = [w for w in words if w != "вряд ли"]
+            yield ("doubt", tuple(sorted(rest))), (len(rest) != len(words), ""), raw
+        for key, value in _direction_links(words):
+            yield key, value, raw
+
+
+def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
+    # A repeated negated verb can mask a changed argument; flag it locally, once.
+    def negated(facts):
+        return {f.value for f in facts.of("negation") if f.hedge == "не" and f.unit != "polar_li"
+                and re.fullmatch(r"[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?", f.value)}
+
+    # Consume only matched cues; a separate lost «может» still counts.
+    used_b, used_a, changes = Counter(), Counter(), {}
+    if before != after:
+        flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
+                 if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
+        # Check a surviving «нельзя» for rebinding; negation checks cover its loss.
+        if re.search(r"\bнельзя\b", after, re.I):
+            flags.add("ban")
+        shared_neg = negated(fb) & negated(fa)
+        rows = _link_changes(_clause_links(before, flags, shared_neg), _clause_links(after, flags, shared_neg))
+        for (topic, _), old, new, src, edit, n in rows:
+            if topic == "mode" and {old[0], new[0]} == {"can", "allow"}:
+                continue  # ability vs permission is ambiguous; keep the generic check
+            used_b[old[1]] += n
+            used_a[new[1]] += n
+            if old[0] != new[0]:
+                changes.setdefault(topic, []).append("«%s» → «%s»" % (src, edit))
+    items = [{"kind": _LINK_KINDS.get(k, "modality"),
+              "what": _LINK_LABELS[k], "detail": "; ".join(parts)} for k, parts in changes.items()]
+    return items, used_b, used_a
+
+
+def _additive_pairs(src: str, dst: str) -> int:
+    forms = Counter()
+    for m in re.finditer(r"\bне\s+только\s+([^,;.!?\n]{1,120}),\s*но\s+и(?=\s+(\w+(?:-\w+)*))", src):
+        left = m.group(1).split()
+        if left:
+            form = r"\s+".join(map(re.escape, left + ["и", m.group(2)]))
+            forms[r"(?<!\w)" + form + r"(?![\w-])"] += 1
+    # An existing plain phrase is not evidence that another clause survived.
+    return sum(min(n, max(0, len(re.findall(rx, dst)) - len(re.findall(rx, src)))) for rx, n in forms.items())
+# END_BLOCK_LOCAL_LINKS
+
+
+# START_BLOCK_IDENTITY_LINKS
+_PERSON_PART = re.compile(r"[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?")
+_LETTER_LABEL = re.compile(r"\b(?:план|вариант|пункт|раздел|приложение|группа|класс|корпус|тип|схема)\s+$", re.I)
+
+
+@dataclass
+class _PersonGroup:
+    key: Tuple[str, ...]  # given name (or initials) first; empty for an ambiguous group
+    raw: str
+    parts: List[Fact]
+
+
+def _name_with_initials(text: str, pos: int, word: str) -> str:
+    # Initials can cross sentence splits. Keep the surname as anchor; report the full name.
+    if not _PERSON_PART.fullmatch(word):
+        return ""
+    surname = re.search(r"(?:ов|ев|ёв|ин|ын|ский|ская|енко)[ауы]?$", word)
+    m = re.search(r"(?<![\w-])(?:[А-ЯЁ]\.[ \t\u00a0\u202f]{0,4}){1,2}$(?!\n)", text[max(0, pos - 16):pos])
+    if m:
+        start = pos - len(m.group())
+        if m.group().count(".") == 2 or (surname and not _LETTER_LABEL.search(text[max(0, start - 24):start])):
+            return m.group() + word
+    if surname:
+        end = pos + len(word)
+        m = re.match(r"[ \t\u00a0\u202f]{1,4}[А-ЯЁ]\.[ \t\u00a0\u202f]{0,4}[А-ЯЁ]\.(?!\w|[ \t\u00a0\u202f]*[А-ЯЁ])",
+                     text[end:end + 20])
+        if m:
+            return word + m.group()
+    return ""
+
+
+def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
+    # Unknown capitalized groups compete for dates, not person IDs. Keep name roles distinct.
+    groups = []
+    for f in facts.of("name"):
+        if groups:
+            prev = groups[-1][-1]
+            if f.sent == prev.sent and text[prev.pos + len(prev.raw):f.pos].isspace():
+                groups[-1].append(f)
+                continue
+        groups.append([f])
+    people = []
+    for group in groups:
+        first, last = group[0], group[-1]
+        full = _name_with_initials(text, first.pos, first.raw) if len(group) == 1 else ""
+        raw = full or text[first.pos:last.pos + len(last.raw)]
+        key = tuple(_norm(n.raw.lower()) for n in group)
+        if full:
+            key = (_norm("".join(re.findall(r"[А-ЯЁ]\.", full)).lower()), key[0])
+        elif len(group) > 3 or not all(_PERSON_PART.fullmatch(n.raw) for n in group):
+            key = ()
+        elif len(group) == 2 and key[1] in FIRST_NAME_FORMS and re.fullmatch(r"[а-я]{3,}[ое]в(?:[ау]|ым|ой)?", key[0]):
+            # Derived surnames occur in FIRST_NAME_FORMS and can precede given names.
+            key = key[::-1]
+        elif (key[0] not in FIRST_NAME_FORMS or (len(group) > 1 and last.raw in FIRST_NAMES)
+              or (len(group) == 3 and not re.search(r"(?:ич|вна|ична)$", key[1]))):
+            key = ()
+        people.append(_PersonGroup(key, raw, group))
+    return people
+
+
+def _same_key(a, b) -> bool:
+    return len(a) == len(b) and ("." in a[0]) == ("." in b[0]) and all(_same_name_case_fleeting(x, y) for x, y in zip(a, b))
+
+
+def _changed_person(left, right):
+    a, b = [p for p in left if p.key], [p for p in right if p.key]
+    if len(a) > 1 or len(b) > 1:
+        a, b = ([p for p in a if not any(_same_key(p.key, q.key) for q in b)],
+                [q for q in b if not any(_same_key(p.key, q.key) for p in a)])
+    if len(a) != 1 or len(b) != 1:
+        return None
+    src, edit = a[0].key, b[0].key
+    if min(len(src), len(edit)) < 2:
+        return None
+    if len(src) != len(edit) or ("." in src[0]) != ("." in edit[0]):
+        return None if _same_name_case_fleeting(src[-1], edit[-1]) else (a[0], b[0])
+    if not all(_same_name_case_fleeting(x, y) for x, y in zip(src, edit)):
+        return a[0], b[0]
+    return None
+
+
+def _calendar_exchange(a, b, c, d):
+    return all((w == z and x == y) or (w == x and y == z) for w, x, y, z in zip(a, b, c, d))
+
+
+def _date_links(facts, people):
+    dates = [d for d in facts.of("date") if d.value[:1].isdecimal()]
+    if len(dates) < 2:
+        return
+    years = dict(facts.calendar_years.values())
+    by_sent, names = {}, {}
+    for d in sorted(dates, key=lambda f: f.pos):
+        by_sent.setdefault(d.sent, []).append(d)
+    for person in people:
+        names.setdefault(person.parts[0].sent, []).append(person)
+    for si, items in by_sent.items():
+        if si not in names:
+            continue
+        s0, sent = facts.starts[si], facts.sentences[si]
+        owners = names[si]
+        starts = [p.parts[0].pos - s0 for p in owners]
+        days = [d.pos - s0 for d in items]
+
+        def who(a, b):
+            i = bisect.bisect_left(starts, a)
+            return [{j} for j in range(i, min(i + 2, len(starts))) if starts[j] < b]
+
+        for a, b in list_clauses(sent, days, who):
+            i = bisect.bisect_left(days, a)
+            if i >= len(days) or days[i] >= b or (i + 1 < len(days) and days[i + 1] < b) or len(who(a, b)) != 1:
+                continue
+            owner = owners[bisect.bisect_left(starts, a)]
+            if not owner.key:
+                continue
+            # Dates or participants open items; a second or incidental name is not an assignment.
+            first = owner.parts[0]
+            head = first.pos - owner.raw.index(first.raw) - s0
+            prefix = sent[a:max(a, min(head, days[i]))].strip().lower()
+            if prefix not in ("", "а", "но", "и") and not all(_is_emoji(c) or c in "*•-\ufe0f\u200d" for c in prefix):
+                continue
+            d = items[i]
+            yield owner.key, (d.value, years.get(d.pos, "")), (owner.raw, d.raw)
+
+
+# Match a sole quoted legal name and explicit field on the same or next line; reject competing fields.
+_INN = re.compile(
+    r'^[ \t\u00a0\u202f]*((?:ООО|АО|ОАО|ПАО|ЗАО)[ \t\u00a0\u202f]+(?:«[^«»|\r\n]+»|"[^"|\r\n]+"))'
+    r'[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?'
+    r'([0-9]{10}(?:[0-9]{2})?)[ \t\u00a0\u202f]*[.;]?\r?$', re.M)
+
+
+def _tax_links(text):
+    for m in _INN.finditer(text):
+        owner, digits = m.groups()
+        key = " ".join(_norm(owner.lower()).split()).replace("«", '"').replace("»", '"')
+        yield ("inn", key), digits, (owner, digits)
+
+
+def _align_keys(lk, rk):
+    lo, ro = set(lk) - set(rk), set(rk) - set(lk)
+    m = {r: h[0] for r in ro for h in ([l for l in lo if _same_key(l, r)],) if len(h) == 1}
+    c = Counter(m.values())
+    return {r: l for r, l in m.items() if c[l] == 1}
+
+
+# START_CONTRACT: _binding_checks
+# PURPOSE: Report both sides of a reciprocal exchange once, not as lost facts.
+# INPUTS: Extracted dates and names, code-masked prose; never the nearest number.
+# OUTPUTS: Zero or one check per field type. Amount errors are independent.
+# SIDE_EFFECTS: none.
+# END_CONTRACT: _binding_checks
+def _binding_checks(fb, fa, before, after, people_b, people_a):
+    checks = []
+    for kind, label, left, right in (
+            ("date_binding", "дат", _date_links(fb, people_b), _date_links(fa, people_a)),
+            ("tax_binding", "ИНН", _tax_links(before), _tax_links(after))):
+        if kind == "date_binding":
+            left, right = list(left), list(right)
+            rm = _align_keys([k for k, _, _ in left], [k for k, _, _ in right])
+            if rm:
+                right = [(rm.get(k, k), v, r) for k, v, r in right]
+            original = {tuple(raw): value for _, value, raw in left}
+            edited = {tuple(raw): value for _, value, raw in right}
+        delta = list(_link_changes(left, right))
+        if kind == "tax_binding":
+            # Report disjoint reciprocal swaps together; chains or repeated donors are ambiguous.
+            mates = {row[1]: (row[2], row[5]) for row in delta}
+            if not delta or len(mates) != len(delta) or any(
+                    mates.get(row[2]) != (row[1], row[5]) for row in delta):
+                continue
+        else:
+            if len(delta) != 2:
+                continue
+            x, y = delta
+            if x[5] != y[5]:
+                continue
+            # Day/month and year can travel together, or one can stay with the owner.
+            if not _calendar_exchange(original[tuple(x[3])], edited[tuple(x[4])],
+                                      original[tuple(y[3])], edited[tuple(y[4])]):
+                continue
+        field = "ИНН " if kind == "tax_binding" else ""
+        parts = ["%s — %s%s → %s" % (src[0], field, src[1], edit[1]) for _, _, _, src, edit, _ in delta]
+        checks.append({"kind": kind, "what": "привязка " + label, "detail": "; ".join(parts)})
+    return checks
+# END_BLOCK_IDENTITY_LINKS
+
+
+def _align_hours(src: dict, dst: dict) -> None:
+    """Pair only surplus mentions. Move a comparison key, never infer a missing day part."""
+    def surplus(group, other, unit):
+        return min(len(group) - len(other),
+                   sum(f.unit == unit for f in group) - sum(f.unit == unit for f in other))
+
+    for h in range(1, 13):
+        key, alt = str(h), str((h + 12) % 24)
+        if key not in src or alt not in dst:
+            continue
+        count = min(surplus(src[key], dst.get(key, ()), "время?"),
+                    surplus(dst[alt], src.get(alt, ()), "время"))
+        if count <= 0:
+            continue
+        for f in src.pop(key):
+            if count and f.unit == "время?":
+                src.setdefault(alt, []).append(f)
+                count -= 1
+            else:
+                src.setdefault(key, []).append(f)
+
+
+def _one_change(old, new, key):
+    """Cancel equal occurrences first; do not connect two competing replacements by order."""
+    was, now = Counter(map(key, old)), Counter(map(key, new))
+    lost, added = was - now, now - was
+    if len(lost) == len(added) == 1:
+        return next(v for v in old if key(v) in lost), next(v for v in new if key(v) in added)
+    return None
+
+
+def _time_change(before: str, after: str, b: Fact, a: Fact) -> Dict:
+    def phrase(text, f):
+        left = text[max(0, f.pos - 48):f.pos]
+        cue = AT_HOUR_RX.search(left) or re.search(
+            r"\b(?:на|до|после|продл\w+|длил\w+|займ\w+|в\s+течение)[ \u00a0\u202f]+$", left, re.I)
+        return (cue.group() if cue else "") + f.raw
+
+    if "ч" in (b.unit, a.unit):
+        why = "проверь, не перепутаны ли время и длительность"
+    else:
+        why = ("в исходнике" if b.unit == "время?" else "в правке") + " не указана часть суток"
+    return {"kind": "unit", "what": "время",
+            "detail": "«%s» → «%s»: %s" % (phrase(before, b), phrase(after, a), why)}
+
+
+_DURATIONS = frozenset(("мс", "с", "мин", "ч", "дн", "нед", "мес", "год"))
+_TERM_RX = re.compile(rf"\b(за|через)[{SEP}]+$", re.I)
+_LIMIT_RX = re.compile(rf"\b(?:лимит|квота)[:—–{SEP}]+$", re.I)
+_OBJECT_RX = re.compile(rf"[{SEP}]+(?:[а-яё-]+(?:ых|их)[{SEP}]+)?[а-яё][а-яё-]+", re.I)
+_PERIOD = rf"(?:(?:в|за)[{SEP}]+(час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b"
+_PERIOD_BEFORE = re.compile(rf"\b{_PERIOD}$", re.I)
+_PERIOD_AFTER = re.compile(rf"[{SEP}]+{_PERIOD}(?=[{SEP}]*(?:$|[.,;:!?\r\n)]|(?:и|или|а|на|для|по|с|в)\b))", re.I)
+_PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "ежечасно": "час", "ежедневно": "день",
+                "еженедельно": "неделя", "ежемесячно": "месяц", "ежегодно": "год"}
+
+
+# START_CONTRACT: _term_groups
+# PURPOSE: Bind only adjacent qualifiers, never another limit's period in the same sentence.
+# INPUTS: text and its extracted facts, with positions in that text.
+# OUTPUTS: (qualifier type, value, optional object/unit) -> [(meaning, source fragment)].
+# SIDE_EFFECTS: none.
+# END_CONTRACT: _term_groups
+def _term_groups(text: str, facts: Facts) -> dict:
+    groups = {}
+    labelled = re.search(r"\b(?:лимит|квота)\b", text, re.I)
+    for f in facts.of("number"):
+        if f.unit == "время":
+            zone = ZONE_RX.match(text, f.pos + len(f.raw))
+            # Capitalized abbreviations already participate in name comparison.
+            if zone and zone.group(1) and zone.group(1)[0].isupper():
+                continue
+            name = (zone.group(1) or zone.group(2)).lower() if zone else ""
+            if name == "московскому":
+                name = "мск"
+            groups.setdefault(("часовой пояс", f.value), []).append((name, f.raw + (zone.group() if zone else "")))
+            continue
+        if not (f.unit in _DURATIONS or f.hedge or labelled):
+            continue
+        left = text[max(0, f.pos - 64):f.pos]
+        if f.unit in _DURATIONS:
+            prep = _TERM_RX.search(left)
+            if prep:
+                key = ("срок", f.value, f.unit)
+                groups.setdefault(key, []).append((prep.group(1).lower(), prep.group() + f.raw))
+        limit = HEDGE_BEFORE_RX.search(_norm(left.lower())) if hedge_direction(f.hedge) else _LIMIT_RX.search(left)
+        if not limit:
+            continue
+        end = f.pos + len(f.raw)
+        obj = f.unit
+        if not obj:
+            noun = _OBJECT_RX.match(text, end)
+            if not noun:
+                continue
+            obj, end = _norm(noun.group().strip().lower()), noun.end()
+        # «в день открытия» describes a date, not a daily rate.
+        period = _PERIOD_AFTER.match(text, end) or _PERIOD_BEFORE.search(left[:limit.start()].rstrip())
+        if period:
+            name = (period.group(1) or period.group(2)).lower()
+            name = _PERIOD_SAME.get(name, name)
+            key = ("период лимита", f.value, obj)
+            groups.setdefault(key, []).append((name, text[f.pos:end]))
+    return groups
+
+
+def _term_changes(before: str, after: str, fb: Facts, fa: Facts) -> List[Dict]:
+    old = _term_groups(before, fb)
+    if not old:
+        return []
+    new, out = _term_groups(after, fa), []
+    for key, group in old.items():
+        pair = _one_change(group, new[key], lambda x: x[0]) if key in new else None
+        if pair:
+            (was, b), (now, a) = pair
+            if key[0] == "срок":
+                detail = "«%s» → «%s»: проверь, не изменился ли срок" % (b, a)
+            elif key[0] == "часовой пояс":
+                detail = "«%s» → «%s»: проверь часовой пояс" % (b, a)
+            else:
+                detail = "«%s»: %s → %s" % (b, was, now)
+            out.append({"kind": "hedge", "what": key[0], "detail": detail})
+    return out
+
+
+def _hedge_detail(hedge: str, old: List[Fact], new: List[Fact]) -> str:
+    if len(old) == len(new) == 1:
+        a = new[0]
+        cls = hedge_class(a.hedge)
+        if {hedge_class(hedge), cls} in ({"≥", ">"}, {"≤", "<"}):
+            change = "включена" if cls in ("≥", "≤") else "исключена"
+            return "«%s %s» → «%s %s»: граница теперь %s" % (hedge, old[0].raw, a.hedge, a.raw, change)
+    return "«%s» перед %s не найдено" % (hedge, old[0].raw)
+
+
 # START_CONTRACT: compare
 # PURPOSE: Find lost, invented, re-bound or inverted facts between two versions.
+#          Flag uncertain service boundaries and punctuation shifts in uniquely paired direct speech.
 # INPUTS: before, after (str).
 # OUTPUTS: {"errors": [ {kind, what, detail} ], "checks": [...], "service": [...], "counts": {...}}.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: compare
 def compare(before: str, after: str) -> Dict:
+    paired_years = []
+    report = _compare_calendar_scoped(before, after, paired_years)
+    if paired_years and paired_years[0]:
+        report["counts"]["number"] += paired_years[0]
+    return report
+
+
+def _dated_stage_markers(before, fb, after, fa, skip=()):
+    """Identify redundant position labels, not arbitrary ordinal-valued facts."""
+    empty = (set(), set(), [])
+    if "этап" not in before.lower() or not any(f.unit == "номер" for f in fb.of("number")):
+        return empty
+
+    def timeline(text, facts, spans=()):
+        years, amounts, marks = [], [], []
+        for f in sorted(facts.of("number"), key=lambda x: x.pos):
+            if spans and not f.unit and any(a <= f.pos < b for a, b in spans):
+                continue
+            if f.unit == "номер":
+                marks.append(f)
+            elif (f.unit == "год" and re.fullmatch(r"[1-9][0-9]{3}", f.value)
+                  and re.fullmatch(r"[0-9]{4}\s+год(?:у|а)?", f.raw, re.I)):
+                if years and (f.value <= years[-1].value or f.sent <= years[-1].sent):
+                    return None
+                years.append(f)
+                amounts.append(Counter())
+            elif not years:
+                return None
+            else:
+                amounts[-1][(f.value, f.unit, f.hedge)] += 1
+
+        # Exclude postposed numbers, cross-references and unattached ordinals.
+        scan = _mask_spans(text, spans) if spans else text
+        if len(years) < 3 or len(re.findall(
+                r"(?<![а-яё])этап(?:а|у|е|ом|ы|ов|ам|ами|ах)?(?![а-яё])", scan, re.I)) != len(marks):
+            return None
+        at = {y.sent: i for i, y in enumerate(years)}
+        slots = [None] * len(years)
+        for f in marks:
+            i = at.get(f.sent)
+            if i is None or slots[i] is not None or f.hedge:
+                return None
+            y, end = years[i], f.pos + len(f.raw)
+            prefix = text[facts.starts[f.sent]:f.pos].strip().lower()
+            noun = f.raw.lower().split()[-1]
+            if ((prefix, noun) not in (("на", "этапе"), ("", "этап")) or end > y.pos
+                    or not re.fullmatch(r"[\s,(:—–-]*(?:в\s+)?", text[end:y.pos], re.I)):
+                return None
+            slots[i] = f
+        return [y.value for y in years], amounts, slots
+
+    left, right = timeline(before, fb, skip), timeline(after, fa)
+    if not left or not right or left[:2] != right[:2]:
+        return empty
+    years, _, src = left
+    dst = right[2]
+
+    def consecutive(slots):
+        return all(f is not None and f.value == str(i) for i, f in enumerate(slots, 1))
+
+    # Require one complete sequence; fill gaps only with two source labels.
+    if not consecutive(src) and not (consecutive(dst) and sum(f is not None for f in src) >= 2):
+        return empty
+    changed = [
+        {"kind": "changed", "what": "номер этапа",
+         "detail": "%s: %s → %s" % (year, old.raw, new.raw)}
+        for year, old, new in zip(years, src, dst)
+        if old is not None and new is not None and old.value != new.value
+    ]
+    if changed:
+        return set(), set(), changed
+    # Numeric IDs are never optional.
+    omitted = {old.pos for old, new in zip(src, dst)
+               if old is not None and new is None and not old.raw[0].isdecimal()}
+    supplied = {new.pos for old, new in zip(src, dst)
+                if new is not None and old is None and not new.raw[0].isdecimal()}
+    return omitted, supplied, []
+
+
+def _separate_common_years(fb, fa, before, after):
+    # Reserve year spans, not equal-valued prices.
+    if min(len(fb.calendar_years), len(fa.calendar_years)) < 2:
+        return 0
+    # Defer to calendar checks only for unambiguous owners.
+    bound = []
+    for group, text in ((fb, before), (fa, after)):
+        rows = list(_date_links(group, _person_groups(group, text)))
+        by_owner = {owner: value for owner, value, _ in rows if value[1]}
+        if len(rows) != len(by_owner) or len(by_owner) != len(group.calendar_years):
+            return 0
+        bound.append(by_owner)
+    a, b = bound
+    rm = _align_keys(a, b)
+    if rm:
+        b = {rm.get(k, k): v for k, v in b.items()}
+    if set(a) != set(b):
+        return 0
+    changed = [k for k in a if a[k] != b[k]]
+    if changed:
+        if len(changed) != 2:
+            return 0
+        k, j = changed
+        if not _calendar_exchange(a[k], b[k], a[j], b[j]):
+            return 0
+    paired = Counter(y for _, y in fb.calendar_years.values()) & Counter(y for _, y in fa.calendar_years.values())
+    if not paired:
+        return 0
+    for group in (fb, fa):
+        remaining, kept = paired.copy(), []
+        for f in group.items:
+            if (f.kind == "number" and f.pos in group.calendar_years
+                    and group.calendar_years[f.pos][1] == f.value and remaining[f.value]):
+                remaining[f.value] -= 1
+            else:
+                kept.append(f)
+        group.items = kept
+    return sum(paired.values())
+
+
+def _compare_calendar_scoped(before: str, after: str, paired_years: list) -> Dict:
     before_st = _strip_tracking(before, keep_stress=True)
     after_st = _strip_tracking(after, keep_stress=True)
     before = _strip_prose_stress(before_st)
@@ -2911,12 +3808,54 @@ def compare(before: str, after: str) -> Dict:
     prose_before = _mask_code_fences(before)
     prose_after = _mask_code_fences(after)
     fb, fa = extract(before, stripped=True), extract(after, edited=True, stripped=True)
+    paired_years.append(_separate_common_years(fb, fa, before, after))
+    _pair_short_dates(fb, fa)
+    _pair_short_dates(fa, fb)
     errors: List[Dict] = []
     service: List[Dict] = []
     checks: List[Dict] = _pair_dot_decimals(fb, fa) + _pair_dot_decimals(fa, fb)
 
     # START_BLOCK_SERVICE
-    service_spans, tail_spans = _service_regions(before, _norm(after.lower()))
+    service_spans, tail_spans, offers = _service_regions(before, _norm(after.lower()))
+
+    def is_counter(text: str, f: Fact) -> bool:
+        return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
+
+    # Do not hide author facts in an offer. A service count or format describes the edit.
+    suspect = {a for a, b, _ in offers if any(
+        a <= f.pos < b and f.kind != "subject" and not is_counter(before, f) and not (
+            f.kind == "name" and re.search(r"(?i)\bв формате\s+(?:\w+\s+)?$", before[a:f.pos])) for f in fb.items)}
+    if suspect:
+        service_spans = [sp for sp in service_spans if sp[0] not in suspect]
+        offers = [sp for sp in offers if sp[0] not in suspect]
+    if service_spans:
+        eligible = [f for f in fb.items if (f.kind == "number" and not f.unit) or f.kind == "name" or (f.kind == "quote" and not f.speech)]
+        held = sum(1 for f in eligible if any(a <= f.pos < b for a, b in service_spans))
+        if sum(b - a for a, b in service_spans) > 0.4 * len(before) and held > 0.4 * len(fb.items):
+            service_spans, tail_spans, offers = [], [], []
+    # Remove footer counts before grouping: 120 words cannot account for a price of 120.
+    if service_spans:
+        # Subtract surviving counts, including those in the body.
+        missing_counters = Counter(f.value for f in fb.of("number") if is_counter(before, f))
+        missing_counters.subtract(f.value for f in fa.of("number") if is_counter(after, f))
+        body = []
+        for f in fb.items:
+            if is_counter(before, f) and missing_counters[f.value] > 0 and any(a <= f.pos < b for a, b in service_spans):
+                service.append({"kind": "lost", "what": "число", "detail": f.raw})
+                missing_counters[f.value] -= 1
+            else:
+                body.append(f)
+        fb.items = body
+    omitted, supplied, changed = _dated_stage_markers(before, fb, after, fa, service_spans)
+    errors.extend(changed)
+    if omitted:
+        fb.items = [f for f in fb.items if not (f.unit == "номер" and f.pos in omitted)]
+        checks.append({"kind": "fewer", "what": "нумерация этапов",
+                       "detail": "Сквозные номера этапов сняты; годы и числа по годам совпадают. Проверьте, не нужны ли исходные номера как ссылки."})
+    if supplied:
+        fa.items = [f for f in fa.items if not (f.unit == "номер" and f.pos in supplied)]
+        checks.append({"kind": "changed", "what": "нумерация этапов",
+                       "detail": "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."})
     service_groups, service_items, svc_exact, svc_spelt = {}, {}, {}, {}
 
     def _svc_name_key(word: str) -> str:
@@ -2960,15 +3899,17 @@ def compare(before: str, after: str) -> Dict:
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    if service_spans:
-        eligible = [f for f in fb.items if (f.kind == "number" and not f.unit) or f.kind == "name" or (f.kind == "quote" and not f.speech)]
-        held = sum(1 for f in eligible if any(a <= f.pos < b for a, b in service_spans))
-        if sum(b - a for a, b in service_spans) > 0.4 * len(before) and held > 0.4 * len(fb.items):
-            service_spans, tail_spans = [], []
-            service_groups.clear()
+    # A variant tally after an offer has uncertain ownership.
+    uncertain = {}
+    for _, end, _ in offers:
+        tally = SERVICE_TALLY_RX.match(before, end)
+        if tally:
+            uncertain[tally.start(2 if tally.group(2) else 3)] = tally.group(1)
     # END_BLOCK_SERVICE
 
     # START_BLOCK_NUMBERS_DIFF
+    checks.extend(_term_changes(before, after, fb, fa))
+
     def bag(facts: Facts, kind: str) -> Dict[str, List[Fact]]:
         d: Dict[str, List[Fact]] = {}
         for f in facts.of(kind):
@@ -2976,8 +3917,7 @@ def compare(before: str, after: str) -> Dict:
         return d
 
     def unit_of(f: Fact) -> str:
-        # "16:00" and "16 часов" are the same hour.
-        return "ч" if f.unit == "время" else f.unit
+        return "время" if f.unit == "время?" else f.unit
 
     def _units_match(u1: str, u2: str) -> bool:
         return u1 == u2 or (u1 == "¥" and u2 in ("JPY", "CNY")) or (u2 == "¥" and u1 in ("JPY", "CNY"))
@@ -2993,14 +3933,27 @@ def compare(before: str, after: str) -> Dict:
                 return f
         return None
 
-    # "одну минуту" ↔ "1 минуту": the word "один" alone is not extracted (see ONE_FORMS).
+    # Allow digit 1 to match an unextracted form of «один».
     one_rx = r"(?<![а-яё])(?:%s)(?![а-яё])" % "|".join(ONE_FORMS)
     one_in = {"before": bool(re.search(one_rx, _norm(before.lower()))),
               "after": bool(re.search(one_rx, _norm(after.lower())))}
     for kind, label in (("number", "число"), ("date", "дата")):
         bb, ba = bag(fb, kind), bag(fa, kind)
+        if kind == "number":
+            _align_hours(bb, ba)
+            _align_hours(ba, bb)
         for value, items in bb.items():
             missing = len(items) - len(ba.get(value, []))
+            if missing > 0 and kind == "number" and uncertain:
+                # Only blame the tally if every other value/unit survives.
+                possible = [f for f in items if not f.unit and f.pos in uncertain]
+                if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
+                        f.unit for f in ba.get(value, [])):
+                    for f in possible:
+                        checks.append({"kind": "service_boundary", "what": label,
+                                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s"
+                                       % (uncertain[f.pos], f.raw)})
+                    continue
             if missing > 0 and value not in ba:
                 if value == "1" and one_in["after"]:
                     continue
@@ -3009,7 +3962,7 @@ def compare(before: str, after: str) -> Dict:
                     continue
                 errors.append({"kind": "lost", "what": label, "detail": items[0].raw})
             elif missing > 0:
-                # A mention with its own unit that is gone: the fact is lost, not just rarer.
+                # A missing unit can mean a lost fact, not just fewer mentions.
                 gone = lost_unit(items, ba[value]) if kind == "number" else None
                 if gone is not None:
                     errors.append({"kind": "lost", "what": label, "detail": gone.raw})
@@ -3019,21 +3972,34 @@ def compare(before: str, after: str) -> Dict:
         for value, items in ba.items():
             if value not in bb and not (value == "1" and one_in["before"]):
                 errors.append({"kind": "added", "what": label, "detail": items[0].raw})
-        # units and hedges for the values present in both
         for value, items in bb.items():
             if value not in ba:
                 continue
             if kind == "number":
                 units_b = {unit_of(f) for f in items if f.unit}
                 units_a = {unit_of(f) for f in ba[value] if f.unit}
-                if units_b and units_a and not any(_units_match(ub, ua) for ub in units_b for ua in units_a):
+                money = ("₽", "$", "€", "£", "¥", "JPY", "CNY")
+                repeated_money = (len(items) == len(ba[value]) > 1 and all(f.unit in money for f in items)
+                                  and all(f.unit in money for f in ba[value]))
+                changed = None
+                if repeated_money or (units_b | units_a) & {"время", "¥", "JPY", "CNY"}:
+                    changed = _one_change(items, ba[value], lambda f: f.unit)
+                if changed and all(unit_of(f) in ("время", "ч") for f in changed):
+                    checks.append(_time_change(before, after, *changed))
+                elif changed and (repeated_money or all(f.unit in ("¥", "JPY", "CNY") for f in changed)):
+                    b, a = changed
+                    if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
+                        checks.append({"kind": "unit", "what": "валюта",
+                                       "detail": "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)})
+                    else:
+                        errors.append({"kind": "unit", "what": "единица", "detail": "%s → %s" % (b.raw, a.raw)})
+                elif units_b and units_a and not any(_units_match(ub, ua) for ub in units_b for ua in units_a):
                     errors.append({"kind": "unit", "what": "единица",
                                    "detail": "%s → %s" % (items[0].raw, ba[value][0].raw)})
                 elif units_b and not units_a:
                     checks.append({"kind": "unit", "what": "единица",
                                    "detail": "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)})
-            # Count every hedge class mention by mention, including singletons («после», «до», «от»).
-            # A dropped number mention took its hedge along (suppressed when need - have <= gone and have > 0).
+            # Count hedge mentions by class; allow for a dropped number taking its hedge with it.
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
             gone = max(0, len(items) - len(ba[value]))
@@ -3043,12 +4009,11 @@ def compare(before: str, after: str) -> Dict:
                 have = sum(n for h, n in now.items() if hedge_class(h) == cls)
                 if have < need and not (have and need - have <= gone):
                     lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
-            for h in sorted(lost):
+            # A dash encodes bounds without hedge words.
+            for h in sorted(lost.difference(_RANGE_BOUNDS)):
                 checks.append({"kind": "hedge", "what": "оговорка",
-                               "detail": "«%s» перед %s не найдено" % (h, items[0].raw)})
-            # A hedge turned the other way ("не менее 5" → "не более 5") changes the meaning. A
-            # source that bounds the value both ways («до 30 ноября» … «После 30 ноября») has no
-            # single way to turn: an edit that keeps one of them dropped the other (the check above).
+                               "detail": _hedge_detail(h, items, ba[value])})
+            # With both bounds in the source, losing one is a loss above, not a reversal.
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):
@@ -3058,7 +4023,7 @@ def compare(before: str, after: str) -> Dict:
                 dst = next(f for f in ba[value] if hedge_direction(f.hedge) == HEDGE_OPPOSITE[d])
                 errors.append({"kind": "inverted", "what": "оговорка",
                                "detail": "«%s %s» → «%s %s»" % (src.hedge, src.raw, dst.hedge, dst.raw)})
-    # Reversed ordered ratio («3:4» → «4:3», «7:2» → «2:7»): numbers survive, order flipped.
+    # Both numbers survive a ratio reversal, e.g. 3:4 → 4:3.
     ratios_b = {f.value for f in fb.of("ratio")}
     ratios_a = {f.value for f in fa.of("ratio")}
     seen_r = set()
@@ -3070,10 +4035,12 @@ def compare(before: str, after: str) -> Dict:
         rev = "%s:%s" % (b_r, a_r)
         if f.value not in ratios_a and rev in ratios_a and rev not in ratios_b:
             errors.append({"kind": "lost", "what": "число", "detail": f.raw})
+            target = next(r for r in fa.of("ratio") if r.value == rev)
+            errors.append({"kind": "added", "what": "число", "detail": target.raw})
     # END_BLOCK_NUMBERS_DIFF
 
     # START_BLOCK_MONTHS_DIFF
-    # A month without a day must survive as a month, alone or inside a full date.
+    # A full date may preserve a standalone month.
     def months(facts: Facts, skip_service: bool = False) -> set:
         return {f.value for f in facts.of("month") if not (skip_service and in_service("month", f))} | {
             str(int(f.value[3:])) for f in facts.of("date")
@@ -3126,7 +4093,15 @@ def compare(before: str, after: str) -> Dict:
             seen_by_key.setdefault(bk, []).append(fn)
         return False
 
-    after_words = re.findall(r"[\w-]+", after)
+    people_b = _person_groups(fb, prose_before) if prose_before != prose_after else []
+    people_a = _person_groups(fa, prose_after) if prose_before != prose_after else []
+    changed_b, changed_a = set(), set()
+    change = _changed_person(people_b, people_a)
+    if change and not any(in_service("name", f) for f in change[0].parts):
+        src, edit = change
+        changed_b, changed_a = {f.pos for f in src.parts}, {f.pos for f in edit.parts}
+        errors.append({"kind": "changed", "what": "имя", "detail": "«%s» → «%s»" % (src.raw, edit.raw)})
+    after_words = re.findall(r"\w+(?:-\w+)*", after)
     after_exact, after_by2 = _build_name_lookup(after_words)
     after_init_ngrams: Optional[set] = None
     seen_exact_n: set = set()
@@ -3135,9 +4110,9 @@ def compare(before: str, after: str) -> Dict:
         fn = _norm(f.value.lower())
         if _mark_seen_name(seen_exact_n, seen_names, fn):
             continue
-        if _has_name_match(f.value, fn, after_exact, after_by2):
+        if f.pos in changed_b or _has_name_match(f.value, fn, after_exact, after_by2):
             continue
-        # An acronym spelled out is kept: «УК» → «управляющую компанию».
+        # Accept an acronym expanded in the edit.
         if f.value.isupper() and 2 <= len(f.value) <= 4:
             if after_init_ngrams is None:
                 init_chars = [w[0].lower() for w in after_words if w]
@@ -3148,8 +4123,9 @@ def compare(before: str, after: str) -> Dict:
         if in_service("name", f):
             service.append({"kind": "lost", "what": "имя или название", "detail": f.raw})
             continue
-        errors.append({"kind": "lost", "what": "имя или название", "detail": f.raw})
-    before_words = re.findall(r"[\w-]+", before)
+        errors.append({"kind": "lost", "what": "имя или название",
+                       "detail": _name_with_initials(prose_before, f.pos, f.raw) or f.raw})
+    before_words = re.findall(r"\w+(?:-\w+)*", before)
     before_exact, before_by2 = _build_name_lookup(before_words)
     seen_exact_n = set()
     seen_names = {}
@@ -3157,7 +4133,7 @@ def compare(before: str, after: str) -> Dict:
         fn = _norm(f.value.lower())
         if _mark_seen_name(seen_exact_n, seen_names, fn):
             continue
-        if not _has_name_match(f.value, fn, before_exact, before_by2):
+        if f.pos not in changed_a and not _has_name_match(f.value, fn, before_exact, before_by2):
             checks.append({"kind": "added", "what": "имя или название", "detail": f.raw})
     for kind, label in (("url", "ссылка"), ("email", "почта"), ("phone", "телефон")):
         vb = {f.value for f in fb.of(kind)}
@@ -3169,7 +4145,7 @@ def compare(before: str, after: str) -> Dict:
     # END_BLOCK_NAMES_DIFF
 
     # START_BLOCK_QUOTES_DIFF
-    words = lambda s: re.findall(r"[\w\u0301-]+", s)
+    words = lambda s: re.findall(r"[\w\u0301]+(?:-[\w\u0301]+)*", s)
     _qkey = lambda w: _norm(w.replace("\u0301", "").lower())[:3]
 
     def _stress_pos(w: str) -> List[int]:
@@ -3192,27 +4168,41 @@ def compare(before: str, after: str) -> Dict:
             idx_map.setdefault(_qkey(w_i), []).append(pos_i)
         return idx_map
 
+    def _anchor(needle, index):
+        # Anchor on the rarest three-letter prefix; even stem matches share it.
+        offset, hits = 0, index.get(_qkey(needle[0]), ())
+        for j in range(1, len(needle)):
+            if not hits:
+                break
+            other = index.get(_qkey(needle[j]), ())
+            if len(other) < len(hits):
+                offset, hits = j, other
+        return offset, hits
+
     def contains_indexed(seq: List[str], seq_idx: Dict[str, List[int]], needle: List[str], exact: bool = False) -> bool:
         n = len(needle)
         if not n or len(seq) < n:
             return False
         limit = len(seq) - n
-        return any(i <= limit and all(_same_qword(seq[i + j], needle[j], exact) for j in range(n))
-                   for i in seq_idx.get(_qkey(needle[0]), ()))
+        k, hits = _anchor(needle, seq_idx)
+        return any(0 <= i - k <= limit and all(_same_qword(seq[i - k + j], needle[j], exact) for j in range(n)) for i in hits)
 
+    source_quotes, edited_quotes = fb.of("quote"), fa.of("quote")
+    long_speech = any(f.speech and len(f.raw) > 80 for f in source_quotes)
     both_stressed = "\u0301" in before_st and "\u0301" in after_st
-    if both_stressed:
+    if both_stressed or long_speech:
         def _mask_quote_st(s: str) -> str:
             p = _mask_code_fences(s)
             return _mask_spans(p, [(m.start(), m.end()) for m in HTML_ANY_TAG_RX.finditer(p)]) if "<" in p else p
         st_b_map = {}
-        for m in QUOTE_RX.finditer(_mask_quote_st(before_st)):
-            q_st = next(g for g in m.groups() if g).strip()
-            st_b_map.setdefault(CYR_STRESS_RX.sub("", q_st).lower(), []).append(q_st)
-        quotes_a = [words(next(g for g in m.groups() if g).strip()) for m in QUOTE_RX.finditer(_mask_quote_st(after_st))]
-        after_q_words = words(after_st)
+        if both_stressed:
+            for _, q_st, _ in _quotes(_mask_quote_st(before_st)):
+                st_b_map.setdefault(CYR_STRESS_RX.sub("", q_st).lower(), []).append(q_st)
+        target = _mask_quote_st(after_st if both_stressed else after)
+        quotes_a = [words(q) for _, q, _ in _quotes(target, matching=long_speech)]
+        after_q_words = words(after_st) if both_stressed else after_words
     else:
-        st_b_map, quotes_a, after_q_words = {}, [words(f.raw) for f in fa.of("quote")], after_words
+        st_b_map, quotes_a, after_q_words = {}, [words(f.raw) for f in edited_quotes], after_words
     quotes_a_exact = set() if both_stressed else {tuple(_norm(x.lower()) for x in q) for q in quotes_a}
     quotes_a_idx = {}
     for qi, q in enumerate(quotes_a):
@@ -3222,11 +4212,32 @@ def compare(before: str, after: str) -> Dict:
 
     def in_quotes_a(needle: List[str], exact: bool) -> bool:
         n = len(needle)
-        return any(pi <= len(quotes_a[qi]) - n and all(_same_qword(quotes_a[qi][pi + j], needle[j], exact) for j in range(n))
-                   for qi, pi in quotes_a_idx.get(_qkey(needle[0]), ()))
+        k, hits = _anchor(needle, quotes_a_idx)
+        return any(0 <= pi - k <= len(quotes_a[qi]) - n and
+                   all(_same_qword(quotes_a[qi][pi - k + j], needle[j], exact) for j in range(n)) for qi, pi in hits)
 
+    def _excerpts(src: str, dst: str) -> Tuple[str, str]:
+        # Trim shared context only; keep two words per side.
+        x, y = _fold_spaces(src).split(" "), _fold_spaces(dst).split(" ")
+        left = right = 0
+        n = min(len(x), len(y))
+        while left < n and x[left] == y[left]:
+            left += 1
+        while right < n - left and x[-1 - right] == y[-1 - right]:
+            right += 1
+        left, right = max(0, left - 2), max(0, right - 2)
+        start = sum(len(w) + 1 for w in x[:left])
+        tail = sum(len(w) + 1 for w in x[len(x) - right:])
+
+        def clip(text):
+            return ("… " if left else "") + text[start:len(text) - tail] + (" …" if right else "")
+        return clip(src), clip(dst)
+
+    # Repeated words cannot identify a unique speaker, even across quote types.
+    speech_b, speech_a = {}, {}
+    added_excerpt = None
     seen, st_b_idx = set(), {}
-    for f in fb.of("quote"):
+    for f in source_quotes:
         k_q = CYR_STRESS_RX.sub("", f.value)
         if k_q in st_b_map:
             occ_i = st_b_idx.get(k_q, 0)
@@ -3236,31 +4247,51 @@ def compare(before: str, after: str) -> Dict:
             raw_q = f.raw
         w = words(raw_q)
         key = tuple(_norm(x.lower()) for x in w)
+        plain = tuple(_norm(x.lower()) for x in words(f.raw)) if both_stressed else key
+        unique = plain not in speech_b
+        speech_b[plain] = None
         skey = (key, f.speech)
         if not w or skey in seen:
             continue
         seen.add(skey)
         if key in quotes_a_exact or in_quotes_a(w, f.speech):
+            if unique and f.speech:
+                speech_b[plain] = f.raw
             continue
         if contains_indexed(after_q_words, after_q_idx, w, f.speech):
             checks.append({"kind": "unquoted", "what": "цитата", "detail": "«%s» без кавычек" % raw_q})
         elif not f.speech and in_service("quote", f):
             service.append({"kind": "lost", "what": "цитата", "detail": raw_q})
         else:
+            if (f.speech and len(raw_q) > (80 if before[f.pos] == '"' else 500)
+                    and len(source_quotes) == len(edited_quotes) == 1 and edited_quotes[0].speech):
+                raw_q, added_excerpt = _excerpts(raw_q, edited_quotes[0].raw)
             (errors if f.speech else checks).append({"kind": "lost", "what": "цитата", "detail": "«%s»" % raw_q})
     seen = set()
-    for f in fa.of("quote"):
+    for f in edited_quotes:
         w = words(f.raw)
         key = tuple(_norm(x.lower()) for x in w)
+        if speech_b.get(key):
+            speech_a[key] = f.raw if f.speech and key not in speech_a else None
         if not w or key in seen:
             continue
         seen.add(key)
         if not contains_indexed(before_words, before_q_idx, w):
-            checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % f.raw})
+            checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
+
+    def punctuation(s: str) -> List[str]:
+        # Keep empty gaps so comma position counts.
+        return re.findall(r"[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])", _quote_scan(s))
+
+    for key, dst in speech_a.items():
+        src = speech_b[key]
+        if dst and src != dst and punctuation(src) != punctuation(dst):
+            checks.append({"kind": "punctuation", "what": "цитата",
+                           "detail": "изменилась пунктуация в прямой речи: «%s» → «%s»" % (src, dst)})
     # END_BLOCK_QUOTES_DIFF
 
     # START_BLOCK_CODE_DIFF
-    # Code of the original must stay as is; code only found without its backticks is a check.
+    # Original code must survive. Missing backticks alone merit a check.
     code_a = {f.value for f in fa.of("code")}
     flat_a = " ".join(after.split())
     for f in fb.of("code"):
@@ -3282,8 +4313,8 @@ def compare(before: str, after: str) -> Dict:
     # END_BLOCK_CODE_DIFF
 
     # START_BLOCK_NEGATIONS_DIFF
-    after_norm = _norm(after.lower())
-    before_norm = _norm(before.lower())
+    after_norm = _norm(prose_after.lower())
+    before_norm = _norm(prose_before.lower())
     idx_a, idx_b = _TextIndex(after_norm), _TextIndex(before_norm)
     gone_cache: Dict[str, bool] = {}
     can_more_opt: Optional[bool] = None
@@ -3299,8 +4330,7 @@ def compare(before: str, after: str) -> Dict:
                     can = r"(?<![а-яё])можно(?![а-яё])"
                     can_more_opt = len(re.findall(can, after_norm)) > len(re.findall(can, before_norm))
                 if can_more_opt:
-                    # «нельзя без сливок» → «без сливок не готовим, можно взять молоко»: the ban stayed
-                    # as another negation, so it is only a check.
+                    # A ban restated with another negation warrants a check, not an error.
                     item = {"kind": "inverted", "what": "отрицание", "detail": "«нельзя» пропало, а «можно» появилось"}
                     (errors if len(fa.of("negation")) < len(fb.of("negation")) else checks).append(item)
                     continue
@@ -3320,23 +4350,20 @@ def compare(before: str, after: str) -> Dict:
                 if f.unit == "polar_li":
                     ok_li = polar_li_ok.get(word)
                     if ok_li is None:
-                        ok_li = all(
-                            re.search(r"(?<![а-яё])ли(?![а-яё])", after_norm[idx_a.sentence(a, b)[0]:idx_a.sentence(a, b)[1]])
-                            for a, b in hits
-                        )
+                        ok_li = idx_a.all_questions(hits)
                         polar_li_ok[word] = ok_li
                     if ok_li:
                         continue
                 item = {"kind": "inverted", "what": "отрицание",
                         "detail": "«%s» в правке стоит без отрицания" % f.raw}
-                # «Вместо того чтобы купить» is the same refusal in other words: a check.
+                # «Вместо того чтобы» can preserve the refusal.
                 (checks if f.unit == "contrast" or idx_a.all_instead(word) else errors).append(item)
         else:
-            # «без больших порций» → «порции небольшими»: the negation joined the word as the prefix «не-».
+            # Negation may survive as a prefix («небольшими»).
             if idx_a.ne_prefix_count(word) <= idx_b.ne_prefix_count(word):
                 checks.append({"kind": "negation", "what": "отрицание",
                                "detail": "«%s» не найдено, проверь, что смысл сохранён" % f.raw})
-    # The other way round: "Мы храним данные" → "Мы не храним данные".
+    # Check for newly introduced negation.
     seen = set()
     for f in fa.of("negation"):
         word = f.value
@@ -3346,18 +4373,39 @@ def compare(before: str, after: str) -> Dict:
         seen.add(word)
         src_hits = idx_b.occurrences(word)
         if src_hits and idx_b.none_negated(word) and idx_a.all_negated(word):
-            # A check: over the old eval outputs the word was mostly used in another sense
-            # ("может" in the original, "не можете" in the edit).
+            if f.unit == "polar_li" and idx_b.all_questions(src_hits):
+                continue
+            # Flag for review: the negated word may have a different sense.
             checks.append({"kind": "inverted", "what": "отрицание",
                            "detail": "«%s» в правке стоит с отрицанием" % f.raw})
     # END_BLOCK_NEGATIONS_DIFF
 
     # START_BLOCK_MODALITY_DIFF
-    prose_before_norm = before_norm if prose_before == before else _norm(prose_before.lower())
-    prose_after_norm = after_norm if prose_after == after else _norm(prose_after.lower())
+    # Exclude the editing offer’s «могу» from action matching.
+    modal_before = _mask_spans(prose_before, sorted((a, lead) for a, _, lead in offers))
+    prose_before_norm = _fold_spaces(before_norm if modal_before == before else _norm(modal_before.lower()))
+    prose_after_norm = _fold_spaces(after_norm if prose_after == after else _norm(prose_after.lower()))
+    local, used_b, used_a = _local_checks(modal_before, prose_after, fb, fa)
+    checks.extend(local)
     for label, rx in MODALITY:
         pat = r"(?<![а-яё])(?:%s)(?![а-яё])" % rx
-        nb, na = len(re.findall(pat, prose_before_norm)), len(re.findall(pat, prose_after_norm))
+        cues_b, cues_a = re.findall(pat, prose_before_norm), re.findall(pat, prose_after_norm)
+        nb, na = len(cues_b), len(cues_a)
+        # Counts here cover residuals only.
+        if nb == na or nb - used_b[label] == na - used_a[label]:
+            continue
+        if label == "только" and (
+                nb - used_b[label] - _additive_pairs(prose_before_norm, prose_after_norm)
+                == na - used_a[label] - _additive_pairs(prose_after_norm, prose_before_norm)):
+            continue
+        if label == "если" and nb == 1 and not na:
+            condition = re.search(pat + r"[^,;.!?\n]{1,160}", _fold_spaces(modal_before), re.I)
+            if condition:
+                raw = modal_before[condition.start():condition.end()].strip()
+                checks.append({"kind": "modality", "what": "условие", "detail": "не найдено «%s»" % raw})
+                continue
+        if label in ("может", "только") and len(set(cues_b + cues_a)) == 1:
+            label = (cues_b or cues_a)[0]
         if nb > na:
             checks.append({"kind": "modality", "what": "уверенность и охват",
                            "detail": "«%s» встречается реже (%d → %d): не стало ли утверждение сильнее?" % (label, nb, na)})
@@ -3372,9 +4420,7 @@ def compare(before: str, after: str) -> Dict:
     # END_BLOCK_MODALITY_DIFF
 
     # START_BLOCK_MARKUP_DIFF
-    # HTML in the original is part of the text: structural tags must survive the edit; lost
-    # emphasis tags only need a look (decorative bold may be removed on purpose).
-    # The name ends at a space, "/" or ">": autolinks <https://…> and <a@b.ru> are not tags.
+    # Require structural tags; lost emphasis is advisory. Autolinks are not tags.
     emphasis = {"b", "strong", "i", "em", "mark", "u"}
     tags_b = Counter(t.lower() for t in HTML_TAG_RX.findall(prose_before))
     if sum(tags_b.values()) >= 2:
@@ -3478,8 +4524,7 @@ def compare(before: str, after: str) -> Dict:
     mixed_units = {v for v, units in units_by_value.items() if len(units) > 1}
     names_b = fb.of("name")
     if mixed_units:
-        # A sentence-initial acronym may be a subject, not a name fact. Trust it for
-        # mixed-unit bindings if the edit independently recognizes it as a name.
+        # Use a subject acronym for mixed units only if the edit recognizes it as a name.
         typed_sents = {n.sent for n in non_delta_b if n.unit and n.value in mixed_units}
         edit_names = {_norm(f.value.lower()) for f in fa.of("name")}
         names_b.extend(f for f in fb.of("subject") if f.sent in typed_sents and f.raw.isupper()
@@ -3603,8 +4648,7 @@ def compare(before: str, after: str) -> Dict:
             owners_by2.setdefault(bk, []).append(o)
     mixed_units.intersection_update(pairs, unowned_b)
     if mixed_units:
-        # A different source name can receive a displaced typed amount even if that
-        # name never owned a number in the source.
+        # A new recipient need not have owned a source amount.
         for o in set().union(*groups):
             for bk in _name_keys(o):
                 mixed_owners_by2.setdefault(bk, []).append(o)
@@ -3766,15 +4810,14 @@ def compare(before: str, after: str) -> Dict:
                 continue
             nearby = near_b[n.value]
             if unit and n.value in typed_values:
-                # When the unit distinguishes owners, a different unit's neighbours do not excuse a swap.
+                # Ignore neighbours of other units when units distinguish owners.
                 want = pairs_by_unit[n.value].get(unit)
                 if not want:
                     continue
                 nearby = near_unit_b[key]
             matched = here & want
             if n.value in unowned_b and matched:
-                # An explicit owner key can survive in a mixed list, even with an
-                # ambiguous name nearby. A different unit cannot stand in for it.
+                # An ambiguous neighbour need not invalidate an explicit owner with the same unit.
                 seen_owners_a.setdefault(key, set()).update(matched)
             if not matched and someone not in here and here - nearby:
                 candidates.append((n, here, want))
@@ -3782,8 +4825,7 @@ def compare(before: str, after: str) -> Dict:
                 if all(not og.isdisjoint(seen_owners_a.get((v, unit), ()))
                        for og, units in owner_groups_b[v].items() for unit in units)}
         for n, here, want in candidates:
-            # Retained anonymous mentions already use this budget. Spend only what
-            # remains, once every source owner has kept its typed amounts.
+            # Spend surplus anonymous mentions only after each owner keeps its typed amounts.
             unit = unit_of(n)
             if n.value in kept and unowned_b[n.value][unit] > unowned_a[(n.value, unit)]:
                 unowned_b[n.value][unit] -= 1
@@ -3793,14 +4835,15 @@ def compare(before: str, after: str) -> Dict:
                            "detail": "%s в исходнике относится к «%s», в правке стоит рядом с «%s»" % (
                                n.raw, "/".join(sorted(want)), "/".join(sorted(here)))})
     errors.extend(_item_swap_errors(fb, fa, before, after, swapped_after_pos))
+    if prose_before != prose_after:
+        checks.extend(_binding_checks(fb, fa, prose_before, prose_after, people_b, people_a))
     # END_BLOCK_BINDINGS
 
-    # The values of the chat assistant's own lines are not facts of the text: they are not
-    # counted as facts of the source either.
+    # Exclude the assistant’s own lines from source counts.
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)
-        counts[k] = len(items)
+        counts[k] = len(items) + (len(omitted) if k == "number" else 0)
         if k in ("number", "date", "name", "quote"):
             for key, group in service_items[k].items():
                 if in_service(k, group[0]):
@@ -3820,14 +4863,14 @@ def _dedupe(items: List[Dict]) -> List[Dict]:
 
 
 KIND_RU = {"lost": "потеряно", "added": "появилось", "unit": "изменилась", "swap": "перепутано",
-           "inverted": "перевёрнуто",
+           "inverted": "перевёрнуто", "changed": "изменено",
            "fewer": "реже", "hedge": "потеряна", "negation": "проверь"}
 # The verb agrees with the noun: «потеряна цитата», «потерян телефон», «потеряно число».
 KIND_FEM = {"потеряно": "потеряна", "появилось": "появилась", "перевёрнуто": "перевёрнута",
                "перепутано": "перепутана"}
 KIND_MASC = {"потеряно": "потерян", "появилось": "появился", "перевёрнуто": "перевёрнут",
-                "перепутано": "перепутан"}
-MASC_WHAT = {"телефон", "код"}
+                "перепутано": "перепутан", "изменено": "изменён"}
+MASC_WHAT = {"телефон", "код", "номер этапа"}
 
 
 def render(result: Dict) -> str:
@@ -3840,10 +4883,10 @@ def render(result: Dict) -> str:
         lines.append("Ошибки (%d):" % len(result["errors"]))
         for e in result["errors"]:
             verb = KIND_RU.get(e["kind"], e["kind"])
-            if e["what"].endswith("а"):
-                verb = KIND_FEM.get(verb, verb)
-            elif e["what"] in MASC_WHAT:
+            if e["what"] in MASC_WHAT:
                 verb = KIND_MASC.get(verb, verb)
+            elif e["what"].endswith("а"):
+                verb = KIND_FEM.get(verb, verb)
             lines.append("  - %s %s: %s" % (verb, e["what"], e["detail"]))
     if result.get("service"):
         lines.append("Убрано вместе со служебными строками чат-бота (не ошибка, но проверь, что это не текст автора):")
@@ -3854,6 +4897,7 @@ def render(result: Dict) -> str:
         for e in result["checks"]:
             lines.append("  - %s: %s" % (e["what"], e["detail"]))
     lines.append("Итог: " + ("есть ошибки, верни факты в текст" if result["errors"] else
+                             "проверить вручную — %d" % len(result["checks"]) if result["checks"] else
                              "ошибок не найдено (это не гарантия смысла: перечитай условия и связи)"))
     return "\n".join(lines)
 
@@ -3865,7 +4909,7 @@ def render(result: Dict) -> str:
 RECEIPT_FORMS = (  # counts key, forms for 1 / 2-4 / 5 and more
     ("number", ("число", "числа", "чисел")),
     ("date", ("дата", "даты", "дат")),
-    ("name", ("имя или название", "имени и названия", "имён и названий")),
+    ("name", ("имя или название", "имени или названия", "имён или названий")),
     ("url", ("ссылка", "ссылки", "ссылок")),
     ("phone", ("телефон", "телефона", "телефонов")),
     ("quote", ("цитата", "цитаты", "цитат")),
@@ -3882,23 +4926,38 @@ def plural(n: int, forms: Tuple[str, str, str]) -> str:
 
 
 def receipt(result: Dict) -> str:
-    """«Сверка скриптом: …» for the notes; "" while there are errors other than lost facts."""
+    """Summarise the deduplicated report; only lost errors can be listed in a receipt."""
+    errors = result["errors"]
+    if any(e["kind"] != "lost" for e in errors):
+        return ""
+    checks = len(result.get("checks", []))
     c = result["counts"]
-    have = ", ".join("%d %s" % (c[k], plural(c[k], forms)) for k, forms in RECEIPT_FORMS if c.get(k))
-    # The values of the chat assistant's own lines are not facts of the text: they are named
-    # apart, so the notes line does not read as a list of lost facts.
-    service = "; вместе со служебными строками чат-бота убрано: %s" % \
-        ", ".join(s["detail"] for s in result.get("service", [])) if result.get("service") else ""
-    if not result["errors"]:
-        return "Сверка скриптом: " + ("%s на месте%s." % (have, service) if have
-                                     else "чисел, дат и имён в тексте нет%s." % service)
-    if all(e["kind"] == "lost" for e in result["errors"]):
-        return "Сверка скриптом: в исходнике %s; в правке нет: %s%s." % (
-            have or "фактов нет", ", ".join(e["detail"] for e in result["errors"]), service)
-    return ""
+    counts = [(k, forms) for k, forms in RECEIPT_FORMS if c.get(k)]
+    parts = []
+    if counts:
+        lead = "в исходнике "
+        if not errors and not checks:
+            first = counts[0][0]
+            one = "распознан" if first == "phone" else "распознана" if first in ("date", "url", "quote") else "распознано"
+            lead += plural(c[first], (one, "распознано", "распознано")) + " "
+        parts.append(lead + ", ".join("%d %s" % (c[k], plural(c[k], forms)) for k, forms in counts))
+    if errors:
+        parts.append("в правке нет: " + ", ".join(e["detail"] for e in errors))
+    if result.get("service"):
+        parts.append("вместе со служебными строками чат-бота убрано: " + ", ".join(s["detail"] for s in result["service"]))
+    line = "; ".join(parts)
+    if checks or not errors:
+        status = ("Проверить вручную — %d" % checks if checks else
+                  "Ошибок и предупреждений нет. Смысл и авторство сверьте по тексту")
+        line = line + ". " + status if line else status[0].lower() + status[1:]
+    return "Сверка скриптом: " + line + "."
 
 
 def receipt_hint(result: Dict) -> str:
+    n = len(result.get("checks", []))
+    if n:
+        return "Строки для заметок нет: %sпроверь вручную %d %s." % (
+            "исправь ошибки и " if result["errors"] else "", n, plural(n, ("место", "места", "мест")))
     line = receipt(result)
     if not result["errors"]:
         return "Строка для заметок: " + line

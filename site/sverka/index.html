@@ -1,26 +1,31 @@
 <!doctype html>
 <!--
 START_MODULE_CONTRACT
-PURPOSE: Edit in your own chatbot, then check the facts here: copy the prompt, paste the text before
-         and the answer after; the page reports lost, invented and swapped facts, previews excluded
-         chatbot notes after "---", lets the author copy either the fix request or the clean edit,
-         and bridges to ../check/ with before->after style comparison. Everything runs in the browser.
-SCOPE: Static page; never sends the entered texts over the network (only same-origin fetch of prompt.txt
-       and optional one-shot tab sessionStorage handoff with ../check/).
-DEPENDS: ../check/facts.js (window.HumanizerFacts: compare, render, a port of check_facts.py);
-         ./notes.js (window.HumanizerNotes.splitNotes, the eval's split_notes); ./prompt.txt
-         (the body of prompt/chat.md, kept equal by scripts/check_repo.py).
+PURPOSE: Edit in your own chatbot, then check the facts here: copy the prompt (or opt-in local
+         prompt+text preview), paste the text before and the answer after; the page reads
+         structured errors/checks/service/counts directly from compare(), renders honest status
+         without false reassurance, shows a local reversible grapheme-safe Before/After diff
+         with raw spaces, excluded note boundaries and keyboard navigation even on empty reports,
+         lets the author preview and copy the fix request or clean edit, and bridges to ../check/.
+SCOPE: Static page; never sends entered texts over the network (only same-origin fetch of
+       prompt.txt and optional one-shot tab sessionStorage handoff with ../check/).
+DEPENDS: ../check/facts.js (window.HumanizerFacts: compare); ./notes.js (window.HumanizerNotes:
+         splitNotes); ./diff.js (window.HumanizerDiff: splitRawNotes, diffTexts,
+         describeCodepointDiff); ./prompt.txt (synced with prompt/chat.md by check_repo.py).
 LINKS: M-SITE-SVERKA; R-SITE-FACTS; R-NOTES-NOT-TEXT; R-PORTABLE-PROMPT; R-DETECTOR-RISK.
 END_MODULE_CONTRACT
 START_MODULE_MAP
-HTML: Top studio nav header landmark, three steps (prompt, two texts with demo trigger, result with
-      fix/clean copy rows), and footer landmark.
-CSS: The notebook palette of site/check, light and dark with semantic --bad/--ok/--warn tokens,
-     >=44px touch targets, phone width first.
-UI: copyPrompt, runCheck (explicit aria-invalid + focus first invalid + splitNotes -> compare -> render),
-    showResult (unhides before populating, identical-text warning, collapsed cut-notes preview),
-    fixRequest (branches cleanly on checks-only), copyClean, insertDemoPair, toStyleCheck (passes
-    humanizer_check + humanizer_before + humanizer_origin).
+HTML: Top studio nav header landmark, step 01 (prompt), step 02 (two texts, opt-in starter example
+      with non-destructive confirm, demo trigger with draft restore, opt-in local combined
+      prompt+text copy with preview), step 03 (honest structured verdict, found vs manual-check
+      sections, expandable reversible diff with keyboard nav, cut-notes preview, fix preview/copy,
+      clean copy), and footer landmark.
+CSS: Notebook palette of site/check, light and dark with semantic --bad/--ok/--warn tokens,
+     diff del/ins/codepoint styles, >=44px touch targets, phone width first.
+UI: formatStructuredItems (uses res.errors/checks/service directly, never parses render() headings),
+    fixRequest (structured), renderDiff (safe DOM, context folds, keyboard prev/next, Unicode
+    codepoint badges, excluded notes boundary), showResult, runCheck, updateCombinedPreview,
+    starter example safe-replace flow, stale invalidation, and ../check/ handoff.
 END_MODULE_MAP
 -->
 <html lang="ru">
@@ -28,7 +33,7 @@ END_MODULE_MAP
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-MZlMLfzEuWtnLDVO/0TJiZwLb2s2If+C3h68PMV2AOo='; style-src 'sha256-37fv4jfaTxzAmTULyh1i9wyeCHaJqLDZOG/IXw1urqo='; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Сверка фактов после правки текста — humanizer-ru</title>
   <meta name="description" content="Офлайн-сверка исходного текста и ответа чат-бота в браузере: проверяет, не пропали ли и не перепутались ли числа, суммы, даты, имена, цитаты, ссылки и оговорки.">
   <link rel="canonical" href="https://vladimir-human.github.io/humanizer-ru/sverka/">
@@ -49,17 +54,28 @@ END_MODULE_MAP
       --paper: #f7f8fa; --sheet: #ffffff; --ink: #1b2230; --soft: #4a5468; --rule: #d9dee8;
       --pencil: #2346a8; --wash: #e6ecfa; --bad: #a3261d; --bad-wash: #fbeceb;
       --ok: #1f6b3a; --ok-wash: #e8f5ec; --warn: #7a4b00; --warn-wash: #fff4d6;
+      --del-bg: #fbeceb; --del-ink: #8f1d15; --del-line: #d16860;
+      --ins-bg: #e6f4ea; --ins-ink: #185a30; --ins-line: #4ba368;
+      --cp-bg: #eef2ff; --cp-ink: #273e8a;
       --display: 'PT Serif', Georgia, 'Times New Roman', serif;
+      --mono: Consolas, 'SFMono-Regular', ui-monospace, monospace;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --paper: #12161e; --sheet: #191e28; --ink: #e4e8f0; --soft: #a3adc0; --rule: #2c3442;
         --pencil: #8fa9f2; --wash: #1f2a44; --bad: #f0928a; --bad-wash: #3a1f1f;
         --ok: #7fd09a; --ok-wash: #1b3324; --warn: #f4c66a; --warn-wash: #382c12;
+        --del-bg: #3d2020; --del-ink: #f6a69f; --del-line: #b9534c;
+        --ins-bg: #1a3525; --ins-ink: #8de0aa; --ins-line: #499466;
+        --cp-bg: #232d48; --cp-ink: #b9cbf8;
       }
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
     body { margin: 0; background: var(--paper); color: var(--ink); font-family: 'PT Sans', 'Segoe UI', system-ui, sans-serif; font-size: 1rem; line-height: 1.55; }
     .page-header, .page, .page-footer { max-width: 46rem; margin-inline: auto; padding-inline: 1.25rem; }
     .page-header { padding-top: 1.25rem; padding-bottom: 1.3rem; }
@@ -101,9 +117,15 @@ END_MODULE_MAP
     .row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; margin-top: .85rem; }
     .status { margin: 0; color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
     .status.is-error { color: var(--bad); font-weight: 600; }
-    details { margin-top: .45rem; }
+    details { margin-top: .55rem; }
     summary { display: flex; align-items: center; min-height: 2.75rem; padding: .45rem 0; cursor: pointer; color: var(--pencil); font-weight: 600; user-select: none; }
     details pre { margin: .25rem 0 0; max-height: 18rem; overflow: auto; -webkit-overflow-scrolling: touch; padding: .75rem .85rem; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; line-height: 1.5; }
+    .starter-example, .combined-copy { margin-top: .8rem; padding: 0 .85rem; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+    .starter-example[open], .combined-copy[open] { padding-bottom: .85rem; }
+    .starter-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .65rem; margin-top: .45rem; }
+    .starter-card { min-width: 0; padding: .65rem .8rem; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); font-size: .92rem; }
+    .starter-card strong { display: block; margin-bottom: .25rem; font-size: .82rem; color: var(--soft); text-transform: uppercase; letter-spacing: .04em; }
+    .confirm-bar { margin-top: .65rem; padding: .65rem .8rem; border: 1px solid var(--warn); border-radius: 4px; background: var(--warn-wash); color: var(--ink); font-size: .9rem; }
     .result.is-stale { opacity: .72; transition: opacity 150ms ease; }
     .stale-note { margin: .45rem 0 .65rem; padding: .5rem .75rem; border-left: 3px solid var(--pencil); background: var(--wash); color: var(--ink); font-size: .88rem; display: none; }
     .result.is-stale .stale-note { display: block; }
@@ -111,11 +133,38 @@ END_MODULE_MAP
     .verdict.bad { background: var(--bad-wash); color: var(--bad); }
     .verdict.ok { background: var(--ok-wash); color: var(--ok); }
     .verdict.warn { background: var(--warn-wash); color: var(--warn); }
-    .result h3 { margin: 1rem 0 .35rem; font-size: 1rem; }
+    .boundary-note { margin: .45rem 0 .65rem; padding: .6rem .8rem; border-left: 3px solid var(--warn); background: var(--warn-wash); color: var(--ink); font-size: .9rem; border-radius: 0 4px 4px 0; }
+    .result-block { margin-top: 1.05rem; padding-top: .85rem; border-top: 1px solid var(--rule); }
+    .result h3 { margin: 0 0 .4rem; font-size: 1rem; }
+    .result h4 { margin: .8rem 0 .3rem; font-size: .95rem; }
     .result ul { margin: .25rem 0; padding-left: 1.25rem; }
     .result li { margin: .35rem 0; line-height: 1.5; overflow-wrap: anywhere; }
     .result .errors li { color: var(--bad); }
+    .manual-list li { color: var(--soft); }
     .note { color: var(--soft); font-size: .92rem; }
+    .diff-details { margin-top: 1.05rem; padding: 0 .9rem; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+    .diff-details[open] { padding-bottom: .9rem; }
+    .diff-meta { margin: .2rem 0 .55rem; color: var(--soft); font-size: .86rem; font-variant-numeric: tabular-nums; }
+    .diff-notice { margin: .4rem 0; padding: .45rem .7rem; border-left: 3px solid var(--pencil); background: var(--wash); color: var(--ink); font-size: .86rem; }
+    .diff-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .55rem 0; }
+    .diff-pos { color: var(--soft); font-size: .88rem; font-variant-numeric: tabular-nums; }
+    .diff-legend { display: flex; flex-wrap: wrap; gap: .6rem; margin: .45rem 0 .55rem; font-size: .85rem; }
+    .diff-legend-item { display: inline-flex; align-items: center; gap: .3rem; padding: .15rem .45rem; border-radius: 3px; }
+    .diff-legend-del { background: var(--del-bg); color: var(--del-ink); border: 1px solid var(--del-line); }
+    .diff-legend-ins { background: var(--ins-bg); color: var(--ins-ink); border: 1px solid var(--ins-line); }
+    .diff-body { max-height: 24rem; overflow: auto; -webkit-overflow-scrolling: touch; padding: .8rem .9rem; border: 1px solid var(--rule); border-radius: 4px; background: var(--sheet); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; font-size: .95rem; }
+    .diff-hunk { margin: 0; }
+    .diff-hunk + .diff-hunk { margin-top: .55rem; padding-top: .55rem; border-top: 1px dashed var(--rule); }
+    .diff-change { border-radius: 3px; padding: .05rem .1rem; }
+    .diff-change.is-current { outline: 2px solid var(--pencil); outline-offset: 2px; background: var(--wash); }
+    del.diff-del, ins.diff-ins { text-decoration: none; padding: .08rem .24rem; border-radius: 3px; }
+    del.diff-del { background: var(--del-bg); color: var(--del-ink); border-bottom: 2px solid var(--del-line); }
+    ins.diff-ins { background: var(--ins-bg); color: var(--ins-ink); border-bottom: 2px solid var(--ins-line); }
+    .diff-marker { font-family: var(--mono); font-weight: 700; font-size: .82em; user-select: none; }
+    .diff-cp { display: inline-block; margin-left: .25rem; padding: .02rem .32rem; border-radius: 3px; background: var(--cp-bg); color: var(--cp-ink); font-family: var(--mono); font-size: .78em; vertical-align: baseline; }
+    .diff-fold-wrap { margin: .5rem 0; }
+    .diff-excluded { margin-top: .7rem; padding: .65rem .8rem; border: 1px dashed var(--rule); border-radius: 4px; background: var(--sheet); }
+    .diff-excluded-title { margin: 0 0 .35rem; font-size: .88rem; font-weight: 600; color: var(--soft); }
     .footer-note { margin: 0; padding-top: 1.2rem; border-top: 1px solid var(--rule); color: var(--soft); font-size: .85rem; }
     @media (prefers-reduced-motion: reduce) {
       .result.is-stale { transition: none; }
@@ -126,13 +175,17 @@ END_MODULE_MAP
       .page-footer { padding: 0 1rem 2.5rem; }
       .step { padding: .95rem 1rem; margin-top: 1.1rem; }
       textarea { min-height: 8.5rem; padding: .75rem .85rem; }
+      .starter-grid { grid-template-columns: minmax(0, 1fr); }
       .row { flex-direction: column; align-items: stretch; }
       .row button { width: 100%; }
+      .diff-toolbar { flex-direction: column; align-items: stretch; }
+      .diff-toolbar button { width: 100%; }
     }
     /* END_BLOCK_CSS */
   </style>
   <script src="../check/facts.js" defer referrerpolicy="no-referrer"></script>
   <script src="./notes.js" defer referrerpolicy="no-referrer"></script>
+  <script src="./diff.js" defer referrerpolicy="no-referrer"></script>
 </head>
 <body>
   <!-- START_BLOCK_HTML -->
@@ -144,8 +197,8 @@ END_MODULE_MAP
     </nav>
     <p class="eyebrow">humanizer-ru · правка в вашем чат-боте</p>
     <h1>Сверка фактов после правки</h1>
-    <p class="lead">Нейросеть, которая делает текст живее, иногда теряет цифру, меняет суммы местами или убирает «около». Вставьте текст до и после — страница покажет, что пропало, что появилось и что проверить глазами.</p>
-    <p id="privacy-note" class="privacy-note">Тексты не покидают браузер: сверка работает без сети.</p>
+    <p class="lead">Нейросеть, которая делает текст живее, иногда теряет цифру, меняет суммы местами или убирает «около». Вставьте текст до и после — страница покажет найденные расхождения, границы автоматической проверки и точное сравнение правок.</p>
+    <p id="privacy-note" class="privacy-note">Тексты не покидают браузер: сверка и сравнение работают без сети.</p>
   </header>
 
   <main class="page">
@@ -167,6 +220,33 @@ END_MODULE_MAP
         <h2 id="step2"><span class="num" aria-hidden="true">02</span>Текст до и после</h2>
         <button id="demo-pair" class="quiet compact" type="button">Вставить пример</button>
       </div>
+      <details id="starter-example" class="starter-example">
+        <summary id="starter-example-summary">Пример для первого знакомства (без замены вашего текста)</summary>
+        <p class="hint">Как работает сверка и где её граница на короткой редакторской правке:</p>
+        <div class="starter-grid">
+          <div class="starter-card">
+            <strong>До правки</strong>
+            <p>Если бюджет согласуют, осуществят оптимизацию маршрутов.</p>
+          </div>
+          <div class="starter-card">
+            <strong>Удачная правка</strong>
+            <p>Если бюджет согласуют, маршруты оптимизируют.</p>
+          </div>
+        </div>
+        <p class="hint">Условие осталось, исполнитель не придуман; изменения видны в сравнении «До / После». Вариант «Если бюджет согласуют, мы оптимизируем маршруты» тоже пройдёт сверку, но добавляет неизвестного исполнителя — такие связи нужно проверять глазами.</p>
+        <div class="row">
+          <button id="apply-starter" class="quiet compact" type="button">Подставить пример в поля</button>
+          <p id="starter-status" class="status" role="status" aria-live="polite"></p>
+        </div>
+        <div id="starter-confirm" class="confirm-bar" hidden>
+          <p>В полях уже есть ваш текст. Заменить его учебным примером?</p>
+          <div class="row">
+            <button id="confirm-starter-replace" class="compact" type="button">Да, заменить примером</button>
+            <button id="cancel-starter-replace" class="quiet compact" type="button">Оставить мой текст</button>
+          </div>
+        </div>
+      </details>
+
       <label for="before">До правки <span class="hint">— исходный текст</span></label>
       <textarea id="before" spellcheck="false" autocapitalize="off" aria-describedby="privacy-note form-status" placeholder="Вставьте текст, который отправили на правку."></textarea>
       <label for="after">После <span class="hint">— ответ чат-бота целиком; заметки после строки «---» в сверку не идут</span></label>
@@ -174,8 +254,19 @@ END_MODULE_MAP
       <div class="row">
         <button id="check-button" type="submit" disabled>Сверить</button>
         <button id="to-check" class="quiet" type="button">Проверить стиль правки →</button>
+        <button id="restore-draft" class="quiet compact" type="button" hidden>Вернуть мой текст</button>
         <p id="form-status" class="status" role="status" aria-live="polite" aria-atomic="true">Загружаем сверку…</p>
       </div>
+
+      <details id="combined-copy-details" class="combined-copy">
+        <summary id="combined-copy-summary">Собрать промпт вместе с исходным текстом для чата (предпросмотр)</summary>
+        <p class="hint">Локальная сборка без отправки: посмотрите готовое сообщение и при желании скопируйте его одной кнопкой. Обычные кнопки копирования работают как раньше.</p>
+        <pre id="combined-preview" tabindex="0">Сначала вставьте исходный текст в поле «До правки».</pre>
+        <div class="row">
+          <button id="copy-combined" class="quiet" type="button" disabled>Скопировать промпт и текст</button>
+          <p id="combined-status" class="status" role="status" aria-live="polite"></p>
+        </div>
+      </details>
       <noscript><p class="note">Для сверки нужен JavaScript. Без него тексты никуда не отправляются.</p></noscript>
     </form>
 
@@ -187,6 +278,10 @@ END_MODULE_MAP
         <button id="copy-fix" type="button">Скопировать просьбу исправить</button>
         <p id="fix-status" class="status" role="status" aria-live="polite"></p>
       </div>
+      <details id="fix-preview-details" hidden>
+        <summary>Показать текст просьбы перед копированием</summary>
+        <pre id="fix-preview" tabindex="0"></pre>
+      </details>
       <div class="row" id="clean-row" hidden>
         <button id="copy-clean" class="quiet" type="button">Скопировать правку</button>
         <p id="clean-status" class="status" role="status" aria-live="polite"></p>
@@ -195,7 +290,7 @@ END_MODULE_MAP
   </main>
 
   <footer class="page-footer">
-    <p class="footer-note">Сверка ищет числа, даты, время, имена и названия, ссылки, телефоны, цитаты, отрицания, оговорки («около», «может») и кто что получил. Если ошибок нет, это не гарантия смысла: перечитайте условия и связи. Это та же проверка, что <code>check_facts.py</code> в навыке humanizer-ru; код страницы открыт: <a href="https://github.com/Vladimir-Human/humanizer-ru/tree/main/site">site/</a>.</p>
+    <p class="footer-note">Сверка ищет числа, даты, время, имена и названия, ссылки, телефоны, цитаты, отрицания, оговорки («около», «может») и кто что получил. Отсутствие ошибок не доказывает сохранение смысла: перечитайте условия, связи и авторство. Это та же проверка, что <code>check_facts.py</code> в навыке humanizer-ru; код страницы открыт: <a href="https://github.com/Vladimir-Human/humanizer-ru/tree/main/site">site/</a>.</p>
   </footer>
   <!-- END_BLOCK_HTML -->
 
@@ -207,9 +302,18 @@ END_MODULE_MAP
       const form = $("facts-form"), before = $("before"), after = $("after"), checkButton = $("check-button");
       const status = $("form-status"), result = $("result"), body = $("result-body");
       const fixRow = $("fix-row"), copyFixBtn = $("copy-fix"), fixStatus = $("fix-status");
+      const fixPreviewDetails = $("fix-preview-details"), fixPreview = $("fix-preview");
       const cleanRow = $("clean-row"), copyCleanBtn = $("copy-clean"), cleanStatus = $("clean-status");
-      const demoButton = $("demo-pair");
-      let prompt = "", fix = "", lastCleanEdit = "";
+      const demoButton = $("demo-pair"), restoreDraftBtn = $("restore-draft");
+      const applyStarterBtn = $("apply-starter"), starterStatus = $("starter-status");
+      const starterConfirm = $("starter-confirm"), confirmStarterBtn = $("confirm-starter-replace"), cancelStarterBtn = $("cancel-starter-replace");
+      const combinedDetails = $("combined-copy-details"), combinedPreview = $("combined-preview");
+      const copyCombinedBtn = $("copy-combined"), combinedStatus = $("combined-status");
+
+      let prompt = "", fix = "", lastCleanEdit = "", combinedText = "";
+      let savedDraft = null;
+      let showingExample = false;
+      let diffCursor = -1;
 
       const DEMO_BEFORE = "С 15 октября тариф Базовый стоит 500 ₽, а Про — 900 ₽. Подключение занимает около 10 минут.";
       const DEMO_AFTER = [
@@ -218,6 +322,34 @@ END_MODULE_MAP
         "---",
         "Убрал лишние слова, оставил основные условия тарифов."
       ].join("\n");
+
+      const STARTER_BEFORE = "Если бюджет согласуют, осуществят оптимизацию маршрутов.";
+      const STARTER_AFTER = "Если бюджет согласуют, маршруты оптимизируют.";
+
+      // Structured Russian formatters matching check_facts.py / facts.js without parsing render() headings.
+      const KIND_RU = {
+        lost: "потеряно", added: "появилось", unit: "изменилась", swap: "перепутано",
+        inverted: "перевёрнуто", changed: "изменено", fewer: "реже", hedge: "потеряна", negation: "проверь"
+      };
+      const KIND_FEM = {
+        "потеряно": "потеряна", "появилось": "появилась",
+        "перевёрнуто": "перевёрнута", "перепутано": "перепутана"
+      };
+      const KIND_MASC = {
+        "потеряно": "потерян", "появилось": "появился",
+        "перевёрнуто": "перевёрнут", "перепутано": "перепутан", "изменено": "изменён"
+      };
+      const MASC_WHAT = new Set(["телефон", "код", "номер этапа"]);
+
+      const COUNTS = [
+        ["number", ["число", "числа", "чисел"]],
+        ["date", ["дата", "даты", "дат"]],
+        ["name", ["имя или название", "имени или названия", "имён или названий"]],
+        ["url", ["ссылка", "ссылки", "ссылок"]],
+        ["phone", ["телефон", "телефона", "телефонов"]],
+        ["quote", ["цитата", "цитаты", "цитат"]],
+        ["negation", ["отрицание", "отрицания", "отрицаний"]]
+      ];
 
       function el(tag, className, text) {
         const node = document.createElement(tag);
@@ -237,99 +369,394 @@ END_MODULE_MAP
           : "smooth";
       }
 
-      // Russian plural: 1 число, 2 числа, 5 чисел.
       function plural(n, forms) {
         const a = n % 10, b = n % 100;
         return n + " " + (a === 1 && b !== 11 ? forms[0] : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? forms[1] : forms[2]);
       }
 
-      const COUNTS = [
-        ["number", ["число", "числа", "чисел"]], ["date", ["дата", "даты", "дат"]],
-        ["name", ["имя или название", "имени или названия", "имён или названий"]], ["url", ["ссылка", "ссылки", "ссылок"]],
-        ["phone", ["телефон", "телефона", "телефонов"]], ["quote", ["цитата", "цитаты", "цитат"]],
-        ["negation", ["отрицание", "отрицания", "отрицаний"]]
-      ];
-
-      // The lines of render() under «Ошибки (N):», «Проверь глазами (N):» and «Убрано вместе со
-      // служебными строками чат-бота» (4.2.1: not errors), so the page and the script say the same words.
-      function sections(text) {
-        const out = { errors: [], checks: [], service: [] };
-        let cur = null;
-        for (const line of text.split("\n")) {
-          if (line.startsWith("Ошибки (")) cur = out.errors;
-          else if (line.startsWith("Проверь глазами (")) cur = out.checks;
-          else if (line.startsWith("Убрано вместе со служебными строками")) cur = out.service;
-          else if (line.startsWith("  - ") && cur) cur.push(line.slice(4));
-          else if (!line.startsWith("  ")) cur = null;
+      function formatErrorItem(item) {
+        if (!item || typeof item !== "object") return String(item || "");
+        const kind = String(item.kind || "");
+        const what = String(item.what || "");
+        const detail = String(item.detail || "");
+        let verb = Object.prototype.hasOwnProperty.call(KIND_RU, kind) ? KIND_RU[kind] : kind;
+        if (MASC_WHAT.has(what)) {
+          if (Object.prototype.hasOwnProperty.call(KIND_MASC, verb)) verb = KIND_MASC[verb];
+        } else if (what.endsWith("а") && Object.prototype.hasOwnProperty.call(KIND_FEM, verb)) {
+          verb = KIND_FEM[verb];
         }
-        return out;
+        return (verb ? verb + " " : "") + what + (detail ? ": " + detail : "");
+      }
+
+      function formatCheckOrServiceItem(item) {
+        if (!item || typeof item !== "object") return String(item || "");
+        const what = String(item.what || "");
+        const detail = String(item.detail || "");
+        return what && detail ? what + ": " + detail : (what || detail);
+      }
+
+      // START_CONTRACT: extractStructured
+      // PURPOSE: Read errors, checks, service and counts directly from facts.compare() result
+      //          without ever depending on facts.render() text headings.
+      // INPUTS: compare() result object.
+      // OUTPUTS: { errors: string[], checks: string[], service: string[], counts: object }.
+      // END_CONTRACT: extractStructured
+      function extractStructured(res) {
+        const rawErrors = Array.isArray(res && res.errors) ? res.errors : [];
+        const rawChecks = Array.isArray(res && res.checks) ? res.checks : [];
+        const rawService = Array.isArray(res && res.service) ? res.service : [];
+        return {
+          errors: rawErrors.map(formatErrorItem),
+          checks: rawChecks.map(item => {
+            const label = item && item.kind === "lost" ? "Возможная потеря: " :
+              item && item.kind === "added" ? "Возможное добавление: " : "";
+            return label + formatCheckOrServiceItem(item);
+          }),
+          service: rawService.map(formatCheckOrServiceItem),
+          counts: (res && res.counts && typeof res.counts === "object") ? res.counts : {}
+        };
       }
 
       // START_CONTRACT: fixRequest
-      // PURPOSE: A message the author pastes back into the chat to get the facts restored.
-      // INPUTS: error and check lines of render(). OUTPUTS: Russian text; "" when there is nothing to fix.
+      // PURPOSE: Build a chat fix request strictly from structured errors and checks.
+      // INPUTS: structured { errors, checks }. OUTPUTS: Russian message or "" when empty.
       // END_CONTRACT: fixRequest
-      function fixRequest(lines) {
-        if (!lines.errors.length && !lines.checks.length) return "";
+      function fixRequest(structured) {
+        if (!structured.errors.length && !structured.checks.length) return "";
         const parts = [];
-        if (lines.errors.length) {
+        if (structured.errors.length) {
           parts.push("Сверь свою правку с исходным текстом. Ничего больше не меняй, только исправь это:");
-          for (const e of lines.errors) parts.push("- " + e);
-          if (lines.checks.length) {
+          for (const e of structured.errors) parts.push("- " + e);
+          if (structured.checks.length) {
             parts.push("", "И проверь, не изменился ли смысл:");
-            for (const c of lines.checks) parts.push("- " + c);
+            for (const c of structured.checks) parts.push("- " + c);
           }
         } else {
           parts.push("Сверь свою правку с исходным текстом. Ничего лишнего не меняй, только проверь, не изменился ли смысл в этих местах:");
-          for (const c of lines.checks) parts.push("- " + c);
+          for (const c of structured.checks) parts.push("- " + c);
         }
         parts.push("", "Верни текст целиком.");
         return parts.join("\n");
       }
 
-      function showResult(res, lines, cutNotes, cleanEdit, identicalTexts) {
+      function updateCombinedPreview() {
+        const rawBefore = before.value;
+        if (!prompt) {
+          combinedText = "";
+          combinedPreview.textContent = "Промпт ещё загружается или недоступен.";
+          copyCombinedBtn.disabled = true;
+          return;
+        }
+        if (!rawBefore.trim()) {
+          combinedText = "";
+          combinedPreview.textContent = "Сначала вставьте исходный текст в поле «До правки».";
+          copyCombinedBtn.disabled = true;
+          return;
+        }
+        combinedText = prompt + "\n\n---\nИсходный текст для правки:\n\n" + rawBefore;
+        combinedPreview.textContent = combinedText;
+        copyCombinedBtn.disabled = false;
+      }
+
+      function appendDiffSegment(container, tag, className, marker, srPrefix, text, cpNote) {
+        const node = el(tag, className);
+        node.append(el("span", "diff-marker", marker));
+        node.append(el("span", "sr-only", srPrefix));
+        node.append(document.createTextNode(text));
+        if (cpNote) {
+          node.append(el("span", "diff-cp", "[" + cpNote + "]"));
+        }
+        container.append(node);
+      }
+
+      // START_CONTRACT: renderDiffDetails
+      // PURPOSE: Render expandable local reversible Before/After diff using safe DOM nodes,
+      //          explicit del/ins text markers, Unicode codepoint badges, context folds,
+      //          keyboard prev/next navigation, and excluded chatbot notes boundary.
+      // INPUTS: diffData (from HumanizerDiff.diffTexts), splitInfo (from splitRawNotes), rawBefore.
+      // OUTPUTS: <details id="diff-details"> element.
+      // END_CONTRACT: renderDiffDetails
+      function renderDiffDetails(diffData, splitInfo, rawBefore) {
+        const diffMod = window.HumanizerDiff;
+        const details = el("details", "diff-details");
+        details.id = "diff-details";
+        let summaryLabel;
+        if (diffData.rawEqual && !splitInfo.hasExcludedNotes) {
+          summaryLabel = "Сравнение «До / После» (различий нет)";
+        } else if (diffData.rawEqual && splitInfo.hasExcludedNotes) {
+          summaryLabel = "Сравнение «До / После» (текст совпал, исключены заметки)";
+        } else {
+          summaryLabel = "Сравнение «До / После» (" + plural(diffData.changeCount, ["изменение", "изменения", "изменений"]) + ")";
+        }
+        const summary = el("summary", "", summaryLabel);
+        summary.id = "diff-summary";
+        details.append(summary);
+
+        const beforeChars = Array.from(rawBefore).length;
+        const editChars = Array.from(splitInfo.rawEdit).length;
+        const exclChars = Array.from(splitInfo.rawExcluded).length;
+        let metaText = "До правки: " + plural(beforeChars, ["знак", "знака", "знаков"]) +
+          " · В сверку вошло: " + plural(editChars, ["знак", "знака", "знаков"]);
+        if (splitInfo.hasExcludedNotes) {
+          metaText += " · Исключено как заметки: " + plural(exclChars, ["знак", "знака", "знаков"]);
+        }
+        const meta = el("p", "diff-meta", metaText);
+        meta.id = "diff-meta";
+        details.append(meta);
+
+        if (diffData.truncated) {
+          details.append(el("p", "diff-notice",
+            "Большой объём изменений: показан построчный разбор без потери текста."));
+        }
+        if (diffData.ambiguousBlocks > 0) {
+          details.append(el("p", "diff-notice",
+            "В части абзацев много повторов — они показаны целиком, чтобы не ошибиться с привязкой слов."));
+        }
+
+        const legend = el("div", "diff-legend");
+        legend.append(
+          el("span", "diff-legend-item diff-legend-del", "− удалено из исходника"),
+          el("span", "diff-legend-item diff-legend-ins", "+ добавлено в правке")
+        );
+        details.append(legend);
+
+        let posEl = null;
+        if (diffData.changeCount > 0) {
+          const toolbar = el("div", "diff-toolbar");
+          toolbar.id = "diff-nav";
+          const prevBtn = el("button", "quiet compact", "← Предыдущее изменение");
+          prevBtn.id = "diff-prev";
+          prevBtn.type = "button";
+          const nextBtn = el("button", "quiet compact", "Следующее изменение →");
+          nextBtn.id = "diff-next";
+          nextBtn.type = "button";
+          posEl = el("span", "diff-pos", "Изменений: " + diffData.changeCount);
+          posEl.id = "diff-pos";
+          prevBtn.addEventListener("click", () => focusDiffChange(-1, details, posEl));
+          nextBtn.addEventListener("click", () => focusDiffChange(1, details, posEl));
+          toolbar.append(prevBtn, nextBtn, posEl);
+          details.append(toolbar);
+        }
+
+        const diffBody = el("div", "diff-body");
+        diffBody.id = "diff-body";
+        diffBody.setAttribute("role", "region");
+        diffBody.setAttribute("aria-label", "Текст изменений до и после");
+
+        if (diffData.rawEqual) {
+          diffBody.append(el("p", "note", "Текст, вошедший в сверку, совпадает с исходником посимвольно."));
+        } else {
+          let changeIdx = 0;
+          for (const hunk of diffData.hunks) {
+            if (hunk.kind === "fold") {
+              const foldWrap = el("div", "diff-fold-wrap");
+              const expandBtn = el("button", "quiet compact diff-expand",
+                "Показать скрытый неизменённый фрагмент (" + plural(hunk.charCount, ["знак", "знака", "знаков"]) + ")");
+              expandBtn.type = "button";
+              expandBtn.addEventListener("click", () => {
+                const span = el("div", "diff-hunk");
+                span.append(document.createTextNode(hunk.text));
+                foldWrap.replaceWith(span);
+              });
+              foldWrap.append(expandBtn);
+              diffBody.append(foldWrap);
+              continue;
+            }
+            const hunkEl = el("div", "diff-hunk");
+            const ops = hunk.ops;
+            for (let i = 0; i < ops.length; i += 1) {
+              const cur = ops[i];
+              if (cur.op === "eq") {
+                hunkEl.append(document.createTextNode(cur.text));
+                continue;
+              }
+              const changeWrap = el("span", "diff-change");
+              changeWrap.tabIndex = 0;
+              changeWrap.dataset.changeIndex = String(changeIdx);
+              changeIdx += 1;
+
+              if (cur.op === "del" && i + 1 < ops.length && ops[i + 1].op === "ins") {
+                const insOp = ops[i + 1];
+                const cp = diffMod.describeCodepointDiff(cur.text, insOp.text);
+                appendDiffSegment(changeWrap, "del", "diff-del", "− ", "Удалено: ", cur.text, cp.delNote);
+                changeWrap.append(document.createTextNode(" "));
+                appendDiffSegment(changeWrap, "ins", "diff-ins", "+ ", "Добавлено: ", insOp.text, cp.insNote);
+                i += 1;
+              } else if (cur.op === "del") {
+                const cp = diffMod.describeCodepointDiff(cur.text, "");
+                appendDiffSegment(changeWrap, "del", "diff-del", "− ", "Удалено: ", cur.text, cp.delNote);
+              } else {
+                const cp = diffMod.describeCodepointDiff("", cur.text);
+                appendDiffSegment(changeWrap, "ins", "diff-ins", "+ ", "Добавлено: ", cur.text, cp.insNote);
+              }
+              hunkEl.append(changeWrap);
+            }
+            diffBody.append(hunkEl);
+          }
+        }
+        details.append(diffBody);
+
+        if (splitInfo.hasExcludedNotes) {
+          const exclBox = el("div", "diff-excluded");
+          exclBox.id = "diff-excluded";
+          exclBox.append(el("p", "diff-excluded-title",
+            "Исключено из сверки (граница «---» и заметки чат-бота):"));
+          const pre = el("pre", "", splitInfo.rawExcluded);
+          pre.tabIndex = 0;
+          exclBox.append(pre);
+          details.append(exclBox);
+        }
+
+        return details;
+      }
+
+      function focusDiffChange(step, container, posEl) {
+        const items = Array.from(container.querySelectorAll(".diff-change"));
+        if (!items.length) return;
+        for (const item of items) item.classList.remove("is-current");
+        if (diffCursor < 0) {
+          diffCursor = step >= 0 ? 0 : items.length - 1;
+        } else {
+          diffCursor = (diffCursor + step + items.length) % items.length;
+        }
+        const target = items[diffCursor];
+        target.classList.add("is-current");
+        target.focus();
+        target.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+        if (posEl) posEl.textContent = "Изменение " + (diffCursor + 1) + " из " + items.length;
+      }
+
+      function showResult(structured, splitInfo, diffData, rawBefore, rawIdentical) {
         // Unhide result before populating to avoid hidden-container timing races.
         result.hidden = false;
         result.classList.remove("is-stale");
         body.replaceChildren();
-        const present = COUNTS.filter(([k]) => res.counts[k] > 0).map(([k, f]) => plural(res.counts[k], f));
-        const bad = lines.errors.length > 0;
-        if (identicalTexts) {
+        diffCursor = -1;
+
+        const present = COUNTS
+          .filter(([k]) => (structured.counts[k] || 0) > 0)
+          .map(([k, f]) => plural(structured.counts[k], f));
+
+        const errCount = structured.errors.length;
+        const chkCount = structured.checks.length;
+        const svcCount = structured.service.length;
+
+        if (rawIdentical) {
           body.append(el("p", "verdict warn",
             "Тексты до и после полностью совпадают — проверьте, не вставили ли вы один и тот же текст в оба поля."));
-          if (present.length) body.append(el("p", "note", "В тексте: " + present.join(", ") + "."));
+          if (present.length) {
+            body.append(el("p", "note", "В исходнике распознано: " + present.join(", ") + "."));
+          }
+        } else if (errCount > 0) {
+          const headline = "Найдены ошибки — " + errCount +
+            (chkCount ? ". Проверить вручную — " + chkCount + "." : ".");
+          body.append(el("p", "verdict bad", headline));
+          if (present.length) {
+            body.append(el("p", "note", "В исходнике распознано: " + present.join(", ") + "."));
+          }
+        } else if (chkCount > 0) {
+          body.append(el("p", "verdict warn",
+            "Проверьте " + plural(chkCount, ["место", "места", "мест"]) + "."));
+          const countPrefix = present.length ? "В исходнике распознано: " + present.join(", ") + ". " : "";
+          body.append(el("p", "note", countPrefix + "Проверить вручную — " + chkCount + "."));
         } else {
-          body.append(el("p", "verdict " + (bad ? "bad" : "ok"),
-            bad ? "Есть ошибки: " + lines.errors.length + ". Верните факты в текст."
-                : "Ошибок не найдено" + (present.length ? ": " + present.join(", ") + " на месте." : ".")));
-          if (present.length && bad) body.append(el("p", "note", "В исходнике: " + present.join(", ") + "."));
+          body.append(el("p", "verdict ok", "Ошибок и предупреждений не найдено."));
+          if (present.length) {
+            body.append(el("p", "note", "В исходнике распознано: " + present.join(", ") + "."));
+          }
         }
-        for (const [title, items, cls] of [["Ошибки", lines.errors, "errors"], ["Проверьте глазами", lines.checks, "checks"],
-                                           ["Убрано вместе со служебными строками чат-бота (не ошибка, но проверьте, что это не текст автора)", lines.service, "service"]]) {
-          if (!items.length) continue;
-          body.append(el("h3", "", title));
-          const ul = el("ul", cls);
-          for (const item of items) ul.append(el("li", "", item));
-          body.append(ul);
+
+        // Explicit boundary disclosure when raw inputs differ only in outer whitespace or excluded notes.
+        if (!rawIdentical) {
+          const trimmedSame = rawBefore.trim() === splitInfo.cleanEdit.trim();
+          const outerSpaceDiff = rawBefore !== splitInfo.rawEdit && trimmedSame;
+          if (splitInfo.hasExcludedNotes || outerSpaceDiff) {
+            let boundaryMsg = "";
+            if (outerSpaceDiff && splitInfo.hasExcludedNotes) {
+              boundaryMsg = "Полный ввод различается: есть отличия в пробелах или переносах на границах, а заметки чат-бота после «---» исключены из сверки. Основной текст после обрезки совпадает с исходником.";
+            } else if (outerSpaceDiff) {
+              boundaryMsg = "Полный ввод различается по пробелам или переносам на границах (после обрезки краёв тексты совпадают).";
+            } else if (splitInfo.hasExcludedNotes && trimmedSame) {
+              boundaryMsg = "Полный ввод различается: из ответа исключены заметки чат-бота после «---». Вошедший в сверку текст совпадает с исходником.";
+            } else if (splitInfo.hasExcludedNotes) {
+              boundaryMsg = "Из ответа чат-бота исключены заметки после строки «---» — они не участвовали в сверке и показаны отдельно ниже.";
+            }
+            if (boundaryMsg) {
+              const bNote = el("p", "boundary-note", boundaryMsg);
+              bNote.id = "boundary-note";
+              body.append(bNote);
+            }
+          }
         }
-        if (cutNotes) {
+
+        // Section A: What automatic check found (errors -> checks -> service).
+        const foundSection = el("div", "result-block");
+        foundSection.id = "found-section";
+        foundSection.append(el("h3", "", "Что найдено"));
+        if (!errCount && !chkCount && !svcCount) {
+          foundSection.append(el("p", "note",
+            rawIdentical
+              ? "Различий между полями нет."
+              : "Потерь, подмен и предупреждений автоматическая сверка не нашла."));
+        } else {
+          const groups = [
+            ["Ошибки (" + errCount + ")", structured.errors, "errors"],
+            ["Проверьте глазами (" + chkCount + ")", structured.checks, "checks"],
+            ["Убрано вместе со служебными строками чат-бота (не ошибка, но проверьте, что это не текст автора)", structured.service, "service"]
+          ];
+          for (const [title, items, cls] of groups) {
+            if (!items.length) continue;
+            foundSection.append(el("h4", "", title));
+            const ul = el("ul", cls);
+            for (const item of items) ul.append(el("li", "", item));
+            foundSection.append(ul);
+          }
+        }
+        body.append(foundSection);
+
+        // Section B: Honest limits — what to verify manually.
+        const manualSection = el("div", "result-block");
+        manualSection.id = "manual-check-section";
+        manualSection.append(el("h3", "", "Что проверить самостоятельно"));
+        const manualList = el("ul", "manual-list");
+        for (const item of [
+          "Связи между участниками, действиями и условиями: кто именно выполняет действие и при каком условии.",
+          "Авторство высказываний и подписи к ссылкам: кому принадлежат слова и не поменялись ли названия адресов.",
+          "Намерение автора и смысл просьбы: не превратился ли вопрос («можно ли») в утверждение («можно»)."
+        ]) {
+          manualList.append(el("li", "", item));
+        }
+        manualSection.append(manualList);
+        body.append(manualSection);
+
+        // Expandable local reversible Before / After diff.
+        if (diffData) {
+          body.append(renderDiffDetails(diffData, splitInfo, rawBefore));
+        }
+
+        if (splitInfo.cutNotes) {
           const details = el("details", "cut-notes");
           details.id = "cut-notes-details";
           details.append(el("summary", "", "Заметки чат-бота после строки «---» в сверку не вошли (показать)"));
-          const pre = el("pre", "", cutNotes);
+          const pre = el("pre", "", splitInfo.cutNotes);
           pre.tabIndex = 0;
           details.append(pre);
           body.append(details);
         }
-        fix = fixRequest(lines);
-        lastCleanEdit = cleanEdit;
-        copyFixBtn.textContent = lines.errors.length
+
+        fix = rawIdentical ? "" : fixRequest(structured);
+        lastCleanEdit = splitInfo.cleanEdit ? splitInfo.rawEdit : "";
+        copyFixBtn.textContent = errCount
           ? "Скопировать просьбу исправить"
           : "Скопировать просьбу проверить";
         copyFixBtn.disabled = !fix;
         fixRow.hidden = !fix;
         fixStatus.textContent = "";
-        copyCleanBtn.textContent = cutNotes ? "Скопировать правку без заметок" : "Скопировать правку";
+        fixPreview.textContent = fix;
+        fixPreviewDetails.hidden = !fix;
+        fixPreviewDetails.open = false;
+
+        copyCleanBtn.textContent = splitInfo.cutNotes ? "Скопировать правку без заметок" : "Скопировать правку";
         copyCleanBtn.disabled = !lastCleanEdit;
         cleanRow.hidden = !lastCleanEdit;
         cleanStatus.textContent = "";
@@ -337,8 +764,11 @@ END_MODULE_MAP
 
       function runCheck(event) {
         if (event) event.preventDefault();
-        const facts = window.HumanizerFacts, notes = window.HumanizerNotes;
-        if (!facts || !notes) { setStatus(status, "Сверка не загрузилась. Обновите страницу.", true); return; }
+        const facts = window.HumanizerFacts, notes = window.HumanizerNotes, diffMod = window.HumanizerDiff;
+        if (!facts || !notes || !diffMod) {
+          setStatus(status, "Сверка не загрузилась. Обновите страницу.", true);
+          return;
+        }
         for (const box of [before, after]) {
           if (!box.value.trim()) box.setAttribute("aria-invalid", "true");
           else box.removeAttribute("aria-invalid");
@@ -350,22 +780,25 @@ END_MODULE_MAP
           return;
         }
         try {
-          const [edit, cut] = notes.splitNotes(after.value, before.value);
-          const identical = before.value.trim() === edit.trim();
-          const res = facts.compare(before.value, edit);
-          const parsed = sections(facts.render(res));
-          showResult(res, parsed, cut, edit, identical);
-          if (identical) {
+          const rawBefore = before.value;
+          const rawAfter = after.value;
+          const splitInfo = diffMod.splitRawNotes(rawAfter, rawBefore, notes);
+          const rawIdentical = rawBefore === splitInfo.rawAnswer && !splitInfo.hasExcludedNotes;
+          const res = facts.compare(rawBefore, splitInfo.cleanEdit);
+          const structured = extractStructured(res);
+          const diffData = diffMod.diffTexts(rawBefore, splitInfo.rawEdit);
+          showResult(structured, splitInfo, diffData, rawBefore, rawIdentical);
+
+          if (rawIdentical) {
             setStatus(status, "Готово: тексты полностью совпадают. Результат ниже.");
-          } else if (parsed.errors.length) {
-            setStatus(status, "Готово: найдено ошибок — " + parsed.errors.length +
-              (parsed.checks.length ? ", пунктов на проверку глазами — " + parsed.checks.length : "") +
+          } else if (structured.errors.length) {
+            setStatus(status, "Готово: найдены ошибки — " + structured.errors.length +
+              (structured.checks.length ? ", проверить вручную — " + structured.checks.length : "") +
               ". Результат ниже.");
-          } else if (parsed.checks.length) {
-            setStatus(status, "Готово: ошибок не найдено, есть пунктов на проверку глазами — " +
-              parsed.checks.length + ". Результат ниже.");
+          } else if (structured.checks.length) {
+            setStatus(status, "Готово: проверьте " + plural(structured.checks.length, ["место", "места", "мест"]) + ". Результат ниже.");
           } else {
-            setStatus(status, "Готово: ошибок не найдено. Результат ниже.");
+            setStatus(status, "Готово: ошибок и предупреждений не найдено. Сравнение и границы проверки ниже.");
           }
           result.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         } catch (err) {
@@ -391,33 +824,94 @@ END_MODULE_MAP
           $("prompt-text").textContent = prompt;
           $("copy-prompt").disabled = false;
           setStatus($("prompt-status"), "Промпт готов (" + plural(prompt.length, ["знак", "знака", "знаков"]) + ").");
+          updateCombinedPreview();
         } catch {
           $("prompt-text").textContent = "Не удалось загрузить prompt.txt. Откройте файл prompt/chat.md в репозитории humanizer-ru и скопируйте текст между метками prompt:start и prompt:end.";
           setStatus($("prompt-status"), "Промпт не загрузился. Он есть в репозитории: prompt/chat.md.", true);
+          updateCombinedPreview();
         }
       }
 
-      function insertDemoPair() {
-        before.value = DEMO_BEFORE;
-        after.value = DEMO_AFTER;
+      function applyExampleTexts(bText, aText, savePrev) {
+        // Switching between unedited examples must not overwrite the user's draft.
+        if (savePrev && !showingExample && (before.value || after.value)) {
+          savedDraft = { before: before.value, after: after.value };
+          restoreDraftBtn.hidden = false;
+        }
+        showingExample = true;
+        before.value = bText;
+        after.value = aText;
         before.removeAttribute("aria-invalid");
         after.removeAttribute("aria-invalid");
-        if (window.HumanizerFacts && window.HumanizerNotes) {
+        starterConfirm.hidden = true;
+        updateCombinedPreview();
+        if (window.HumanizerFacts && window.HumanizerNotes && window.HumanizerDiff) {
           runCheck();
         } else {
           setStatus(status, "Пример вставлен. Дождитесь загрузки сверки и нажмите «Сверить».");
         }
       }
 
+      function insertDemoPair() {
+        applyExampleTexts(DEMO_BEFORE, DEMO_AFTER, true);
+      }
+
+      function requestStarterApply() {
+        if (before.value || after.value) {
+          starterConfirm.hidden = false;
+          setStatus(starterStatus, "Подтвердите замену вашего текста примером ниже.");
+          confirmStarterBtn.focus();
+          return;
+        }
+        applyExampleTexts(STARTER_BEFORE, STARTER_AFTER, false);
+        setStatus(starterStatus, "Учебный пример подставлен в поля и сверен.");
+      }
+
+      function restoreDraft() {
+        if (!savedDraft) return;
+        before.value = savedDraft.before;
+        after.value = savedDraft.after;
+        savedDraft = null;
+        showingExample = false;
+        restoreDraftBtn.hidden = true;
+        updateCombinedPreview();
+        if (!result.hidden) {
+          result.classList.add("is-stale");
+          copyFixBtn.disabled = true;
+          copyCleanBtn.disabled = true;
+        }
+        setStatus(status, "Предыдущий текст возвращён в поля. Нажмите «Сверить», чтобы обновить результат.");
+        before.focus();
+      }
+
       form.addEventListener("submit", runCheck);
       demoButton.addEventListener("click", insertDemoPair);
+      restoreDraftBtn.addEventListener("click", restoreDraft);
+      applyStarterBtn.addEventListener("click", requestStarterApply);
+      confirmStarterBtn.addEventListener("click", () => {
+        applyExampleTexts(STARTER_BEFORE, STARTER_AFTER, true);
+        setStatus(starterStatus, "Учебный пример подставлен; прежний текст можно вернуть кнопкой «Вернуть мой текст».");
+      });
+      cancelStarterBtn.addEventListener("click", () => {
+        starterConfirm.hidden = true;
+        setStatus(starterStatus, "Ваш текст сохранён без изменений.");
+        applyStarterBtn.focus();
+      });
+
       for (const box of [before, after]) {
         box.addEventListener("input", () => {
+          showingExample = false;
           box.removeAttribute("aria-invalid");
+          starterConfirm.hidden = true;
+          if (box === before) updateCombinedPreview();
           if (!result.hidden) {
             result.classList.add("is-stale");
             copyFixBtn.disabled = true;
             copyCleanBtn.disabled = true;
+            for (const cur of result.querySelectorAll(".diff-change.is-current")) {
+              cur.classList.remove("is-current");
+            }
+            diffCursor = -1;
             setStatus(status, "Текст изменён. Нажмите «Сверить» ещё раз.");
           }
         });
@@ -428,29 +922,59 @@ END_MODULE_MAP
           }
         });
       }
+
       $("copy-prompt").addEventListener("click", () => copy(prompt, $("prompt-status"), "Промпт скопирован. Вставьте его в начало нового чата."));
+      copyCombinedBtn.addEventListener("click", () => {
+        if (!combinedText) return;
+        copy(combinedText, combinedStatus, "Промпт и исходный текст скопированы. Вставьте сообщение в чат вручную.");
+      });
       copyFixBtn.addEventListener("click", () => copy(fix, fixStatus, "Скопировано. Вставьте это в тот же чат."));
       copyCleanBtn.addEventListener("click", () => copy(lastCleanEdit, cleanStatus, "Чистая правка скопирована."));
+      combinedDetails.addEventListener("toggle", () => {
+        if (combinedDetails.open) updateCombinedPreview();
+      });
+
+      function clearStyleHandoff() {
+        sessionStorage.removeItem("humanizer_check");
+        sessionStorage.removeItem("humanizer_before");
+        sessionStorage.removeItem("humanizer_origin");
+      }
+
       $("to-check").addEventListener("click", () => {
         const raw = after.value.trim();
         try {
-          sessionStorage.removeItem("humanizer_check");
-          sessionStorage.removeItem("humanizer_before");
-          sessionStorage.removeItem("humanizer_origin");
+          clearStyleHandoff();
+          if (!raw && before.value) {
+            setStatus(status, "Вставьте правку в поле «После». Исходный текст остался в поле «До правки».", true);
+            after.focus();
+            return;
+          }
           if (raw) {
-            const edit = window.HumanizerNotes ? window.HumanizerNotes.splitNotes(after.value, before.value)[0] : raw;
-            sessionStorage.setItem("humanizer_check", edit || raw);
+            if (!window.HumanizerNotes || !window.HumanizerDiff) {
+              setStatus(status, "Не удалось загрузить отделение заметок. Обновите страницу.", true);
+              return;
+            }
+            const split = window.HumanizerDiff.splitRawNotes(after.value, before.value, window.HumanizerNotes);
+            if (!split.cleanEdit) {
+              setStatus(status, "После отделения заметок правка пуста. Проверьте поле «После».", true);
+              after.focus();
+              return;
+            }
+            sessionStorage.setItem("humanizer_check", split.rawEdit);
             sessionStorage.setItem("humanizer_origin", "after");
             if (before.value.trim()) {
               sessionStorage.setItem("humanizer_before", before.value);
             }
           }
         } catch {
+          // A failed transfer must not prefill another visit with a partial draft.
+          try { clearStyleHandoff(); } catch {}
           setStatus(status, "Хранилище вкладки недоступно (превышен лимит или режим приватности). Скопируйте правку вручную и откройте «Проверку стиля».", true);
           return;
         }
         window.location.href = "../check/";
       });
+
       document.addEventListener("DOMContentLoaded", () => {
         let receivedSource = false;
         let receivedAfter = false;
@@ -468,7 +992,7 @@ END_MODULE_MAP
             receivedAfter = true;
           }
         } catch {}
-        const ready = Boolean(window.HumanizerFacts && window.HumanizerNotes);
+        const ready = Boolean(window.HumanizerFacts && window.HumanizerNotes && window.HumanizerDiff);
         checkButton.disabled = !ready;
         if (!ready) {
           setStatus(status, "Сверка не загрузилась. Обновите страницу.", true);
@@ -484,6 +1008,7 @@ END_MODULE_MAP
         } else {
           setStatus(status, "Можно сверять.");
         }
+        updateCombinedPreview();
         loadPrompt();
       }, { once: true });
     })();

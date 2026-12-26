@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 15px/1.45 system-ui,sans-serif; }
+body { margin: 0; min-inline-size: min(24rem, 95vw); }
+main { padding: 14px; max-inline-size: 40rem; }
+h1 { font-size: 1.2rem; margin: 0 0 10px; }
+label,textarea,select,input { display:block; margin: 6px 0; }
+textarea { box-sizing:border-box; inline-size:100%; min-inline-size:min(24rem, 90vw); resize:vertical; }
+button,textarea,input,select { font: inherit; }
+button { margin: 4px 3px 4px 0; padding: 4px 8px; }
+details { margin-top: 10px; } summary { cursor:pointer; }
+pre { white-space: pre-wrap; overflow-wrap:anywhere; font:inherit; max-height:16rem; overflow:auto; }
+pre[data-band] { padding-inline-start:8px; border-inline-start:4px solid; }
+pre[data-band=low] { border-color:#318046; } pre[data-band=mid] { border-color:#b58215; }
+pre[data-band=high] { border-color:#b4473b; } :focus-visible { outline:3px solid #5688dc; outline-offset:2px; }
+[hidden] { display:none!important; }

@@ -1,7 +1,7 @@
 # AGENTS.md — для агентов, которые правят этот репозиторий
 
-humanizer-ru — навык (Agent Skill), который переписывает русский ИИ-текст по-человечески,
-чистит технические следы и сверяет факты. Всё, что получает пользователь, лежит в `skills/humanizer-ru/`.
+humanizer-ru помогает редактировать русский текст, чистить следы вставки и сверять исходник с правкой.
+Сам навык лежит в `skills/humanizer-ru/`. Сайт, локальный CLI, MCP и другие адаптеры поставляются отдельно.
 
 ## Карта
 
@@ -11,10 +11,15 @@ humanizer-ru — навык (Agent Skill), который переписывае
 | `skills/humanizer-ru/references/` | `patterns.md` (примеры и границы), `examples.md` (тексты целиком), `genres.md` (жанры и ВКР/статьи), `longform.md` (длинные черновики и сборка глав), `interview.md` (вопросы автору), `detectors.md` (ИИ-детекторы и «Антиплагиат») |
 | `skills/humanizer-ru/scripts/` | `check_facts.py`, `clean_paste.py`, `lint_style.py`, `rules.json`: только стандартная библиотека Python 3.8+, офлайн |
 | `prompt/chat.md` | сжатый промпт для веб-чатов (до 4000 знаков между маркерами `prompt:start`/`prompt:end`, синхронизирован с `site/sverka/prompt.txt`) |
-| `site/` | офлайн-страницы на GitHub Pages (`index.html`, `check/` с `engine.js`/`rules.json`/`facts.js`, `sverka/` с `notes.js`/`prompt.txt`, `sw.js`, `llms.txt`, `robots.txt`, `sitemap.xml`); строгий CSP `default-src 'none'` |
+| `site/` | страницы без внешних ресурсов; `check/cards.js` строит карточки, `sverka/diff.js` показывает различия. Введённый текст не отправляется. `sw.js` снимает старую регистрацию, а не устанавливает новый офлайн-кэш |
 | `eval/` | слепое сравнение с другими навыками, пробы правил, калибровка линтера и человеческие контроли |
 | `scripts/` | `check_repo.py` (целостность репо, манифестов, `site/` и `.grace/`), `check_scripts.py` (свойства и `--against`), `check_site_facts.py` (полный паритет Python ↔ JS), `build_zip.py` (архив для Claude.ai в `dist/humanizer-ru-skill.zip`), `build_directory.py` (дерево для каталога Anthropic) |
 | `tests/` | тесты скриптов, JS-паритета, браузерного UX, репозитория и `eval/` |
+| `src/facts/`, `scripts/build_facts.py` | упорядоченные части одного автономного `check_facts.py`; редактируй части после разового разделения принятого движка, а не две копии независимо |
+| `scripts/check_months.py`, `tests/test_acceptance.py` | независимые ожидания для публичных примеров. Согласие Python и JS не заменяет проверку верного уровня сигнала |
+| `packaging/humanizer_ru_tools/`, `mcp/` | локальный CLI из wheel и отдельный адаптер stdio. Установка навыка не запускает сервер |
+| `action.yml`, `.pre-commit-hooks.yaml`, `extension/` | проверка файлов в CI, индексированных изменений и выделенного в браузере текста |
+| `scripts/release_bundle.py`, `scripts/check_integrations.py` | комплект фиксированного коммита и приёмка его установленных файлов; публикация в проверки не входит |
 | `.claude-plugin/`, `.codex-plugin/`, `.cursor-plugin/`, `gemini-extension.json` | манифесты плагинов (Claude Code, Codex, Cursor, Gemini CLI); `icon.png` и ссылки в `.claude-plugin/plugin.json` читает каталог плагинов Anthropic |
 | ветка `directory` | только плагин (15 файлов, без `eval/`, `scripts/`, `tests/` и этих заметок): её читает портал каталога Anthropic; собирает `scripts/build_directory.py`; имя плагина в ней `humanizer-russian` |
 | `dist/humanizer-ru-skill.zip` | неотслеживаемый локальный артефакт релиза (в `.gitignore`), пересобирается `scripts/build_zip.py` при выпуске |
@@ -22,18 +27,21 @@ humanizer-ru — навык (Agent Skill), который переписывае
 
 ## Правила
 
-1. Меняешь поведение навыка — прогони сравнение (`eval/README.md`) хотя бы на dev-наборе / пробах и
-   сравни с прошлым итогом. Правка, которая ухудшает итог, не принимается.
+1. Не меняй промпт или веса правил ради исправления сверки. В этом выпуске используются публичные
+   контрольные пары и офлайн-проверки. Не запускай модельные оценки и не открывай закрытые архивы.
 2. **Строгая изоляция отложенных наборов (`R-HOLDOUT`):** НИКОГДА не читай, не выводи в лог и не
    подбирай правила по текстам `holdout5` (`eval/corpus/texts/h5_*`, `eval/results/holdout5-*`) и
-   `holdout4`. `scripts/check_scripts.py` и `scripts/check_site_facts.py` по умолчанию скрывают
-   текстовые детали `holdout5` (печатают только агрегатные счётчики и падают при регрессии).
+   `holdout4`. Публичные команды не обходят и не открывают архив. Только одобренный закрытый CI
+   запускает обе проверки с `--isolated`; в журнале CI остаются только коды. Нельзя считать
+   недоступный H5 проверенным или заменять сравнение качества паритетом Python и JS.
 3. `SKILL.md` держи коротким: новое правило заменяет старое, а не добавляется сверху. Примеры — в
    `references/`. Каждая пара «Было → Стало» в `references/` обязана сохранять факты (`R-REFERENCES-KEEP-FACTS`).
 4. Скрипты навыка — только чистая стандартная библиотека Python без сети и сторонних процессов
    (`R-TEXT-ONLY`, проверяется AST-allowlist в `check_repo.py`). Новый случай — тест в `tests/`.
-5. **Паритет Python ↔ JS:** любое изменение `check_facts.py` синхронно переносится в `site/check/facts.js`,
-   изменение `lint_style.py` или `clean_paste.py` — в `site/check/engine.js`, изменение `rules.json` —
+5. **Паритет Python ↔ JS:** после принятия правок движка один раз вызови `python scripts/build_facts.py --split`.
+   В дальнейшем правь `src/facts/`, собирай `python scripts/build_facts.py`, проверяй `--check` без записи.
+   Изменения сверки переноси в `site/check/facts.js`, изменения `lint_style.py` или `clean_paste.py` —
+   в `site/check/engine.js`, изменение `rules.json` —
    в `site/check/rules.json` (побайтово), изменение `eval/evallib.py:split_notes` — в `site/sverka/notes.js`,
    изменение `prompt/chat.md` — в `site/sverka/prompt.txt`.
 6. Версия меняется одновременно в `SKILL.md`, `.claude-plugin/*.json`, `.codex-plugin/plugin.json`,
@@ -44,8 +52,8 @@ humanizer-ru — навык (Agent Skill), который переписывае
 8. Не запускать локальные нейросетевые модели (`R-NO-LOCAL-NN`, решение владельца).
 9. Меняешь поведение скрипта — обнови контракт в коде, `.grace/` и `REVIEW.md` (если промах прошёл
    мимо тестов — добавь триггер диффа в `REVIEW.md`).
-10. После каждого выпуска пересобери `dist/humanizer-ru-skill.zip` для GitHub Release и ветку
-    `directory` (ниже). Каталог Anthropic читает ветку `directory`, а не `main`: в `main` лежат
+10. В GitHub Release передают принятый ZIP без пересборки. Для ветки `directory` (ниже)
+    отдельно получи разрешение владельца и проверь соответствие принятой поставке. Каталог Anthropic читает ветку `directory`, а не `main`: в `main` лежат
     `eval/` (читает `FAL_KEY`), заметки с путём к иконке и >1800 файлов, за что портал придерживает
     плагин. Ни один файл дерева, кроме `plugin.json`, не называет иконку. В дереве скрипт подставляет
     в `plugin.json` имя `humanizer-russian` (только `name` и `displayName`). В `main` и в установке
@@ -55,18 +63,18 @@ humanizer-ru — навык (Agent Skill), который переписывае
     Anthropic). Пока заявка на проверке, **в `directory` ничего не коммить и не пушить без слова
     владельца**; локально проверяй только сухой сборкой во временную папку (`$env:TEMP` / `mktemp -d`).
 
-Перед коммитом (на Windows обязательно `-t tests`!):
+Перед приёмкой хост сначала запускает публичные проверки из корня репозитория:
 
 ```sh
 python scripts/check_repo.py
-python -m unittest discover -s tests -t tests -v
-python scripts/check_site_facts.py
+python scripts/build_facts.py --check
+python scripts/check_months.py
+python -m unittest discover -s tests -t tests -p test_acceptance.py -v
 ```
 
-Меняешь скрипт навыка — ещё `python scripts/check_scripts.py --against main`: свойства на всех
-текстах `eval/` должны выполняться, регрессий на `holdout5` быть не должно (0 `clean -> error`,
-текст скрыт по `R-HOLDOUT`), а каждую новую публичную ошибку сверки прочитай глазами (ложная
-тревога на старых правках — дефект скрипта, а не правки).
+Затем хост проверяет паритет и свойства на согласованных данных. Для сравнения `scripts/check_scripts.py --against` нужен закреплённый базовый коммит. Не подменяй пропущенную архивную проверку нулём расхождений. Для этого RC не запрашивай архивы и не запускай модельные оценки.
+
+После сборки хост устанавливает комплект вне дерева исходников. В релизном прогоне он передаёт `--bundle`, внешний `--manifest-sha`, точный `--source-commit`, а в Linux также `--native-menu-python`. Сверяются точный коммит, состав и хеши; пропущенная платформа или интеграция не считается прошедшей. Подробности: `docs/releasing.md`. Подготовка кандидата ничего не публикует.
 
 Ветка `directory` (только после выпуска и с согласия владельца, из чистого `main`; нужен git 2.42+).
 Первый раз вместо `add` с веткой: `git worktree add --orphan -b directory "$WT"`.
@@ -86,4 +94,4 @@ tag `directory`) и отправляет плагин. Validate на `directory 
 `.grace/verification/index.xml`. Результат скана после подачи и решение ревьюера владелец приносит
 скринами: запиши их в `G-DIRECTORY-PORTAL`.
 
-Версия 3 (исследования, гейты, пакет PyPI, MCP) — в ветке `legacy-v3`, в `main` её не возвращать.
+Старый пакет `humanizer-ru` и его сервер остаются в `legacy-v3`. Новые wheel и stdio-адаптер собираются отдельно; переносить код и метаданные старого пакета нельзя.

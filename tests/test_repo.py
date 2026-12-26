@@ -226,6 +226,11 @@ class RepoTest(unittest.TestCase):
                 self.assertTrue(any(rel in problem for problem in problems), problems)
         shutil.copy(self.tmp / "skills" / "humanizer-ru" / "scripts" / "rules.json", assets[0])
         assets[1].write_bytes(b"Prompt fetched at runtime.\n")
+        for asset, script in zip(assets, ("cards.js", "diff.js")):
+            self.assertTrue(any(script in problem for problem in problems), problems)
+            asset.with_name(script).write_bytes(b"// Local UI module\n")
+            asset.with_name("index.html").write_bytes(
+                html + f'<script src="{script}"></script>\n'.encode("ascii"))
         self.assertEqual(check_repo.check(self.tmp), [])
 
     def test_site_csp_links_version_and_sitemap_are_checked(self):
@@ -403,6 +408,10 @@ class ReferencesTest(unittest.TestCase):
     example that invents a fact or shifts scope/modality/negation teaches those mistakes; docs and
     references must cite zero banned or unverified/retracted papers."""
 
+    # START_BLOCK_REFERENCE_MANIFEST
+    RATING = "longform-03.1"  # longform:61 in 4.5.0; line numbers are not identities
+    REPEATED = ("2026", "7", "1 720", "1 607", "1 504", "21 сентября 2026")
+
     def setUp(self):
         self.cf = _load_skill("check_facts")
         ref = ROOT / "skills" / "humanizer-ru" / "references"
@@ -428,23 +437,140 @@ class ReferencesTest(unittest.TestCase):
         self.assertIn("режимы **Файл** и **Длинный черновик** включает только внешний запрос пользователя",
                       skill.split("\n## Границы\n", 1)[1])
 
-    def bad(self, before, after):
-        r = self.cf.compare(before, after)
-        return r["errors"] + [
-            c for c in r["checks"]
-            if c["kind"] in ("added", "scope", "modality", "negation", "inverted")
-        ]
+    def _manifest_pairs(self):
+        """Match document, worked-example slot and alternative before checking either hash."""
+        import hashlib
+
+        manifest = json.loads((ROOT / "tests/data/references.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest), 44)
+        expected = {row["id"]: row for row in manifest}
+        self.assertEqual(len(expected), len(manifest), "Повторяется ID примера")
+        slots, alternatives = collections.Counter(), collections.Counter()
+        matched = {}
+        for where, before, after in reference_pairs(self.patterns, self.examples, self.genres,
+                                                     self.detectors, self.longform):
+            origin, _, marker = where.partition(":")
+            book = origin.split()[0]
+            text = getattr(self, book)
+            # Use the live line number only to find the enclosing section. The snapshot's
+            # location is a navigation aid and is deliberately not part of the lookup.
+            if book == "examples":
+                section = marker[1:]
+            else:
+                if marker.isdigit():
+                    prefix = "\n".join(text.split("\n")[:int(marker) - 1])
+                else:
+                    # The multiline parser strips margins; do not let an altered margin
+                    # silently hash to the old example. No space or Unicode folding here.
+                    anchor = ("Было:\n" + before + "\n\nСтало: «" + after + "»"
+                              if "multiline" in origin else "«" + before + "»")
+                    self.assertIn(anchor, text, where)
+                    prefix = text.partition(anchor)[0]
+                headings = re.findall(r"^#{2,3} (.+)$", prefix, re.M)
+                self.assertTrue(headings, where)
+                section = headings[-1]
+            if not alternatives[where]:
+                slots[book] += 1
+            alternatives[where] += 1
+            key = "%s-%02d.%d" % (book, slots[book], alternatives[where])
+            self.assertIn(key, expected, where)
+            self.assertNotIn(key, matched, where)
+            row = expected[key]
+            self.assertEqual(row["section"], section, key)
+            self.assertEqual(row["alternative"], alternatives[where], key)
+            for field, value in (("before_sha256", before), ("after_sha256", after)):
+                self.assertEqual(row[field], hashlib.sha256(value.encode("utf-8")).hexdigest(),
+                                 "%s (%s): %s" % (key, where, field))
+            matched[key] = row, before, after
+        self.assertEqual(matched.keys(), expected.keys())
+        return matched
+
+    def _assert_report(self, row, report):
+        key = row["id"]
+        allowed = []
+        if key == self.RATING:
+            allowed = [{"kind": "fewer", "what": "дата" if value == "21 сентября 2026" else "число",
+                        "detail": value + " встречается реже (2 → 1)"} for value in self.REPEATED]
+        self.assertEqual(row["errors"], [], key)
+        self.assertEqual(row["service"], [], key)
+        self.assertCountEqual(row["checks"], allowed, key)
+        self.assertEqual(set(report), {"errors", "checks", "service", "counts"}, key)
+        for channel in ("errors", "checks", "service"):
+            self.assertIsInstance(report[channel], list, key)
+            self.assertCountEqual(report[channel], row[channel], key + ": " + channel)
+        self.assertEqual(report["counts"], row["counts"], key)
+        self.assertTrue(all(type(n) is int for n in report["counts"].values()), key)
+
+    def _assert_content(self, key, before, after):
+        if key == self.RATING:
+            target, separator, link = after.partition(" В § 2.2: ")
+            self.assertTrue(separator and target.startswith("В § 1.2: "))
+            self.assertEqual(target, before.partition(separator)[0])
+            self.assertIn("CNewsMarket от 21 сентября 2026 года", target)
+            self.assertIn("InKnowledge 7 (1 720 баллов), Minerva Knowledge (1 607) и EvaWiki (1 504) [16]", target)
+            self.assertIn("тот же рейтинг коробочных систем из § 1.2 [16]", link)
+            self.assertIn("Яндекс Вики и Directum RX в срез не входили", link)
+            for value in self.REPEATED:
+                rx = re.compile(r"(?<!\d)" + re.escape(value) + r"(?!\d)")
+                self.assertEqual([len(rx.findall(t)) for t in (before, target, after)], [2, 1, 1], value)
+        elif key in ("patterns-08.1", "examples-06.1"):
+            # Neither the condition nor an invented speaker is reliably visible in counts.
+            sentences = [line for line in after.splitlines() if line.startswith("Если бюджет согласуют,")]
+            self.assertEqual(len(sentences), 1, key)
+            self.assertNotRegex(sentences[0], r"(?i)\bмы\b")
+        elif key == "patterns-24.1":
+            self.assertIn("может привести к задержкам", after)
 
     def test_every_example_keeps_the_facts_and_adds_none(self):
-        pairs = reference_pairs(self.patterns, self.examples, self.genres, self.detectors, self.longform)
-        self.assertGreaterEqual(len(pairs), 28)
-        self.assertGreaterEqual(sum(1 for p in pairs if p[0].startswith("examples")), 5)
-        self.assertTrue(any(p[0].startswith("patterns (multiline)") for p in pairs))
-        self.assertTrue(any(p[0].startswith("genres") for p in pairs))
-        self.assertTrue(any(p[0].startswith("detectors") for p in pairs))
-        self.assertTrue(any(p[0].startswith("longform") for p in pairs))
-        for where, before, after in pairs:
-            self.assertEqual(self.bad(before, after), [], where)
+        for key, (row, before, after) in self._manifest_pairs().items():
+            with self.subTest(example=key):
+                self._assert_content(key, before, after)
+                self._assert_report(row, self.cf.compare(before, after))
+
+    def test_line_moves_keep_ids_but_missing_or_copied_alternatives_fail(self):
+        with mock.patch.object(self, "patterns", "\n" + self.patterns), \
+                mock.patch.object(self, "longform", "\n\n" + self.longform):
+            pairs = self._manifest_pairs()
+        first, second = pairs["patterns-17.1"], pairs["patterns-17.2"]
+        for old, new in ((second[2], first[2]), (first[2], second[2]), (second[1], first[1]),
+                         (" / «%s»" % second[2], ""), ("- **Безопасность:**", " - **Безопасность:**")):
+            self.assertIn(old, self.patterns)
+            with self.subTest(old=old), mock.patch.object(self, "patterns", self.patterns.replace(old, new)):
+                with self.assertRaises(AssertionError):
+                    self._manifest_pairs()
+
+    def test_only_the_exact_six_repetitions_can_be_replaced_by_a_link(self):
+        row, before, after = self._manifest_pairs()[self.RATING]
+        report = self.cf.compare(before, after)
+        checks = report["checks"]
+        self._assert_report(row, dict(report, checks=checks[::-1]))
+        for changes in ({"checks": checks[:-1]}, {"checks": checks[:-1] + checks[:1]},
+                        {"checks": [dict(checks[0], detail="2025 встречается реже (2 → 1)")] + checks[1:]},
+                        {"counts": dict(report["counts"], date=1)},
+                        {"errors": [dict(checks[0], kind="unknown")]}, {"service": checks[:1]}):
+            with self.assertRaises(AssertionError):
+                self._assert_report(row, dict(report, **changes))
+        for edit in (after.split(" В § 2.2: ")[1], after.replace("1 607", "1 608"),
+                     after.replace("из § 1.2", "из § 1.3")):
+            with self.assertRaises(AssertionError):
+                self._assert_content(self.RATING, before, edit)
+
+    def test_even_a_clean_report_does_not_authorize_a_speaker_or_a_lost_qualification(self):
+        examples = self._manifest_pairs()
+        for key, old, new in (("patterns-08.1", "согласуют,", "согласуют, мы"),
+                              ("examples-06.1", "Если бюджет согласуют, ", ""),
+                              ("patterns-24.1", "может привести", "приводит")):
+            row, before, after = examples[key]
+            self.assertIn(old, after)
+            with self.assertRaises(AssertionError):
+                self._assert_content(key, before, after.replace(old, new))
+            with self.assertRaises(AssertionError):
+                extra = {"kind": "unknown", "what": "число", "detail": "5"}
+                self._assert_report(row, dict(self.cf.compare(before, after), checks=[extra]))
+    # END_BLOCK_REFERENCE_MANIFEST
+
+    def _kinds(self, before, after, channel):
+        return {c["kind"] for c in self.cf.compare(before, after)[channel]}
 
     def test_an_invented_fact_or_shift_in_an_example_is_caught(self):
         for old, new in (("Стало: «В курсе 12 уроков по Excel: от формул до сводных таблиц.»",
@@ -454,15 +580,15 @@ class ReferencesTest(unittest.TestCase):
                           "Стало: «Заявку на отпуск подают на портале HR не позднее чем за три недели.»")):
             self.assertEqual(self.patterns.count(old), 1, old)
             broken = reference_pairs(self.patterns.replace(old, new), self.examples)
-            self.assertTrue(any(self.bad(b, a) for _, b, a in broken), new)
-        # Scope, modality, and negation shifts are also caught by bad().
-        self.assertTrue(self.bad("Работает для сервиса.", "Работает для каждого сервиса."))
-        self.assertTrue(self.bad("Вы можете прийти в любой магазин.", "Приходите в любой магазин."))
-        self.assertTrue(self.bad("На стоимость не повлияет.", "На стоимость не меняется."))
+            self.assertTrue(any({"lost", "added"} <= self._kinds(b, a, "errors") for _, b, a in broken
+                                if "Стало: «%s»" % a == new), new)
+        self.assertIn("modality", self._kinds("Работает для сервиса.", "Работает для каждого сервиса.", "checks"))
+        self.assertIn("modality", self._kinds("Вы можете прийти в любой магазин.", "Приходите в любой магазин.", "checks"))
+        self.assertIn("negation", self._kinds("На стоимость не повлияет.", "На стоимость не меняется.", "checks"))
         # Multiline & 'или «...»' alternatives are parsed by reference_pairs().
         alt = reference_pairs("Было: «A 5.»\nСтало: «A 5.» или «A 6.»\n", "")
         self.assertEqual(len(alt), 2)
-        self.assertTrue(self.bad(alt[1][1], alt[1][2]))
+        self.assertIn("lost", self._kinds(alt[1][1], alt[1][2], "errors"))
 
     def test_zero_banned_or_retracted_citations(self):
         targets = [

@@ -1,0 +1,52 @@
+[build-system]
+# bdist_wheel is part of setuptools from 70.1; no separate wheel dependency.
+requires = ["setuptools>=70.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "humanizer-ru-tools"
+version = "4.6.0"
+description = "Проверка стиля, очистка вставок из чата и сверка фактов в русском тексте без сети."
+readme = "README.en.md"
+requires-python = ">=3.8"
+# Keep the license table and tool.setuptools.license-files for Python 3.8 builders.
+# The SPDX string and project.license-files require setuptools 77 or newer.
+license = {text = "MIT"}
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Vladimir-Human/humanizer-ru"
+Repository = "https://github.com/Vladimir-Human/humanizer-ru"
+Changelog = "https://github.com/Vladimir-Human/humanizer-ru/blob/main/CHANGELOG.md"
+Site = "https://vladimir-human.github.io/humanizer-ru/"
+
+[project.scripts]
+humanizer-ru-tools = "humanizer_ru_tools.cli:main"
+humanizer-ru-lint-paths = "humanizer_ru_tools.lint_paths:main"
+
+[tool.setuptools]
+include-package-data = false
+license-files = ["LICENSE"]
+packages = [
+    "humanizer_ru_tools",
+    "humanizer_ru_tools.scripts",
+    "humanizer_ru_tools.skill",
+    "humanizer_ru_tools.prompt",
+]
+
+[tool.setuptools.package-dir]
+humanizer_ru_tools = "packaging/humanizer_ru_tools"
+"humanizer_ru_tools.scripts" = "skills/humanizer-ru/scripts"
+"humanizer_ru_tools.skill" = "skills/humanizer-ru"
+"humanizer_ru_tools.prompt" = "prompt"
+
+[tool.setuptools.package-data]
+"humanizer_ru_tools.scripts" = ["rules.json"]
+"humanizer_ru_tools.skill" = ["SKILL.md"]
+"humanizer_ru_tools.prompt" = ["chat.md"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.pyi", "py.typed"]
+
+[tool.setuptools.cmdclass]
+build_py = "humanizer_ru_tools._build.guard.CheckedBuildPy"

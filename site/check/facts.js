@@ -1,25 +1,36 @@
 /* START_MODULE_CONTRACT
  * PURPOSE: A line-by-line port of skills/humanizer-ru/scripts/check_facts.py: compare an original
- *          Russian text with its edit and render the same fact report, checked by
+ *          Russian text with its edit (including exact decimals, grouped accounts, dates, times,
+ *          quote punctuation, action/object modality, scope, direction, full names, date and tax ID
+ *          bindings) and render the same fact report, checked by
  *          scripts/check_site_facts.py (compare results and Russian report text).
  * SCOPE: deterministic, offline, no dependencies, no network; module.exports in Node,
  *        window.HumanizerFacts = {compare, render, receipt, receipt_hint} in a browser. An empty
  *        report is not a guarantee that the meaning survived; checks need a human look.
+ *        A receipt counts source items, not confirmed facts. Checks block a ready-to-copy note.
  * DEPENDS: JavaScript with Unicode regexes, lookbehind, match indices, BigInt and TextDecoder.
  * LINKS: M-SITE-FACTS; R-SITE-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; M-CHECK-FACTS; V-M-SITE-FACTS (scripts/check_site_facts.py).
+ * KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
  * END_MODULE_CONTRACT
  * START_MODULE_MAP
  * Python helpers: Unicode regexes, code-point offsets, str methods, ordered Counter and %.12g.
+ * _canon_num: a numeric token and a decimal scale -> exact comparison key (no binary rounding).
+ * _ordinal / _calendar_day / _pair_short_dates: agreed ordinals and calendar days, not version numbers.
+ * _hour_unit / _align_hours / _time_change: keep clock precision distinct from elapsed hours.
+ * _term_groups / _term_changes: compare explicit zones, duration qualifiers and per-object rate limits.
  * Lexicon: the units/currencies, number words, months, weekdays, hedges, names and modality tables.
  * strip_utm / _strip_tracking: urllib.parse behavior, chat paste cleanup and homoglyph folding.
  * extract: text -> Facts (numbers with units/currencies, dates, URLs, names, quotes, negations, code and sentences).
+ * _quotes: same-line quotations outside code, including long direct speech. Unique word matches retain punctuation.
  * clause_spans / list_clauses / clause_span / is_list: comma/semicolon and unambiguous «и»-joined clauses.
  * _pair_dot_decimals: pair a dot time with the other text's decimal, by count and context.
  * TextIndex: one text read once (words by their first three letters, sentence ends).
- * _service_regions / _service_spans: the chat assistant's own lines around the text (head, tail, parenthetical size notes).
+ * _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
+ * _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
+ * _service_regions / _service_spans: removed wrappers, tail notes and offer spans shared by both modality passes.
  * compare: (before, after) -> {errors, checks, service, counts}, including name-number bindings.
  * render: result -> the Python checker's human-readable Russian report.
- * receipt / receipt_hint: the «Сверка скриптом: …» notes line and its frame.
+ * receipt / receipt_hint: source counts, losses and manual review in Russian.
  * END_MODULE_MAP
  */
 (function (root, factory) {
@@ -543,7 +554,7 @@
         "неделя", "недели", "недель", "нед", "месяц", "месяца", "месяцев", "мес", "год",
         "года", "лет", "году", "человек", "человека", "чел", "°C", "°С"];
     const GLUED_UNIT_RX = compile(r`(${sorted(GLUED_UNITS.map(re_escape), len, true).join("|")})(?![0-9A-Za-zА-Яа-яЁё²³])`);
-    const PREFIX_CURR_RX = compile(r`(?:(?<![\w.,])([+\-−]))?([$€£¥₽])[ \u00a0\u202f]*$`);
+    const PREFIX_CURR_RX = compile(r`(?:(?<![\w.,])([+\-−]))?([$€£¥₽])[ \u00a0\u202f]*([+\-−]?)$`);
     const PREFIX_TIME_CURR_RX = compile(r`[$€£¥₽][ \u00a0\u202f]*[+\-−]?$`);
     const DIM_RX = compile(r`[хx]((?:\d{1,3}(?:[${SEP}]\d{3})+|\d+)(?:[.,]\d+)?)`);
     const NAME_RX = compile(r`(?<![\w-])([A-ZА-ЯЁ][\w-]*[a-zа-яё][\w-]*|[A-Z]{2,}[\w-]*|[А-ЯЁ]{2,4}(?![\w-]))`);
@@ -593,8 +604,9 @@
     const SCALE_RX = compile(r`[${SEP}]+(${SCALE_ALT})(?![а-я])`, "i");
     const GLUED_SCALE_RX = compile(r`(${SCALE_ALT})(?![а-яёa-z])`);
     const SEP_STRIP_RX = compile(r`[${SEP}]|&nbsp;`, "i");
-    const SIGN_RX = compile(r`^[+\-−]`);
     const ACCT_RX = compile(r`\d{16,}`);
+    const ACCT_FIELD_RX = compile(r`\bсч[её]т\b[${SEP}]*(?:[:№][${SEP}]*){0,2}([0-9](?:[${SEP}]*[0-9]){19})(?!\w|[.,]\d|[${SEP}]*\d)`, "i");
+    const THOUSAND_RX = compile(r`\b(?:одн(?:[ау]|ой)[${SEP}]+)?тысяч(?:[ауеи]|ей)\b`, "i");
     const NUM_RX = compile(r`(?:(?<![\w.,%₽$€£¥°])[+\-−]|(?<![\w.,]))(?:\d{1,3}(?:(?:[${SEP}]|&nbsp;)\d{3})+|\d+)(?:[.,]\d+)?`, "i");
     const HTML_ENTITY_RX = compile(r`&(?:[A-Za-z]{2,8}|#x[0-9a-fA-F]{1,6}|#[0-9]{1,7});`);
     const HTML_TAG_RX = compile(r`<([a-z][a-z0-9]*)(?:\s[^<>]*)?/?>`, "i");
@@ -608,11 +620,44 @@
     const MONTH_STEM = Object.fromEntries(split_space("янв фев мар апр мая июн июл авг сен окт ноя дек").map((m, i) => [slice(m, 0, 3), i + 1]));
     MONTH_STEM["май"] = 5;
     MONTH_STEM["мае"] = 5;
+    function _ordinal_forms() {
+        const forms = {};
+        const words = split_space("первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый одиннадцатый " +
+            "двенадцатый тринадцатый четырнадцатый пятнадцатый шестнадцатый семнадцатый восемнадцатый " +
+            "девятнадцатый двадцатый тридцатый");
+        words.forEach((word, i) => {
+            const n = i < 20 ? i + 1 : 30;
+            const tails = word === "третий" ? ["ьего", "ьему", "ьем", "ьим", "ье"] : ["ого", "ому", "ом", "ым", "ое"];
+            forms[word] = [n, "й"];
+            tails.forEach((tail, k) => { forms[word.slice(0, -2) + tail] = [n, ["го", "му", "м", "м", "е"][k]]; });
+        });
+        return forms;
+    }
+    const _ORDINALS = _ordinal_forms();
+    const _TENS = r`(?:(?:двадцать|тридцать)[${SEP}]+)?`;
+    const day_words = Object.keys(_ORDINALS).filter(w => ["го", "му", "е"].includes(_ORDINALS[w][1]));
+    const _DAY = r`(?:\d{1,2}(?:-(?:го|му|е))?|${_TENS}(?:${day_words.join("|")}))`;
     const DATE_NAMED_RX = compile(
-        r`(?<![.:,/])\b(\d{1,2})(?:[ \t\u00a0]*(?:[–—-]|,|или|и|по|до)[ \t\u00a0]*(\d{1,2}))?[ \t\u00a0]+(${MONTHS})(?:[ \t\u00a0]+(\d{4}))?`, "i");
-    const DATE_DOT_RX = compile(r`\b(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b`);
+        r`(?<![.:,/])\b(${_DAY})(?:[${SEP}\t]*(?:[–—-]|,|или|и|по|до)[${SEP}\t]*(${_DAY}))?` +
+        r`[${SEP}\t]+(${MONTHS})\b(?:[${SEP}\t]+([12]\d{3})(?=\b|г(?:\.|од[ауе]?\b)))?`, "i");
+    const ORDERED_RX = compile(
+        r`(?<![\w.,:/-])(\d{1,3}-(?:й|го|му|м)|${_TENS}(?:${Object.keys(_ORDINALS).join("|")}))` +
+        r`[${SEP}]+(?:этап|шаг|пункт|тур|раунд)(а|у|е|ом)?\b`, "i");
+    const VERSION_CUE_RX = compile(r`\b(?:верси\w*|релиз\w*|сборк\w*|version|release|build):?\s*$`, "i");
+    const DATE_DOT_RX = compile(r`\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})(?=\b|г(?:\.|од[ауе]?\b))`, "i");
+    const YEAR_MARK_RX = compile(r`[${SEP}\t]*(?:г\.|год[ауе]?\b)`, "i");
+    const AMOUNT_TAIL_RX = compile(r`[.,]\d|[-–—]\d|[${SEP}\t]+\d{3}(?!\d)`);
+    const CLOCK_AFTER_FROM_RX = compile(r`[${SEP}\t]+(?:[01]?\d|2[0-3])(?:[:.][0-5]\d\b|[${SEP}]+(?:утра|дня|вечера|ночи)\b)`, "i");
     const TIME_RX = compile(r`(?<!\d:)\b([01]?\d|2[0-3])[:.]([0-5]\d)\b(?![.,:]\d)`);
     const TIME_PREP_RX = compile(r`(?<![а-яё])(?:в|к|до|после)[ \t\u00a0]+$`);
+    const _HOUR = r`0?[1-9]|1[0-2]|один|два|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать`;
+    const CLOCK_WORD_RX = compile(
+        r`\b(полдень|полудн[яю]|полночь|полуночи)\b|(?<![\w.,:/+−-])` +
+        r`(?:час|(${_HOUR})(?:[${SEP}]+(ч|час(?:а|ов)?))?)[${SEP}]+(дня|ночи|утра|вечера)\b` +
+        r`|\b(один[${SEP}]+час)\b`, "i");
+    const AT_HOUR_RX = compile(
+        r`\b(?:в|к|(?:назнач|запланир|перен[её]с)[а-яё]*(?:[${SEP}]+[а-яё]+){0,2}[${SEP}]+на)[${SEP}]+$`, "i");
+    const ZONE_RX = compile(r`[${SEP}]+(?:(мск|utc|gmt)|по[${SEP}]+([а-яё-]+(?:ому|ему))[${SEP}]+времени)\b`, "i");
     const RATIO_CUE_RX = compile(
         r`(?<![а-яё])(?:масштаб|пропорц|соотношен|отношен|формат|разрешен|сторон|экран|счет|разбав|развед|концентрац|шанс|вероятност|коэффициент|рейтинг|баланс)`, "i");
     const RATIO_COLON_RX = compile(
@@ -668,7 +713,33 @@
     ]);
     const SPACE_SPOOFERS = new Set([0x2800, 0x3164, 0xFFA0, 0x115F, 0x1160]);
     const _WS = new Set(Array.from(" \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"));
-    const URL_TAIL = ".,;:!?…*_~";
+    const URL_TAIL = ".,;:!?…";
+    const MD_URL_END = /(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*\)/y;
+
+    function _fact_url(m) {
+        // Use native offsets with the native match input, including astral text.
+        const text = m.raw.input, a = m.raw.index, raw = m.group(), b = a + raw.length;
+        let i = a;
+        while (i && (text[i - 1] === " " || text[i - 1] === "\t")) i--;
+        MD_URL_END.lastIndex = b;
+        if ((text.slice(Math.max(0, i - 2), i) === "](" && MD_URL_END.test(text)) ||
+            (a && text[a - 1] === "<" && text[b] === ">")) return raw;
+        const url = rstrip(raw, URL_TAIL), ch = url.slice(-1);
+        if (ch === "*" || ch === "_" || ch === "~") {
+            let j = a ? text.lastIndexOf(ch, a - 1) : -1;
+            if (j >= 0) {
+                const k = j + 1;
+                while (j && text[j - 1] === ch) j--;
+                const mark = text.slice(j, k);
+                if (["*", "**", "***", "_", "__", "___", "~~"].includes(mark) && url.endsWith(mark) &&
+                    (!j || PY_SPACE_SET.has(text[j - 1]) || "([«:;,.!?".includes(text[j - 1])) &&
+                    (k === a || !PY_SPACE_SET.has(text[k])) && !/[\r\n]/.test(text.slice(k, a))) {
+                    return rstrip(url.slice(0, -mark.length), URL_TAIL);
+                }
+            }
+        }
+        return url;
+    }
 
     function _url_key(url) {
         const m = match(r`((?:https?://)?[^/?#]*)(.*)`, url, "si");
@@ -732,7 +803,9 @@
     const HEDGE_G2 = ["более", "свыше", "менее", "больше", "меньше", "короче", "дольше", "дешевле", "дороже", "старше", "моложе"];
     const HEDGE_G3 = ["до", "от", "после", "кроме", "без"];
     const HEDGES = HEDGE_G1.concat(HEDGE_G2, HEDGE_G3);
-    const HEDGE_SAME = {"около": "≈", "примерно": "≈", "приблизительно": "≈", "порядка": "≈",
+    const _RANGE_BOUNDS = ["начало диапазона", "конец диапазона"];
+    const HEDGE_SAME = {[_RANGE_BOUNDS[0]]: "от", [_RANGE_BOUNDS[1]]: "до",
+        "около": "≈", "примерно": "≈", "приблизительно": "≈", "порядка": "≈",
         "не менее": "≥", "не меньше": "≥", "минимум": "≥", "не короче": "≥", "не дешевле": "≥", "не моложе": "≥",
         "не позже за": "≥", "не позднее за": "≥",
         "не более": "≤", "не больше": "≤", "максимум": "≤", "не старше": "≤", "не свыше": "≤",
@@ -748,16 +821,21 @@
     const HEDGE_CLEAN_RX = compile(r`[ \u00a0\u202f*_]+`);
     const CYR_ANY_RX = compile(r`[а-яё]`);
     const HEDGE_TOK_PARTS = sorted(HEDGES, len, true).filter(h => h !== "без" && h !== "кроме").map(h => h.replace(/ё/g, "е").split(" "));
+    // The last alternative is for direct speech only. Each unbounded run stops at either
+    // delimiter or the end of the line, even on a long string of unmatched opening marks.
     const QUOTE_RX = compile(
-        r`«((?:[^«»\n]|«[^«»\n]{0,500}»){1,500})»|„([^“”\n]{1,500})[“”]|“([^”\n]{1,500})”|(?<!\w)"(?!\s)([^"\n]{1,80})(?<!\s)"`);
+        r`«(?:[^«»\n]|«[^«»\n]{0,500}»){1,500}»|„[^“”\n]{1,500}[“”]|“[^”\n]{1,500}”|(?<!\w)"(?!\s)[^"\n]{1,80}(?<!\s)"|`
+        + r`((?<!\w)"(?!\s)[^"\r\n]{81,}(?<!\s)"|«[^«»\r\n]{501,}»|„[^„“”\r\n]{501,}[“”]|“[^“”\r\n]{501,}”)`);
     const DASH_AFTER_RX = compile(r`[*_]*(,?)[ \t\u00a0]+[—–-][ \t\u00a0]`);
     const LINE_EM_RX = compile(r`[ \t\u00a0>*_]*[—–][ \t\u00a0]*`);
     const LINE_HY_RX = compile(r`[ \t\u00a0>*_]*-[ \t\u00a0]*`);
     const COLON_BEFORE_QUOTE_RX = compile(r`:(?:[ \t\u00a0]*\r?\n[ \t\u00a0]*>)?[ \t\u00a0*_]*$`);
+    // Keep extraction and lookup in sync. «Ел», «ем» are predicates, unlike «на», «до», «ли».
+    const _NEG_TARGET = r`(?:[а-яё]{3,}|(?<!\w)е[лм](?!\w))`;
     const NEG_RX = compile(
-        r`(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?([а-яё]{3,})|(?<![а-яё])(нет|нельзя)(?![а-яё])`);
+        r`(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?(${_NEG_TARGET})|(?<![а-яё])(нет|нельзя)(?![а-яё])`);
     const NEG_WORDS_SCAN_RX = compile(
-        r`(?<![а-яё])(не|ни|без|нет|нельзя)[ \t\u00a0\u202f]+(?:[а-яё]+[ \t\u00a0\u202f]+){0,2}([а-яё]{3,})`);
+        r`(?<![а-яё])(не|ни|без|нет|нельзя)[ \t\u00a0\u202f]+(?:[а-яё]+[ \t\u00a0\u202f]+){0,2}(${_NEG_TARGET})`);
     const COMP_DELTA_WORDS = r`(?:больше|меньше|выше|ниже|дороже|дешевле|старше|моложе|раньше|позже|позднее|дольше|короче|быстрее|медленнее|крупнее|мельче|шире|уже|тяжелее|легче|лучше|хуже|чаще|реже)`;
     const COMP_DELTA_BEFORE_NA_RX = compile(r`(?<![а-яё])на[ \t\u00a0*_]+$`, "i");
     const COMP_DELTA_AFTER_RX = compile(
@@ -797,6 +875,17 @@
     const SERVICE_ABOUT_RX = compile(r`(?i)текст|вариант|верси|пост(?:а|у|ом|е)?\b|письм|сообщени|объявлени|`
         + r`рассылк|описани|карточк|ваканси|резюме|стать[яи]|объ[её]м|знак|символ|`
         + r`публикац|отправк|абзац|заголов|год\s+в\s+дат`);
+    const SERVICE_OFFER_RX = compile(
+        r`(?i)^[\s*_—–-]*(?:если\s+(?:нужно|хотите)\b[ \t\u00a0,—–-]+)?(?:я\s+)?`
+        + r`(?:могу\s+(?:(?:ещ[её]|также)\s+)?(?:изменить|сократить|переделать|переписать|доработать|сделать|`
+        + r`оформить|подготовить|адаптировать|расширить|предложить|переработать|отредактировать)|`
+        + r`сокращу|переделаю|перепишу|доработаю|адаптирую)\b([^,:;.!?…—–\r\n]*)`);
+    const _OUTPUT_NOUN = r`(?:вариант|верси|редакци|формулиров)\w*`;
+    const SERVICE_COUNTER_RX = compile(
+        r`(?i)[ \t\u00a0\u202f*_]*(?:(?:знак|символ|слов)(?:ов|а|о|и|ы)?\b|${_OUTPUT_NOUN}(?=[ \t\u00a0\u202f]*(?:текста\b|[.!?…]|$)))`);
+    const SERVICE_TALLY_RX = compile(
+        r`[:;—–-][${SEP}\t]*(${_OUTPUT_NOUN}[${SEP}\t:—–-]+(\d+)|(\d+)[${SEP}\t]+${_OUTPUT_NOUN})` +
+        r`(?=[${SEP}\t]*(?:[.,](?!\d)|[;!?…\r\n]|$))`, "i");
     const SERVICE_SIZE_RX = compile(r`(?i)готов(?:о|ый|ая|ое|ые)(?![а-яё])|(?<![а-яё])(?:знак|символ|слов)(?:ов|а|о|и|ы)?(?![а-яё])`);
     const SERVICE_PAREN_RX = compile(r`\([~≈]?\s*(?:около\s+|примерно\s+|порядка\s+|до\s+)?\d+(?:[ \t\u00a0]+\d+)*[ \t\u00a0]*`
         + r`(?:знак|символ|слов)(?:ов|а|о|и|ы)?(?![а-яё])[^)\n]{0,120}\)`, "i");
@@ -905,6 +994,8 @@
 
     // START_BLOCK_FACT_MODEL
     const _norm = text => /[ёЁ]/u.test(text) ? text.replace(/ё/gu, "е").replace(/Ё/gu, "Е") : text;
+    // A scan view only: keep every offset, line boundary and original snippet.
+    const _fold_spaces = text => text.replace(/[\u00a0\u202f]/gu, " ");
     const CASE_ENDINGS = new Set(["", "а", "я", "о", "е", "и", "ы", "у", "ю", "ой", "ей", "ою", "ею", "ом", "ем",
         "ам", "ям", "ами", "ями", "ах", "ях", "ов", "ев", "ий", "ия", "ие", "ии", "ию",
         "ием", "ией", "иею", "ья", "ье", "ью", "ьи", "ьей", "ьею", "ая", "ое", "ые",
@@ -1147,7 +1238,7 @@
     }
     const ITEM_HEAD_RX = compile(r`(?:(?:[Вв]|[Вв]о|[Уу]|[Кк]|[Кк]о|[Дд]ля)\s+)?[*_«"]*[A-ZА-ЯЁ]`);
     const ITEM_PAD_RX = compile(r`[*_]*`);
-    const AND_SPLIT_RX = compile(r`\s+и\s+`);
+    const AND_SPLIT_RX = compile(r`(?<!\s)\s+и\s+`);
     const SRC_PREP_TAIL_RX = compile(r`(?<![а-яё])(?:от|через)\s+[A-ZА-ЯЁ][\w.\s-]*$`, "i");
     const _CAP_WORD_RX = compile(r`[A-ZА-ЯЁ][\w-]*`);
     const _LOWER_CYR_RX = compile(r`[а-яё]{2,}`);
@@ -1363,34 +1454,50 @@
         out.push([start, slice(text, start)]);
         return out.filter(([, sentence]) => strip(sentence));
     }
-    function _canon_num(raw) {
-        let s = SEP_STRIP_RX.sub("", raw).replace(/,/gu, ".");
-        s = lstrip(s, "+").replace(/−/gu, "-");
-        s = decimal_ascii(s);
-        const value = s ? Number(s) : NaN;
-        return Number.isNaN(value) ? null : value;
-    }
-    function _big_num_str(raw, scale_zeros = 0) {
-        let s = SEP_STRIP_RX.sub("", raw).replace(/,/gu, ".");
-        s = lstrip(s, "+").replace(/−/gu, "-");
-        s = decimal_ascii(s);
-        const neg = s.startsWith("-");
-        const body = neg ? s.slice(1) : s;
-        const dot = body.indexOf(".");
-        let int_part = (dot < 0 ? body : body.slice(0, dot)).replace(/\D/gu, "").replace(/^0+/u, "") || "0";
-        let frac_part = (dot < 0 ? "" : body.slice(dot + 1)).replace(/\D/gu, "");
-        if (scale_zeros >= frac_part.length) {
-            int_part = (int_part + frac_part + "0".repeat(scale_zeros - frac_part.length)).replace(/^0+/u, "") || "0";
-            frac_part = "";
-        } else if (scale_zeros > 0) {
-            int_part = (int_part + frac_part.slice(0, scale_zeros)).replace(/^0+/u, "") || "0";
-            frac_part = frac_part.slice(scale_zeros);
+    function _ordinal(raw) {
+        if (/^\p{Nd}/u.test(raw)) {
+            const [digits, suffix = ""] = raw.split("-");
+            return [int(digits), lower(suffix)];
         }
-        frac_part = frac_part.replace(/0+$/u, "");
-        const sign = neg && (int_part !== "0" || frac_part) ? "-" : "";
-        return sign + int_part + (frac_part ? "." + frac_part : "");
+        const words = split_space(lower(raw));
+        let [n, suffix] = _ORDINALS[words[words.length - 1]];
+        if (words.length === 2) n = n < 10 ? WORD_NUM[words[0]] + n : 0;
+        return [n, suffix];
+    }
+    function _calendar_day(day, month, year = "") {
+        if (!(1 <= month && month <= 12)) return false;
+        let last = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+        if (month === 2 && year) {
+            const y = int(year);
+            if (y % 4 || (y % 100 === 0 && y % 400)) last = 28;
+        }
+        return 1 <= day && day <= last;
+    }
+    function _hour_unit(text, start, end, value, unit) {
+        // A scheduled hour can lack a day part. Neither duration nor «на» alone implies a clock.
+        if (!["", "ч"].includes(unit) || len(value) > 2 || !/^\p{Nd}+$/u.test(value) || int(value) > 23) return unit;
+        const cue = AT_HOUR_RX.search(slice(text, Math.max(0, start - 48), start));
+        // In «13 к 21» neither side is an hour.
+        if (!cue || (!unit && lower(char(cue.group(), 0)) === "к")) return unit;
+        const tail = slice(text, end, end + 20);
+        if (!unit && !(match(r`[${SEP}]*(?:$|[.,;!?…\n\r»)]|(?:в|у|на|по)\b)`, tail, "i") || ZONE_RX.match(tail))) return unit;
+        if (match(r`\s+(?:работы|пути|езды|сна|ожидания)\b`, tail, "i")) return unit;
+        return 1 <= int(value) && int(value) <= 12 && char(text, start) !== "0" ? "время?" : "время";
+    }
+    function _canon_num(raw, scale = 1) {
+        // Shift the decimal point on the matched digits. Long unsigned IDs keep every zero.
+        let s = len(raw) >= 5 ? SEP_STRIP_RX.sub("", raw) : raw;
+        const shift = String(scale).length - 1;
+        if (len(s) >= 16 && ACCT_RX.fullmatch(s)) return s + "0".repeat(shift);
+        if (/[^\x00-\x7f]/u.test(s)) s = decimal_ascii(s);
+        let [whole, frac = ""] = lstrip(s, "+−-").replace(/,/gu, ".").split(".");
+        whole = lstrip(whole + frac.slice(0, shift).padEnd(shift, "0"), "0") || "0";
+        frac = rstrip(frac.slice(shift), "0");
+        const sign = /^[−-]/u.test(s) && (whole !== "0" || frac) ? "-" : "";
+        return sign + whole + (frac ? "." + frac : "");
     }
     function _fmt(value) {
+        // Only for values computed from the finite lexicon of number words, not literal digits.
         if (!Number.isFinite(value)) return value < 0 ? "-inf" : (Number.isNaN(value) ? "nan" : "inf");
         return Number.isInteger(value) ? BigInt(value).toString() : format_general(value, 12);
     }
@@ -1400,6 +1507,8 @@
         const raw_u = um.group(1);
         if (lower(raw_u) === "с") {
             if (raw_u !== "с") return null;
+            if (CLOCK_AFTER_FROM_RX.match(text, um.end()) &&
+                search(r`(?<![\w.,])\d{1,2}\.\d{2}$`, slice(text, Math.max(0, pos - 7), pos))) return null;
             const tail = slice(text, um.end(), um.end() + 24);
             if (tail.startsWith(".")) {
                 const dm = BARE_S_DOT_LOWER_RX.match(_norm(tail));
@@ -1522,18 +1631,52 @@
     function _mask_code_fences(text) {
         return _mask_spans(text, _code_fence_spans(text).filter(f => f[4]).map(([a, b]) => [a, b]));
     }
+    function _quote_scan(text) {
+        // Keep backticks as non-space boundaries when the speaker quotes a command.
+        return text.includes("`") ? _mask_spans(text, _code_spans(text).map(([a, b]) => [a + 1, b - 1])) : text;
+    }
+    function _quotes(text, matching = false) {
+        // Use the same spans and speech cues for the plain and stress-preserving passes.
+        const quote_text = _fold_spaces(_quote_scan(text));
+        const qtext_len = len(quote_text);
+        const out = [];
+        for (const m of QUOTE_RX.finditer(quote_text)) {
+            const q = strip(slice(text, m.start() + 1, m.end() - 1));
+            const dash = DASH_AFTER_RX.match(slice(quote_text, m.end(), m.end() + 8));
+            let speech = Boolean(COLON_BEFORE_QUOTE_RX.search(slice(quote_text, Math.max(0, m.start() - 24), m.start())) ||
+                (dash && (dash.group(1) || ["?", "!", "…"].some(tail => q.endsWith(tail)))));
+            if (!speech) {
+                let k_left = m.start() - 1;
+                while (k_left >= 0 && " \t\u00a0>*_—–-".includes(char(quote_text, k_left))) k_left -= 1;
+                if (k_left < 0 || char(quote_text, k_left) === "\n") {
+                    const line_start = slice(quote_text, k_left + 1, m.start());
+                    if (LINE_EM_RX.fullmatch(line_start)) {
+                        speech = true;
+                    } else if (LINE_HY_RX.fullmatch(line_start)) {
+                        let k_right = m.end();
+                        while (k_right < qtext_len && ".!?…*_ \t\u00a0".includes(char(quote_text, k_right))) k_right += 1;
+                        speech = k_right === qtext_len || "\r\n".includes(char(quote_text, k_right));
+                    }
+                }
+            }
+            // Losing an external colon or comma does not remove the marks around a known quote.
+            if (matching || speech || !m.group(1)) out.push([m.start(), q, speech]);
+        }
+        return out;
+    }
     // END_BLOCK_FACT_MODEL
 
     // START_BLOCK_EXTRACT
     // START_CONTRACT: extract
     // PURPOSE: Pull the same checkable facts out of one text as check_facts.extract.
     // INPUTS: text; edited: emphasis between a hedge and a number does not hide the hedge.
-    // OUTPUTS: Facts, with Python code-point positions and the sentence list for bindings.
+    // OUTPUTS: Facts («время?» lacks a day part); pos and raw locate the original span in code points.
     // SIDE_EFFECTS: none outside internal regex/index caches.
     // END_CONTRACT: extract
     function extract(text, edited = false, stripped = false) {
         if (!stripped) text = _strip_tracking(text);
         const facts = new Facts();
+        facts.calendar_years = new Map();
         const sents = split_sentences(text);
         facts.sentences = sents.map(([, sentence]) => sentence);
         facts.starts = sents.map(([start]) => start);
@@ -1608,7 +1751,7 @@
 
         // START_BLOCK_URLS
         for (const m of finditer(URL_RX, text)) {
-            const url = rstrip(m.group(), URL_TAIL);
+            const url = _fact_url(m);
             facts.items.push(new Fact("url", _url_key(url), url, sent_of(m.start()), m.start()));
             take(m.start(), m.start() + len(url));
         }
@@ -1620,7 +1763,19 @@
             }
         }
         flush_taken();
-        const phone_rx = r`(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-])`;
+        // A phone-like group inside a labelled account is not a separate phone number.
+        if (has_cyr) {
+            for (const m of ACCT_FIELD_RX.finditer(text)) {
+                const pos = m.start(1);
+                if (free(pos, m.end()) && !(_match_unit(text, m.end()) || SCALE_RX.match(text, m.end()))) {
+                    facts.items.push(new Fact("number", _canon_num(m.group(1)), m.group(1), sent_of(pos), pos));
+                    take(pos, m.end());
+                }
+            }
+            flush_taken();
+        }
+        // Neither side of a decimal separator is an independent phone.
+        const phone_rx = r`(?<!\d[.,])(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-]|[.,]\d)`;
         for (const m of finditer(phone_rx, text)) {
             let digits = sub(r`\D`, "", m.group());
             if (free(m.start(), m.end()) && 10 <= len(digits) && len(digits) <= 15) {
@@ -1642,41 +1797,56 @@
         // END_BLOCK_URLS
 
         // START_BLOCK_DATES_TIMES
-        for (const m of finditer(r`(?<![\w.])(?:v(?=\d))?(\d+(?:\.\d+){2,})(?![\w]|\.\d)`, text, "i")) {
+        const norm_text = _norm(text);
+        for (const m of finditer(r`(?<![\w.])(?:v(?=\d))?(\d+(?:\.\d+)+)(?![\w]|\.\d)`, text, "i")) {
             const parts = m.group(1).split(".");
-            const cue = "vV".includes(char(m.group(), 0)) || search(r`(?:верси\w*|релиз\w*|сборк\w*|version|release|build)\s*$`, slice(text, Math.max(0, m.start() - 20), m.start()), "i");
-            if (parts.length === 3 && !cue && len(parts[0]) <= 2 && 1 <= int(parts[0]) && int(parts[0]) <= 31 &&
-                1 <= int(parts[1]) && int(parts[1]) <= 12 && (len(parts[2]) === 4 || (len(parts[1]) === 2 && len(parts[2]) === 2))) continue;
+            const cue = "vV".includes(char(m.group(), 0)) || VERSION_CUE_RX.search(slice(text, Math.max(0, m.start() - 24), m.start()));
+            if (!cue && parts.length === 2) continue;
+            if (!cue && parts.length === 3 && Math.max(len(parts[0]), len(parts[1])) <= 2 &&
+                (len(parts[2]) === 4 || (len(parts[1]) === 2 && len(parts[2]) === 2)) &&
+                _calendar_day(int(parts[0]), int(parts[1]), parts[2])) continue;
             if (free(m.start(), m.end())) {
                 facts.items.push(new Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start()));
                 take(m.start(), m.end());
             }
         }
         flush_taken();
-        for (const m of DATE_NAMED_RX.finditer(text)) {
-            const days = [m.group(1), m.group(2)].filter(Boolean).map(int);
-            if (!days.every(d => 1 <= d && d <= 31) || !free(m.start(), m.end())) continue;
+        for (const m of DATE_NAMED_RX.finditer(norm_text)) {
+            const days = [m.group(1), m.group(2)].filter(Boolean).map(d => _ordinal(d)[0]);
             const month = MONTH_STEM[slice(lower(m.group(3)), 0, 3)] || 0;
-            for (const day of days) {
-                facts.items.push(new Fact("date", pad2(day) + "." + pad2(month), m.group(), sent_of(m.start()), m.start(), hedge_before(m.start())));
+            let year = m.group(4), end = m.end();
+            let unit = year ? _match_unit(text, end) : null;
+            if (unit && unit.group(1) === "с" && CLOCK_AFTER_FROM_RX.match(text, unit.end())) unit = null;
+            if (year && !YEAR_MARK_RX.match(text, end) && (!("1800" <= year && year <= "2100") || AMOUNT_TAIL_RX.match(text, end) || unit || SCALE_RX.match(text, end))) {
+                year = "";
+                end = m.end(3);
             }
-            if (m.group(4)) facts.items.push(new Fact("number", m.group(4), m.group(4), sent_of(m.start()), m.start()));
-            take(m.start(), m.end());
+            if (!days.every(d => _calendar_day(d, month, year)) || !free(m.start(), end)) continue;
+            const boundRange = m.group(2) && search(r`\b(?:по|до)\b`, slice(norm_text, m.end(1), m.start(2)), "i");
+            for (const [index, day] of days.entries()) {
+                const hedgePos = index && boundRange ? m.start(2) : m.start();
+                facts.items.push(new Fact("date", pad2(day) + "." + pad2(month), slice(text, m.start(), end), sent_of(m.start()), m.start(), hedge_before(hedgePos)));
+            }
+            if (year) {
+                facts.calendar_years.set(m.start(4), [m.start(), year]);
+                facts.items.push(new Fact("number", year, year, sent_of(m.start()), m.start(4)));
+            }
+            take(m.start(), end);
         }
         flush_taken();
         for (const m of DATE_DOT_RX.finditer(text)) {
             if (free(m.start(), m.end())) {
                 const d_num = int(m.group(1)), m_num = int(m.group(2));
-                if (1 <= d_num && d_num <= 31 && 1 <= m_num && m_num <= 12) {
+                if (_calendar_day(d_num, m_num, m.group(3))) {
                     facts.items.push(new Fact("date", pad2(d_num) + "." + pad2(m_num), m.group(), sent_of(m.start()), m.start(), hedge_before(m.start())));
                     const year = len(m.group(3)) === 4 ? m.group(3) : "20" + m.group(3);
-                    facts.items.push(new Fact("number", year, m.group(3), sent_of(m.start()), m.start()));
+                    facts.calendar_years.set(m.start(3), [m.start(), year]);
+                    facts.items.push(new Fact("number", year, m.group(3), sent_of(m.start()), m.start(3)));
                     take(m.start(), m.end());
                 }
             }
         }
         flush_taken();
-        const norm_text = _norm(text);
         function _ratio_cue_before(pos) {
             const s_idx = sent_of(pos);
             const s0 = s_idx < facts.starts.length ? facts.starts[s_idx] : 0;
@@ -1698,12 +1868,33 @@
             }
         }
         flush_taken();
-        function _add_ratio(a_raw, b_raw, raw, pos) {
-            const va_n = _canon_num(a_raw), vb_n = _canon_num(b_raw);
-            if (va_n !== null && vb_n !== null && Number.isFinite(va_n) && Number.isFinite(vb_n)) {
-                const va = _fmt(va_n), vb = _fmt(vb_n);
-                if (va !== vb) facts.items.push(new Fact("ratio", va + ":" + vb, raw, sent_of(pos), pos));
+        if (has_cyr) {
+            for (const m of CLOCK_WORD_RX.finditer(norm_text)) {
+                if (!free(m.start(), m.end())) continue;
+                let hour, unit = "время";
+                if (m.group(1)) {
+                    hour = ["полночь", "полуночи"].includes(lower(m.group(1))) ? 0 : 12;
+                } else if (m.group(5)) {
+                    // Standalone «один» is not normally a quantity; only a clock cue licenses it here.
+                    hour = 1;
+                    unit = _hour_unit(text, m.start(), m.end(), "1", "");
+                    if (!unit) continue;
+                } else {
+                    const num = lower(m.group(2) || "один"), part = lower(m.group(4));
+                    if (part === "дня" && m.group(2) && !m.group(3)) continue;
+                    hour = /^\p{Nd}+$/u.test(num) ? int(num) : WORD_NUM[num] || 1;
+                    if (hour === 12) hour = part === "ночи" ? 0 : 12;
+                    else if (["дня", "вечера"].includes(part) || (part === "ночи" && hour >= 10)) hour += 12;
+                }
+                facts.items.push(new Fact("number", String(hour), slice(text, m.start(), m.end()), sent_of(m.start()),
+                                          m.start(), hedge_before(m.start()), unit));
+                take(m.start(), m.end());
             }
+            flush_taken();
+        }
+        function _add_ratio(a_raw, b_raw, raw, pos) {
+            const va = _canon_num(a_raw), vb = _canon_num(b_raw);
+            if (va !== vb) facts.items.push(new Fact("ratio", va + ":" + vb, raw, sent_of(pos), pos));
         }
         for (const m of RATIO_COLON_RX.finditer(prose_text)) {
             if (free(m.start(), m.end())) {
@@ -1776,33 +1967,22 @@
         for (const m of finditer(r`^[ \t\u00a0\u202f\ufeff]*(?:>${sp}*)*(?:#{1,6}${sp}+)?(?:[-*+]${sp}+)?(?:\*\*|__|\*|_)?(\d{1,2})[.)](?=[ \t\u00a0\u202f*_])`, text, "m")) take(m.start(1), m.end(1));
         for (const m of finditer(r`(\d)\ufe0f?\u20e3`, text)) take(m.start(1), m.end(1));
         flush_taken();
+        if (has_cyr) {
+            for (const m of ORDERED_RX.finditer(norm_text)) {
+                const [n, suffix] = _ordinal(m.group(1));
+                if (n && suffix === {"": "й", "а": "го", "у": "му", "е": "м", "ом": "м"}[lower(m.group(2) || "")] && free(m.start(), m.end())) {
+                    facts.items.push(new Fact("number", String(n), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+                    take(m.start(), m.end());
+                }
+            }
+            flush_taken();
+        }
         function _units_compat(u1, u2) {
             return u1 === u2 || (u1 === "¥" && (u2 === "JPY" || u2 === "CNY")) || (u2 === "¥" && (u1 === "JPY" || u1 === "CNY"));
         }
-        function _apply_scale(value, plain, is_acct, is_big, scale) {
-            const scale_zeros = String(scale).length - 1;
-            if (is_acct) return value + "0".repeat(scale_zeros);
-            if (is_big) return _big_num_str(plain, scale_zeros);
-            value *= scale;
-            return Number.isFinite(value) ? value : _big_num_str(plain, scale_zeros);
-        }
         function read_number(start, digits, glued = true, prefix_unit = "") {
-            let value;
-            const plain = SEP_STRIP_RX.sub("", digits);
-            const int_digits = SIGN_RX.sub("", plain).split(".", 1)[0].split(",", 1)[0];
-            const is_acct = Boolean(ACCT_RX.fullmatch(plain));
-            let is_big = !is_acct && len(int_digits) >= 16;
-            if (is_acct) {
-                value = plain;
-            } else if (is_big) {
-                value = _big_num_str(plain);
-            } else {
-                value = _canon_num(digits);
-                if (value === null) return null;
-                if (!Number.isFinite(value)) { is_big = true; value = _big_num_str(plain); }
-            }
             let end = start + len(digits);
-            let sc = null, unit = "";
+            let scale = 1, unit = "";
             if (glued && isalpha(char(text, end))) {
                 const gm = GLUED_UNIT_RX.match(text, end);
                 if (gm) {
@@ -1816,8 +1996,7 @@
                 } else {
                     const gsm = GLUED_SCALE_RX.match(text, end);
                     if (gsm) {
-                        sc = gsm;
-                        value = _apply_scale(value, plain, is_acct, is_big, SCALE[gsm.group(1)]);
+                        scale = SCALE[gsm.group(1)];
                         end = gsm.end();
                         const um = _match_unit(text, end);
                         if (um) {
@@ -1829,8 +2008,7 @@
                         }
                         if (!unit && prefix_unit) unit = prefix_unit;
                     } else if ("кk".includes(char(text, end)) && !isalpha(char(text, end + 1))) {
-                        sc = true;
-                        value = _apply_scale(value, plain, is_acct, is_big, 1000);
+                        scale = 1000;
                         end += 1;
                         const um = _match_unit(text, end);
                         if (um) {
@@ -1852,9 +2030,9 @@
                 else if (char(text, end) === "*" || char(text, end) === "_") em_end = end + 1;
                 let ch_em = char(text, em_end);
                 if (ch_em && SEP.includes(ch_em)) {
-                    sc = SCALE_RX.match(text, em_end);
+                    const sc = SCALE_RX.match(text, em_end);
                     if (sc) {
-                        value = _apply_scale(value, plain, is_acct, is_big, SCALE[lower(sc.group(1))]);
+                        scale = SCALE[lower(sc.group(1))];
                         end = sc.end();
                         em_end = end;
                         ch_em = char(text, em_end);
@@ -1880,11 +2058,12 @@
                 }
             }
             unit = upgrade_pound(unit, start);
-            if (unit === "г" && !sc && typeof value === "number" && value === int(value)
-                && 1800 <= value && value <= 2100) {
+            const value = _canon_num(digits, scale);
+            if (unit === "г" && lower(char(text, end - 1)) === "г" && scale === 1 && value.length === 4 && /^\d+$/u.test(value)
+                && "1800" <= value && value <= "2100") {
                 unit = "год";
             }
-            return [typeof value === "string" ? value : _fmt(value), unit, end];
+            return [value, unit, end];
         }
         for (const m of NUM_RX.finditer(text)) {
             const digits = m.group();
@@ -1895,7 +2074,7 @@
             if (pm && free(m.start() - len(pm.group(0)), m.start())) {
                 num_start = m.start() - len(pm.group(0));
                 prefix_unit = UNIT_CANON[lower(pm.group(2))] || pm.group(2);
-                if (["-", "−"].includes(pm.group(1)) && !["-", "−", "+"].some(s => digits.startsWith(s))) {
+                if (["-", "−"].includes(pm.group(1) || pm.group(3)) && !["-", "−", "+"].some(s => digits.startsWith(s))) {
                     neg_prefix = true;
                 }
             }
@@ -1926,6 +2105,7 @@
                 value = value.startsWith("-") ? value.slice(1) : "-" + value;
             }
             if (!unit && prefix_unit) unit = prefix_unit;
+            if (has_cyr) unit = _hour_unit(text, num_start, end3, value, unit);
             facts.items.push(new Fact("number", value, slice(text, num_start, end3), sent_of(num_start),
                                      num_start, hedge_before(num_start), unit));
             take(num_start, end3);
@@ -1948,7 +2128,7 @@
             if (!WORD_NO_CONT.has(w0)) {
                 while (true) {
                     const nxt = WORD_CONT_RX.match(norm_text, end);
-                    if (!nxt) break;
+                    if (!nxt || !free(nxt.start(), nxt.end())) break;
                     const w = Number(has(WORD_NUM, lower(nxt.group(1))) ? WORD_NUM[lower(nxt.group(1))] : 1);
                     const last_order = v % 100 === 0 && v >= 100 ? 100 : (v % 10 === 0 && v >= 20 ? 10 : 1);
                     if (last_order === 1 || w >= last_order || w !== int(w)) break;
@@ -1961,8 +2141,23 @@
             let unit = "";
             const um = _match_unit(text, end);
             if (um) { unit = upgrade_pound(_canon_unit(um.group(1)), m.start()); end = um.end(); }
-            facts.items.push(new Fact("number", _fmt(v), slice(text, m.start(), end), sent_of(m.start()), m.start(), hedge_before(m.start()), unit));
+            const value = _fmt(v);
+            unit = _hour_unit(text, m.start(), end, value, unit);
+            facts.items.push(new Fact("number", value, slice(text, m.start(), end), sent_of(m.start()), m.start(), hedge_before(m.start()), unit));
             take(m.start(), end);
+        }
+        flush_taken();
+        // A single monetary thousand, not «тысячи людей» or an already consumed scale.
+        for (const m of THOUSAND_RX.finditer(text)) {
+            const um = _match_unit(text, m.end());
+            if (!um || !free(m.start(), um.end())) continue;
+            const hedge = hedge_before(m.start());
+            if (lower(m.group()) === "тысячи" && !hedge) continue;
+            const unit = upgrade_pound(_canon_unit(um.group(1)), m.start());
+            if (["₽", "$", "€", "£", "¥", "JPY", "CNY"].includes(unit)) {
+                facts.items.push(new Fact("number", "1000", slice(text, m.start(), um.end()), sent_of(m.start()), m.start(), hedge, unit));
+                take(m.start(), um.end());
+            }
         }
         flush_taken();
         if (nbsp_spans.length) {
@@ -1970,18 +2165,19 @@
             flush_taken();
         }
         const num_idxs = [];
-        facts.items.forEach((f, idx_f) => { if (f.kind === "number" && f.unit !== "время") num_idxs.push(idx_f); });
+        facts.items.forEach((f, idx_f) => { if (f.kind === "number" && !["время", "время?"].includes(f.unit)) num_idxs.push(idx_f); });
         num_idxs.sort((a, b) => facts.items[a].pos - facts.items[b].pos);
         for (let idx_pos = 0; idx_pos + 1 < num_idxs.length; idx_pos += 1) {
             const i1 = num_idxs[idx_pos], i2 = num_idxs[idx_pos + 1];
             const f1 = facts.items[i1], f2 = facts.items[i2];
             if (f1.sent !== f2.sent) continue;
             const between = slice(text, f1.pos + len(f1.raw), f2.pos);
-            if (fullmatch(r`[–—-]`, between)) {
-                if (f1.unit && !f2.unit) f2.unit = f1.unit;
-                else if (f2.unit && !f1.unit) f1.unit = f2.unit;
-            } else if (f2.unit && !f1.unit && f1.hedge === "от" && fullmatch(r`[ \t\u00a0]+(?:до|по)[ \t\u00a0]+`, between, "i")) {
-                f1.unit = f2.unit;
+            if (fullmatch(r`[–—-]`, between) || (f1.hedge === "от" &&
+                    fullmatch(r`[${SEP}\t]+(?:до|по)[${SEP}\t]+`, between, "i"))) {
+                f1.unit = f1.unit || f2.unit;
+                f2.unit = f2.unit || f1.unit;
+                f1.hedge = f1.hedge || _RANGE_BOUNDS[0];
+                f2.hedge = f2.hedge || _RANGE_BOUNDS[1];
             }
         }
         // END_BLOCK_NUMBERS
@@ -1989,27 +2185,8 @@
         // START_BLOCK_NAMES_QUOTES
         const tag_spans = prose_text.includes("<") ? HTML_ANY_TAG_RX.finditer(prose_text).map(m => [m.start(), m.end()]) : [];
         const quote_text = _mask_spans(prose_text, tag_spans);
-        const qtext_len = len(quote_text);
-        for (const m of QUOTE_RX.finditer(quote_text)) {
-            const q = strip(m.groups().find(Boolean));
-            const dash = DASH_AFTER_RX.match(slice(quote_text, m.end(), m.end() + 8));
-            let speech = Boolean(COLON_BEFORE_QUOTE_RX.search(slice(quote_text, Math.max(0, m.start() - 24), m.start())) ||
-                (dash && (dash.group(1) || ["?", "!", "…"].some(tail => q.endsWith(tail)))));
-            if (!speech) {
-                let k_left = m.start() - 1;
-                while (k_left >= 0 && " \t\u00a0>*_—–-".includes(char(quote_text, k_left))) k_left -= 1;
-                if (k_left < 0 || char(quote_text, k_left) === "\n") {
-                    const line_start = slice(quote_text, k_left + 1, m.start());
-                    if (LINE_EM_RX.fullmatch(line_start)) {
-                        speech = true;
-                    } else if (LINE_HY_RX.fullmatch(line_start)) {
-                        let k_right = m.end();
-                        while (k_right < qtext_len && ".!?…*_ \t\u00a0".includes(char(quote_text, k_right))) k_right += 1;
-                        speech = k_right === qtext_len || "\r\n".includes(char(quote_text, k_right));
-                    }
-                }
-            }
-            facts.items.push(new Fact("quote", lower(q), q, sent_of(m.start()), m.start(), "", "", speech));
+        for (const [pos, q, speech] of _quotes(quote_text)) {
+            facts.items.push(new Fact("quote", lower(q), q, sent_of(pos), pos, "", "", speech));
         }
         let cap_buckets = null;
         function _cap_elsewhere(word, pos) {
@@ -2036,7 +2213,8 @@
                 if (!free(pos, pos + len(word))) continue;
                 const first = _is_initial(quote_text, pos);
                 if (SENT_START_STOP.has(word) || POLITE_PRONOUN.fullmatch(word)) continue;
-                if (first && !(_cap_elsewhere(word, pos) || FIRST_NAME_FORMS.has(_norm(lower(word))))) {
+                if (first && !(_cap_elsewhere(word, pos) || FIRST_NAME_FORMS.has(_norm(lower(word)))
+                        || _name_with_initials(quote_text, pos, word))) {
                     facts.items.push(new Fact("subject", word, word, sent_of(pos), pos));
                     continue;
                 }
@@ -2046,7 +2224,7 @@
         // END_BLOCK_NAMES_QUOTES
 
         // START_BLOCK_NEGATIONS
-        const low = _norm(lower(text));
+        const low = _norm(lower(prose_text));
         const low_stops = finditer(r`[.!?\n]`, low).map(sm => sm.start());
         for (const m of NEG_RX.finditer(low)) {
             if (m.group(1)) {
@@ -2101,7 +2279,7 @@
             this.text = text;
             this.stops = finditer(r`[.!?\n]`, text).map(m => m.start());
             this.buckets = new Map();
-            for (const m of finditer(r`[а-яё]{3,}`, text)) {
+            for (const m of finditer(_NEG_TARGET, text)) {
                 const key = slice(m.group(), 0, 3);
                 if (!this.buckets.has(key)) this.buckets.set(key, []);
                 this.buckets.get(key).push([m.start(), m.end(), m.group()]);
@@ -2203,6 +2381,16 @@
             const j = bisect_left(this.stops, end);
             const s_to = j < this.stops.length ? this.stops[j] : len(this.text);
             return [s_from, s_to];
+        }
+        all_questions(hits) {
+            let start, end = -1;
+            for (const [a, b] of hits) {
+                if (a >= end) {
+                    [start, end] = this.sentence(a, b);
+                    if (!search(r`(?<![а-яё])ли(?![а-яё])`, slice(this.text, start, end))) return false;
+                }
+            }
+            return true;
         }
         negated_at(start, end) {
             const [s_from, s_to] = this.sentence(start, end);
@@ -2664,9 +2852,8 @@
     }
     function _strip_tracking(text, keep_stress = false) {
         function fix_url(m) {
-            const url = m.group();
-            const tail = slice(url, len(rstrip(url, URL_TAIL)));
-            return strip_utm(slice(url, 0, len(url) - len(tail)))[0] + tail;
+            const url = _fact_url(m);
+            return strip_utm(url)[0] + m.group().slice(url.length);
         }
         function fix_homo(m) {
             const word = m.group(1);
@@ -2735,10 +2922,11 @@
     // The parts of the source that are the chat assistant's own lines around the text: the
     // head ("Готово, вот текст:"), parenthetical length notes ("(≈253 знака…)") and the tail
     // ("Если нужно, могу переделать текст…", "Пара уточнений: …"). Their values are not facts of
-    // the text. Returns [all_spans, tail_spans].
+    // the text. Returns [all_spans, notes eligible for service dates, offers (start, end, end of introductory words)].
     // G1: a span counts only when the edit does not keep its beginning: a wrapper the edit kept
     // is still the author's text, and a fact lost with it is an error.
     function _service_regions(before, after_norm) {
+        before = _fold_spaces(before);
         const seps = SERVICE_SEP_RX.finditer(before);
         const parts = [];
         let prev = 0;
@@ -2758,23 +2946,35 @@
             parts.push([prev, len(before)]);
             head_rx = SERVICE_HEAD_STRICT_RX;
         }
+        while (parts.length > 1 && !strip(slice(before, ...parts[parts.length - 1]))) parts.pop();
         const spans = [];
         const tails = [];
+        const offers = [];
         if (parts.length > 1) {
             const body = strip(slice(before, parts[0][0], parts[0][1]));
             const about = SERVICE_SIZE_RX.search(body) || rstrip(body, "*_ ").endsWith(":");
             if (len(body) <= 300 && !body.includes("\n") && head_rx.match(body) && about) spans.push(parts[0]);
         }
         let i = parts.length - 1;
-        while (i >= 0) {
-            const body = strip(slice(before, parts[i][0], parts[i][1]));
+        while (i > 0) {
+            let [a, b] = parts[i];
+            const block = slice(before, a, b);
+            const body = strip(block);
             if (!SERVICE_TAIL_RX.match(body.split("\n", 1)[0])) break;
-            if (!SERVICE_ABOUT_RX.search(body) || (!seps.length && !SERVICE_FIRST_RX.search(body))) break;
-            spans.push(parts[i]);
-            tails.push(parts[i]);
+            if (match(r`(?i)^\W*(?:если|могу)\b`, body)) {
+                // Delivering a letter is not editing it. Nor does an offer own the next clause.
+                const offer = SERVICE_OFFER_RX.match(block);
+                if (!offer || !(SERVICE_ABOUT_RX.search(offer.group(1)) || SERVICE_SIZE_RX.search(offer.group(1)))) break;
+                b = a + offer.end();
+                offers.push([a, b, a + offer.start(1)]);
+            } else {
+                if (!SERVICE_ABOUT_RX.search(body) || (!seps.length && !SERVICE_FIRST_RX.search(body))) break;
+                tails.push([a, b]);
+            }
+            spans.push([a, b]);
             i -= 1;
         }
-        const after_lf = after_norm.replace(/\r\n/g, "\n");
+        const after_lf = _fold_spaces(after_norm).replace(/\r\n/g, "\n");
         const kept = [];
         for (const [a, b] of spans) {
             const key = slice(_norm(lower(strip(slice(before, a, b)).replace(/\r\n/g, "\n"))), 0, 20);
@@ -2802,7 +3002,7 @@
                 }
             }
         }
-        return [kept, kept_tails];
+        return [kept, kept_tails, offers.filter(([a, b]) => kept.some(([x, y]) => a === x && b === y))];
     }
     function _service_spans(before, after_norm) {
         return _service_regions(before, after_norm)[0];
@@ -2810,6 +3010,59 @@
     // END_BLOCK_SERVICE
 
     // START_BLOCK_DOT_DECIMALS
+    function _pair_short_dates(mine, other) {
+        const known = new Set(other.of("date").map(f => f.value)), own = new Set(mine.of("date").map(f => f.value));
+        if (!known.size && !own.size) return;
+        for (const f of other.of("number")) {
+            if (!["", "время"].includes(f.unit)) continue;
+            const m = match(r`^(\d{1,2})\.(\d{2})$`, f.raw);
+            if (!m) continue;
+            const key = pad2(int(m.group(1))) + "." + pad2(int(m.group(2)));
+            if (own.has(key)) known.add(key);
+        }
+        if (!known.size) return;
+        const date_mine = new Counter(mine.of("date").map(f => f.value));
+        const date_other = new Counter(other.of("date").map(f => f.value));
+        const num_mine = new Counter(mine.of("number").map(f => f.value));
+        const num_other = new Counter(other.of("number").map(f => f.value));
+        // Reserve actual clock-range endpoints; another occurrence can still be a calendar date.
+        const clocks = new Map(mine.of("number").filter(f => f.unit === "время").map(f => [f.pos, f.raw]));
+        const bounds = new Set();
+        if (clocks.size >= 2 && [...clocks.values()].some(raw => raw.includes("."))) {
+            const token = r`(\d{1,2}[:.]\d{2})`, gap = r`[${SEP}\t]+`;
+            for (const [i, sent] of mine.sentences.entries()) {
+                for (const m of finditer(r`\bс${gap}${token}${gap}до${gap}${token}\b`, sent, "i")) {
+                    const ends = [1, 2].map(k => mine.starts[i] + m.start(k)), raws = m.groups();
+                    if (ends.every((p, j) => clocks.get(p) === raws[j]) &&
+                        raws.some(raw => raw.includes(":") || !_calendar_day(...raw.split(".").map(int)))) {
+                        for (const p of ends) bounds.add(p);
+                    }
+                }
+            }
+        }
+        const items = bounds.size ? [...mine.items].sort((a, b) => bounds.has(a.pos) - bounds.has(b.pos)) : mine.items;
+        for (const f of items) {
+            if (f.kind !== "number" || !["", "время"].includes(f.unit)) continue;
+            const m = match(r`^(\d{1,2})\.(\d{2})$`, f.raw);
+            if (!m) continue;
+            const key = pad2(int(m.group(1))) + "." + pad2(int(m.group(2)));
+            if (!known.has(key)) continue;
+            const pos = f.pos - mine.starts[f.sent], sent = mine.sentences[f.sent];
+            const left = _norm(lower(slice(sent, Math.max(0, pos - 60), pos)));
+            const right = _norm(lower(slice(sent, pos + len(f.raw), pos + len(f.raw) + 32)));
+            const invoice_date = search(r`(?:№|\bномер)[ \t\u00a0\u202f]*[\w/-]+[ \t\u00a0\u202f]+от[ \t\u00a0\u202f]+$`, left);
+            const alt = _canon_num(f.raw);
+            if (VERSION_CUE_RX.search(left) || (!invoice_date && RATIO_CUE_RX.search(left)) ||
+                search(r`\b(?:в|доля|число|значение|цена|время|таймер)[: \t\u00a0\u202f]*$`, left) || ZONE_RX.match(right) ||
+                match(r`^[${SEP}]+(?:утра|дня|вечера|ночи)\b`, right) ||
+                (date_mine.get(key) >= date_other.get(key) && (
+                    bounds.has(f.pos) || num_other.get(f.value) >= num_mine.get(f.value) ||
+                    (alt !== f.value && num_other.get(alt) > num_mine.get(alt))))) continue;
+            date_mine.set(key, date_mine.get(key) + 1);
+            num_mine.set(f.value, num_mine.get(f.value) - 1);
+            Object.assign(f, {kind: "date", value: key, unit: ""});
+        }
+    }
     function _pair_dot_decimals(mine, other) {
         const count = (facts, value) => facts.items.filter(f => f.kind === "number" && f.value === value).length;
         function stems(facts, f) {
@@ -2821,13 +3074,11 @@
         }
         const dots = new Map();
         mine.items.forEach((f, i) => {
-            if (f.kind === "number" && f.unit === "время" && f.raw.includes(".")) append_to(dots, f.value, i);
+            if (f.kind === "number" && f.unit === "время" && f.raw.includes(".") && TIME_RX.fullmatch(f.raw)) append_to(dots, f.value, i);
         });
         const checks = [];
         for (const [value, idxs] of dots) {
-            const num = _canon_num(mine.items[idxs[0]].raw);
-            if (num === null) continue;
-            const alt = _fmt(num);
+            const alt = _canon_num(mine.items[idxs[0]].raw);
             const n = Math.min(count(mine, value) - count(other, value), count(other, alt) - count(mine, alt), idxs.length);
             if (n <= 0) continue;
             const twin = other.items.find(f => f.kind === "number" && f.value === alt).raw;
@@ -3420,14 +3671,685 @@
         return out;
     }
 
+    // START_BLOCK_LOCAL_LINKS
+    // START_CONTRACT: _link_changes
+    // PURPOSE: Ignore reordering and cancel repeated intact links before pairing residuals.
+    // INPUTS: Two streams of [anchor, value, original evidence], in text order.
+    // OUTPUTS: Only unambiguous one-to-one changes, including their multiplicity.
+    // SIDE_EFFECTS: none.
+    // END_CONTRACT: _link_changes
+    function* _link_changes(before, after) {
+        function index(rows) {
+            const groups = new Map();
+            for (const [key, value, raw] of rows) {
+                const k = JSON.stringify(key), v = JSON.stringify(value);
+                if (!groups.has(k)) groups.set(k, {key, group: new Map()});
+                const {group} = groups.get(k);
+                if (!group.has(v)) group.set(v, {value, count: 0, raw});
+                group.get(v).count += 1;
+            }
+            return groups;
+        }
+        function residual(group, other) {
+            let found = null;
+            for (const [v, {value, count, raw}] of group) {
+                const n = count - (other.has(v) ? other.get(v).count : 0);
+                if (n > 0) {
+                    if (found) return null;
+                    found = {value, raw, n};
+                }
+            }
+            return found;
+        }
+
+        const left = index(before), right = index(after);
+        for (const [k, {key, group}] of left) {
+            if (right.has(k)) {
+                const other = right.get(k).group;
+                const old = residual(group, other), next = residual(other, group);
+                if (old && next && old.n === next.n) {
+                    yield [key, old.value, next.value, old.raw, next.raw, old.n];
+                }
+            }
+        }
+    }
+
+    const _MODES = new Map();
+    for (const [mode, forms] of [
+        ["allow", "можно вправе разрешен разрешено разрешена разрешены разрешается допускается"],
+        ["can", "может могут можете можем могу"],
+        ["advise", "рекомендуем рекомендуют рекомендуется рекомендовано советуем советуют"],
+        ["require", "надо нужно необходимо требуется должен должна должны должно обязан обязана обязаны обязано " +
+                    "обязателен обязательна обязательно обязательны"],
+        ["ban", "нельзя запрещен запрещена запрещено запрещены запрещается"]
+    ]) {
+        for (const word of split_space(forms)) _MODES.set(word, mode);
+    }
+    _MODES.set("по желанию", "allow");
+    const _ACTION_NOUNS = {"оплата": "оплатить", "возврат": "вернуть", "доставка": "доставить", "обмен": "обменять",
+                           "вход": "войти", "проезд": "проехать", "проверка": "проверить", "отправка": "отправить"};
+    const _INFINITIVE = compile(r`[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?`);
+    const _LINK_SPLIT = compile(r`[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b`, "i");
+    const _LINK_WORDS = compile(r`(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]`);
+    const _LINK_LABELS = {mode: "степень обязательности", scope: "ограничение", doubt: "уверенность", polarity: "отрицание",
+                          command: "усиление повелительной формы", trend: "направление изменения",
+                          venue: "открытие или закрытие"};
+    const _LINK_KINDS = {trend: "direction", venue: "direction", polarity: "inverted"};
+
+    function _modal_link(words) {
+        const cues = [];
+        words.forEach((w, i) => { if (_MODES.has(w)) cues.push(i); });
+        if (cues.length !== 1 || words.includes("ли")) return null;
+        const i = cues[0];
+        const cue = words[i], rest = words.slice(0, i).concat(words.slice(i + 1));
+        let verbs = rest.filter(w => _INFINITIVE.fullmatch(w));
+        if (!verbs.length) {
+            // Compare an action noun with the verb only in the absence of another predicate.
+            verbs = rest.filter(w => has(_ACTION_NOUNS, w) || w.endsWith("ние") || w.endsWith("ция"));
+            if (verbs.length !== 1) return null;
+            rest[rest.indexOf(verbs[0])] = _ACTION_NOUNS[verbs[0]] || verbs[0];
+        }
+        // Preserve order with several candidates, including nouns like «печать».
+        const key = verbs.length === 1 ? sorted(rest) : ["", ...rest];
+        // «Не обязан платить» and «обязан не платить» have different scopes.
+        let mode = _MODES.get(cue);
+        const counted = cue === "можно" || mode === "can" ? "может" : "";
+        if (i && words[i - 1] === "не") mode = "not-" + mode;
+        return [key, [mode, counted]];
+    }
+
+    const _METRICS = new Set(split_space("цена цены стоимость спрос выручка доход доходы расход расходы прибыль продажи доля " +
+                                         "ставка ставки объем количество число уровень курс тариф тарифы затраты показатель"));
+    const _TREND = compile(
+        r`((?:вы|под)?рос(?:л[аои])?|(?:вы)?раст(?:ет|ут)|(?:повысил|увеличил|поднял)[аои]?(?:ся|сь)?)|` +
+        r`упал[аои]?|пада(?:ет|ют)|упад(?:ет|ут)|(?:снизи|уменьши|сократи|понизи)л[аои]?(?:ся|сь)?`);
+    const _VENUES = new Set(split_space("точку точка магазин офис склад филиал отделение кафе кассу касса пункт центр зал " +
+                                        "ресторан завод школу школа музей станцию станция"));
+    const _OPEN_CLOSE = compile(r`(от|за)кр(?:ы(?:ть|л[аои]?|т[аоы]?|ва(?:ем|ет|ют|ю|ть|л[аои]?))|о(?:ет|ем|ют|ю|йте))(?:ся|сь)?`);
+
+    function _venue_object(words, verb, place) {
+        // A shop can itself open an account. Check that the venue is the object.
+        if (place + 1 < words.length && ["меню", "доступа", "зрения", "договора"].includes(words[place + 1])) return false;
+        if (verb < place) {
+            return place === verb + 1 || (place === verb + 2 && /(?:ый|ий|ой|ую|юю|ое|ее)$/u.test(words[verb + 1]));
+        }
+        return (verb === place + 1 || (verb === place + 2 && words[place + 1] === "мы")) &&
+            (words[place].endsWith("у") || /(?:ыт[аоы]?|ся|сь|ли|ют|ем)$/u.test(words[verb]));
+    }
+
+    function* _direction_links(words) {
+        if (words.some(w => NEG_WORDS.has(w) || w === "ли")) return;
+        // Keep the metric, ordered bounds and units together, never just the shared digit.
+        if (words.filter(w => _METRICS.has(w)).length === 1 && words.some((w, i) =>
+                i > 0 && DECIMAL_RX.test(char(w, 0)) && ["на", "с", "со", "до", "в", "от"].includes(words[i - 1]))) {
+            const hits = [];
+            words.forEach((w, i) => { const m = _TREND.fullmatch(w); if (m) hits.push([i, m]); });
+            if (hits.length === 1) {
+                const [i, m] = hits[0];
+                yield [["trend", words.slice(0, i).concat(words.slice(i + 1))], [m.group(1) ? "up" : "down", ""]];
+            }
+        }
+        // «Открыть глаза», «закрыть вопрос» and bank accounts are not premises.
+        const venues = [];
+        words.forEach((w, i) => { if (_VENUES.has(w)) venues.push(i); });
+        if (venues.length === 1) {
+            const hits = [];
+            words.forEach((w, i) => { const m = _OPEN_CLOSE.fullmatch(w); if (m) hits.push([i, m]); });
+            if (hits.length === 1 && _venue_object(words, hits[0][0], venues[0])) {
+                const [i, m] = hits[0];
+                yield [["venue", words.slice(0, i).concat(words.slice(i + 1))], [m.group(1), ""]];
+            }
+        }
+    }
+
+    function* _clause_links(text, flags, shared_neg) {
+        for (const part of text.split(_LINK_SPLIT.findRx)) {
+            const raw = strip(part);
+            if (!raw) continue;
+            const words = _LINK_WORDS.findall(split_space(_norm(lower(raw))).join(" "));
+            const link = _modal_link(words);
+            if (link && (flags.has("ban") || !words.includes("нельзя"))) yield [["mode", link[0]], link[1], raw];
+            if (shared_neg.size && !link && !words.includes("ли")) {
+                const hits = [];
+                words.forEach((w, i) => { if (shared_neg.has(w)) hits.push(i); });
+                if (hits.length === 1) {
+                    const i = hits[0];
+                    const neg = i > 0 && words[i - 1] === "не";
+                    if (words.filter(w => w === "не").length === Number(neg) && words.length > 1 + Number(neg)) {
+                        const rest = neg ? words.slice(0, i - 1).concat(words.slice(i)) : words;
+                        yield [["polarity", sorted(rest)], [neg, ""], raw];
+                    }
+                }
+            }
+            if (flags.has("scope")) {
+                const marks = [];
+                words.forEach((w, i) => { if (w === "только" || w === "лишь") marks.push(i); });
+                if (!marks.length) {
+                    yield [["scope", sorted(words)], ["", ""], raw];
+                } else if (marks.length === 1) {
+                    const i = marks[0];
+                    if (i && words[i - 1] === "не") {
+                        yield [["scope", sorted(words.slice(0, i - 1).concat(words.slice(i + 1)))], ["", ""], raw];
+                    } else if (i + 1 < words.length && words[i + 1] !== "что" && !(i && words[i - 1] === "как")) {
+                        const n = ITEM_LEAD_PREPS.has(words[i + 1]) ? 2 : 1;
+                        const focus = words.slice(i + 1, i + 1 + n).join(" ");
+                        yield [["scope", sorted(words.slice(0, i).concat(words.slice(i + 1)))], [focus, "только"], raw];
+                    }
+                }
+            }
+            if (flags.has("command") && !words.some(w => ["не", "вы", "ли", "если"].includes(w))
+                    && words.filter((w, j) => (!j || !ITEM_LEAD_PREPS.has(words[j - 1]))
+                        && fullmatch(r`[а-я]{2,}[ийь]те`, w)).length === 1) {
+                const rest = words.filter(w => w !== "обязательно");
+                yield [["command", sorted(rest)], [rest.length !== words.length, ""], raw];
+            }
+            if (flags.has("doubt") && words.some(w => fullmatch(r`[а-я]{3,}[еиуюая]т(?:ся)?`, w))) {
+                const rest = words.filter(w => w !== "вряд ли");
+                yield [["doubt", sorted(rest)], [rest.length !== words.length, ""], raw];
+            }
+            for (const [key, value] of _direction_links(words)) yield [key, value, raw];
+        }
+    }
+
+    function _local_checks(before, after, fb, fa) {
+        // A verb can stay negated elsewhere. Check its arguments, not just its presence.
+        function negated(facts) {
+            return new Set(facts.of("negation").filter(f => f.hedge === "не" && f.unit !== "polar_li"
+                && fullmatch(r`[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?`, f.value)).map(f => f.value));
+        }
+        // Only consume cues explained by a local pairing, not unrelated lost «может».
+        const used_b = new Counter(), used_a = new Counter(), changes = new Map();
+        if (before !== after) {
+            const flags = new Set();
+            for (const [topic, rx] of [["scope", "только|лишь"], ["doubt", "вряд"], ["command", "обязательно"]]) {
+                if (search(rx, before, "i") || search(rx, after, "i")) flags.add(topic);
+            }
+            // Leave a disappearing «нельзя» to the stricter negation check.
+            if (search(r`\bнельзя\b`, after, "i")) flags.add("ban");
+            const shared_neg = intersection(negated(fb), negated(fa));
+            const rows = _link_changes(_clause_links(before, flags, shared_neg), _clause_links(after, flags, shared_neg));
+            for (const [[topic], old, next, src, edit, n] of rows) {
+                if (topic === "mode" && ((old[0] === "can" && next[0] === "allow") || (old[0] === "allow" && next[0] === "can"))) continue;
+                used_b.set(old[1], used_b.get(old[1]) + n);
+                used_a.set(next[1], used_a.get(next[1]) + n);
+                if (old[0] !== next[0]) append_to(changes, topic, `«${src}» → «${edit}»`);
+            }
+        }
+        const items = Array.from(changes, ([k, parts]) => ({kind: _LINK_KINDS[k] || "modality",
+            what: _LINK_LABELS[k], detail: parts.join("; ")}));
+        return [items, used_b, used_a];
+    }
+
+    function _additive_pairs(src, dst) {
+        const forms = new Counter();
+        for (const m of finditer(r`\bне\s+только\s+([^,;.!?\n]{1,120}),\s*но\s+и(?=\s+(\w+(?:-\w+)*))`, src)) {
+            const left = split_space(m.group(1));
+            if (!left.length) continue;
+            const form = left.concat(["и", m.group(2)]).map(re_escape).join(r`\s+`);
+            const rx = r`(?<!\w)` + form + r`(?![\w-])`;
+            forms.set(rx, forms.get(rx) + 1);
+        }
+        let n = 0;
+        for (const [rx, count] of forms) n += Math.min(count, Math.max(0, findall(rx, dst).length - findall(rx, src).length));
+        return n;
+    }
+    // END_BLOCK_LOCAL_LINKS
+
+    // START_BLOCK_IDENTITY_LINKS
+    const _PERSON_PART = compile(r`[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?`);
+    const _LETTER_LABEL = compile(r`\b(?:план|вариант|пункт|раздел|приложение|группа|класс|корпус|тип|схема)\s+$`, "i");
+
+    function _name_with_initials(text, pos, word) {
+        // Preserve surname offsets for the name table and the full form for diagnostics.
+        if (!_PERSON_PART.fullmatch(word)) return "";
+        const surname = search(r`(?:ов|ев|ёв|ин|ын|ский|ская|енко)[ауы]?$`, word);
+        let m = search(r`(?<![\w-])(?:[А-ЯЁ]\.[ \t\u00a0\u202f]{0,4}){1,2}$(?!\n)`, slice(text, Math.max(0, pos - 16), pos));
+        if (m) {
+            const start = pos - len(m.group());
+            if (m.group().split(".").length === 3 || (surname && !_LETTER_LABEL.search(slice(text, Math.max(0, start - 24), start)))) {
+                return m.group() + word;
+            }
+        }
+        if (surname) {
+            const end = pos + len(word);
+            m = match(r`[ \t\u00a0\u202f]{1,4}[А-ЯЁ]\.[ \t\u00a0\u202f]{0,4}[А-ЯЁ]\.(?!\w|[ \t\u00a0\u202f]*[А-ЯЁ])`,
+                      slice(text, end, end + 20));
+            if (m) return word + m.group();
+        }
+        return "";
+    }
+
+    function _person_groups(facts, text) {
+        // Unknown capitals still compete for a date. Do not mix given names and surnames.
+        const groups = [];
+        for (const f of facts.of("name")) {
+            if (groups.length) {
+                const group = groups[groups.length - 1], prev = group[group.length - 1];
+                if (f.sent === prev.sent && isspace(slice(text, prev.pos + len(prev.raw), f.pos))) {
+                    group.push(f);
+                    continue;
+                }
+            }
+            groups.push([f]);
+        }
+        const people = [];
+        for (const group of groups) {
+            const first = group[0], last = group[group.length - 1];
+            const full = group.length === 1 ? _name_with_initials(text, first.pos, first.raw) : "";
+            const raw = full || slice(text, first.pos, last.pos + len(last.raw));
+            let key = group.map(n => _norm(lower(n.raw)));
+            if (full) {
+                key = [_norm(lower(findall(r`[А-ЯЁ]\.`, full).join(""))), key[0]];
+            } else if (group.length > 3 || !group.every(n => _PERSON_PART.fullmatch(n.raw))) {
+                key = [];
+            } else if (group.length === 2 && FIRST_NAME_FORMS.has(key[1]) && fullmatch(r`[а-я]{3,}[ое]в(?:[ау]|ым|ой)?`, key[0])) {
+                // FIRST_NAME_FORMS also contains surnames: «Петрова Ивана» is not «Петра Иванова».
+                key.reverse();
+            } else if (!FIRST_NAME_FORMS.has(key[0]) || (group.length > 1 && FIRST_NAMES.has(last.raw))
+                    || (group.length === 3 && !search(r`(?:ич|вна|ична)$`, key[1]))) {
+                key = [];
+            }
+            people.push({key, raw, parts: group});
+        }
+        return people;
+    }
+
+    function _same_person(p, q) {
+        return p.key.length === q.key.length && p.key[0].includes(".") === q.key[0].includes(".")
+            && p.key.every((x, i) => _same_name_case_fleeting(x, q.key[i]));
+    }
+
+    function _changed_person(left, right) {
+        // Cancel intact identities first; competing unmatched people stay with token checks.
+        let a = left.filter(p => p.key.length), b = right.filter(p => p.key.length);
+        if (a.length > 1 || b.length > 1) {
+            const a0 = a, b0 = b;
+            a = a0.filter(p => !b0.some(q => _same_person(p, q)));
+            b = b0.filter(q => !a0.some(p => _same_person(p, q)));
+        }
+        if (a.length !== 1 || b.length !== 1) return null;
+        const src = a[0].key, edit = b[0].key;
+        if (Math.min(src.length, edit.length) < 2) return null;
+        if (src.length !== edit.length || src[0].includes(".") !== edit[0].includes(".")) {
+            return _same_name_case_fleeting(src[src.length - 1], edit[edit.length - 1]) ? null : [a[0], b[0]];
+        }
+        if (!src.every((x, i) => _same_name_case_fleeting(x, edit[i]))) return [a[0], b[0]];
+        return null;
+    }
+
+    function _calendar_exchange(a, b, c, d) {
+        return a.every((w, i) => (w === d[i] && b[i] === c[i]) || (w === b[i] && c[i] === d[i]));
+    }
+    function* _date_links(facts, people) {
+        const dates = facts.of("date").filter(d => DECIMAL_RX.test(char(d.value, 0)));
+        if (dates.length < 2) return;
+        const years = new Map(facts.calendar_years.values());
+        const by_sent = new Map(), names = new Map();
+        for (const d of sorted(dates, f => f.pos)) append_to(by_sent, d.sent, d);
+        for (const person of people) append_to(names, person.parts[0].sent, person);
+        for (const [si, items] of by_sent) {
+            if (!names.has(si)) continue;
+            const s0 = facts.starts[si], sent = facts.sentences[si];
+            const owners = names.get(si);
+            const starts = owners.map(p => p.parts[0].pos - s0);
+            const days = items.map(d => d.pos - s0);
+            function who(a, b) {
+                const i = bisect_left(starts, a), found = [];
+                for (let j = i; j < Math.min(i + 2, starts.length); j += 1) {
+                    if (starts[j] < b) found.push(new Set([j]));
+                }
+                return found;
+            }
+
+            for (const [a, b] of list_clauses(sent, days, who)) {
+                const i = bisect_left(days, a);
+                if (i >= days.length || days[i] >= b || (i + 1 < days.length && days[i + 1] < b) || who(a, b).length !== 1) continue;
+                const owner = owners[bisect_left(starts, a)];
+                if (!owner.key.length) continue;
+                // The participant or calendar date opens the item, not «по словам Ивана».
+                const first = owner.parts[0];
+                const head = first.pos - find(owner.raw, first.raw) - s0;
+                const prefix = lower(strip(slice(sent, a, Math.max(a, Math.min(head, days[i])))));
+                if (!["", "а", "но", "и"].includes(prefix) && !Array.from(prefix).every(c => _is_emoji(c) || "*•-\ufe0f\u200d".includes(c))) continue;
+                const d = items[i];
+                yield [owner.key, [d.value, years.get(d.pos) || ""], [owner.raw, d.raw]];
+            }
+        }
+    }
+
+    // One quoted legal name and a labelled field on that line or the next, not a column.
+    const _INN = compile(
+        r`^[ \t\u00a0\u202f]*((?:ООО|АО|ОАО|ПАО|ЗАО)[ \t\u00a0\u202f]+(?:«[^«»|\r\n]+»|"[^"|\r\n]+"))` +
+        r`[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?` +
+        r`([0-9]{10}(?:[0-9]{2})?)[ \t\u00a0\u202f]*[.;]?\r?$`, "m");
+
+    function* _tax_links(text) {
+        for (const m of _INN.finditer(text)) {
+            const [owner, digits] = m.groups();
+            const key = split_space(_norm(lower(owner))).join(" ").replace(/[«»]/gu, '"');
+            yield [["inn", key], digits, [owner, digits]];
+        }
+    }
+
+    function _align_person_keys(left_keys, right_keys) {
+        const lMap = new Map(left_keys.map(k => [JSON.stringify(k), k]));
+        const rMap = new Map(right_keys.map(k => [JSON.stringify(k), k]));
+        const lOnly = Array.from(lMap.entries()).filter(([s]) => !rMap.has(s));
+        const rOnly = Array.from(rMap.entries()).filter(([s]) => !lMap.has(s));
+        const cands = new Map(), counts = new Map();
+        for (const [rs, rk] of rOnly) {
+            const hits = lOnly.filter(([, lk]) => lk.length === rk.length && lk.every((x, i) => _same_name_case_fleeting(x, rk[i])));
+            if (hits.length === 1) {
+                const [ls, lk] = hits[0];
+                cands.set(rs, [ls, lk]);
+                counts.set(ls, (counts.get(ls) || 0) + 1);
+            }
+        }
+        const remap = new Map();
+        for (const [rs, [ls, lk]] of cands) {
+            if (counts.get(ls) === 1) remap.set(rs, [ls, lk]);
+        }
+        return remap;
+    }
+
+    // START_CONTRACT: _binding_checks
+    // PURPOSE: Report both sides of a reciprocal exchange once, not as lost facts.
+    // INPUTS: Extracted dates and names, code-masked prose; never the nearest number.
+    // OUTPUTS: Zero or one check per field type. Amount errors are independent.
+    // SIDE_EFFECTS: none.
+    // END_CONTRACT: _binding_checks
+    function _binding_checks(fb, fa, before, after, people_b, people_a) {
+        const checks = [];
+        for (const [kind, label, left, right] of [
+            ["date_binding", "дат", _date_links(fb, people_b), _date_links(fa, people_a)],
+            ["tax_binding", "ИНН", _tax_links(before), _tax_links(after)]
+        ]) {
+            const ls = kind === "date_binding" ? Array.from(left) : left;
+            let rs = kind === "date_binding" ? Array.from(right) : right;
+            if (kind === "date_binding") {
+                const remap = _align_person_keys(ls.map(r => r[0]), rs.map(r => r[0]));
+                if (remap.size) rs = rs.map(([k, v, raw]) => {
+                    const hit = remap.get(JSON.stringify(k));
+                    return [hit ? hit[1] : k, v, raw];
+                });
+            }
+            const delta = Array.from(_link_changes(ls, rs));
+            if (kind === "tax_binding") {
+                // Several disjoint reciprocal exchanges are still one field warning.
+                const mates = new Map(delta.map(row => [row[1], row]));
+                if (!delta.length || mates.size !== delta.length || !delta.every(row => {
+                    const partner = mates.get(row[2]);
+                    return partner && partner[2] === row[1] && partner[5] === row[5];
+                })) continue;
+            } else {
+                if (delta.length !== 2) continue;
+                const [x, y] = delta;
+                if (x[5] !== y[5]) continue;
+                const values = rows => new Map(rows.map(([, value, raw]) => [JSON.stringify(raw), value]));
+                const original = values(ls), edited = values(rs);
+                const oldX = original.get(JSON.stringify(x[3])), newX = edited.get(JSON.stringify(x[4]));
+                const oldY = original.get(JSON.stringify(y[3])), newY = edited.get(JSON.stringify(y[4]));
+                if (!_calendar_exchange(oldX, newX, oldY, newY)) continue;
+            }
+            const field = kind === "tax_binding" ? "ИНН " : "";
+            const parts = delta.map(([, , , src, edit]) => `${src[0]} — ${field}${src[1]} → ${edit[1]}`);
+            checks.push({kind, what: "привязка " + label, detail: parts.join("; ")});
+        }
+        return checks;
+    }
+    // END_BLOCK_IDENTITY_LINKS
+
     // START_BLOCK_COMPARE
+    function _align_hours(src, dst) {
+        // Pair only surplus mentions. Move a comparison key, never infer a missing day part.
+        function surplus(group, other, unit) {
+            return Math.min(group.length - other.length,
+                group.filter(f => f.unit === unit).length - other.filter(f => f.unit === unit).length);
+        }
+        for (let h = 1; h <= 12; h += 1) {
+            const key = String(h), alt = String((h + 12) % 24);
+            if (!src.has(key) || !dst.has(alt)) continue;
+            let count = Math.min(surplus(src.get(key), dst.get(key) || [], "время?"),
+                surplus(dst.get(alt), src.get(alt) || [], "время"));
+            if (count <= 0) continue;
+            const group = src.get(key);
+            src.delete(key);
+            for (const f of group) {
+                if (count && f.unit === "время?") {
+                    append_to(src, alt, f);
+                    count -= 1;
+                } else append_to(src, key, f);
+            }
+        }
+    }
+    function _one_change(old, fresh, key) {
+        // Cancel equal occurrences first; do not connect two competing replacements by order.
+        const was = new Counter(old.map(key)), now = new Counter(fresh.map(key));
+        const lost = Array.from(was.keys()).filter(k => was.get(k) > now.get(k));
+        const added = Array.from(now.keys()).filter(k => now.get(k) > was.get(k));
+        if (lost.length === 1 && added.length === 1) {
+            return [old.find(v => key(v) === lost[0]), fresh.find(v => key(v) === added[0])];
+        }
+        return null;
+    }
+    function _time_change(before, after, b, a) {
+        function phrase(text, f) {
+            const left = slice(text, Math.max(0, f.pos - 48), f.pos);
+            const cue = AT_HOUR_RX.search(left) || search(
+                r`\b(?:на|до|после|продл\w+|длил\w+|займ\w+|в\s+течение)[ \u00a0\u202f]+$`, left, "i");
+            return (cue ? cue.group() : "") + f.raw;
+        }
+        const why = [b.unit, a.unit].includes("ч") ? "проверь, не перепутаны ли время и длительность" :
+            (b.unit === "время?" ? "в исходнике" : "в правке") + " не указана часть суток";
+        return {kind: "unit", what: "время", detail: `«${phrase(before, b)}» → «${phrase(after, a)}»: ${why}`};
+    }
+
+    const _DURATIONS = new Set(["мс", "с", "мин", "ч", "дн", "нед", "мес", "год"]);
+    const _TERM_RX = compile(r`\b(за|через)[${SEP}]+$`, "i");
+    const _LIMIT_RX = compile(r`\b(?:лимит|квота)[:—–${SEP}]+$`, "i");
+    const _OBJECT_RX = compile(r`[${SEP}]+(?:[а-яё-]+(?:ых|их)[${SEP}]+)?[а-яё][а-яё-]+`, "i");
+    const _PERIOD = r`(?:(?:в|за)[${SEP}]+(час|день|сутки|неделю|месяц|год)|(ежечасно|ежедневно|еженедельно|ежемесячно|ежегодно))\b`;
+    const _PERIOD_BEFORE = compile(r`\b${_PERIOD}$`, "i");
+    const _PERIOD_AFTER = compile(r`[${SEP}]+${_PERIOD}(?=[${SEP}]*(?:$|[.,;:!?\r\n)]|(?:и|или|а|на|для|по|с|в)\b))`, "i");
+    const _PERIOD_SAME = {"сутки": "день", "неделю": "неделя", "ежечасно": "час", "ежедневно": "день",
+        "еженедельно": "неделя", "ежемесячно": "месяц", "ежегодно": "год"};
+
+    // START_CONTRACT: _term_groups
+    // PURPOSE: Bind only adjacent qualifiers, never another limit's period in the same sentence.
+    // INPUTS: text and its extracted facts, with positions in that text.
+    // OUTPUTS: (qualifier type, value, optional object/unit) -> [(meaning, source fragment)].
+    // SIDE_EFFECTS: none outside internal regex/index caches.
+    // END_CONTRACT: _term_groups
+    function _term_groups(text, facts) {
+        const groups = new Map();
+        const labelled = search(r`\b(?:лимит|квота)\b`, text, "i");
+        for (const f of facts.of("number")) {
+            if (f.unit === "время") {
+                const zone = ZONE_RX.match(text, f.pos + len(f.raw));
+                // Capitalized abbreviations already participate in name comparison.
+                if (zone && zone.group(1) && isupper(char(zone.group(1), 0))) continue;
+                let name = zone ? lower(zone.group(1) || zone.group(2)) : "";
+                if (name === "московскому") name = "мск";
+                append_to(groups, JSON.stringify(["часовой пояс", f.value]), [name, f.raw + (zone ? zone.group() : "")]);
+                continue;
+            }
+            if (!(_DURATIONS.has(f.unit) || f.hedge || labelled)) continue;
+            const left = slice(text, Math.max(0, f.pos - 64), f.pos);
+            if (_DURATIONS.has(f.unit)) {
+                const prep = _TERM_RX.search(left);
+                if (prep) {
+                    const key = JSON.stringify(["срок", f.value, f.unit]);
+                    append_to(groups, key, [lower(prep.group(1)), prep.group() + f.raw]);
+                }
+            }
+            const limit = hedge_direction(f.hedge) ? HEDGE_BEFORE_RX.search(_norm(lower(left))) : _LIMIT_RX.search(left);
+            if (!limit) continue;
+            let end = f.pos + len(f.raw);
+            let obj = f.unit;
+            if (!obj) {
+                const noun = _OBJECT_RX.match(text, end);
+                if (!noun) continue;
+                obj = _norm(lower(strip(noun.group())));
+                end = noun.end();
+            }
+            // «в день открытия» describes a date, not a daily rate.
+            const period = _PERIOD_AFTER.match(text, end) || _PERIOD_BEFORE.search(rstrip(slice(left, 0, limit.start())));
+            if (period) {
+                const word = lower(period.group(1) || period.group(2));
+                const name = _PERIOD_SAME[word] || word;
+                const key = JSON.stringify(["период лимита", f.value, obj]);
+                append_to(groups, key, [name, slice(text, f.pos, end)]);
+            }
+        }
+        return groups;
+    }
+
+    function _term_changes(before, after, fb, fa) {
+        const old = _term_groups(before, fb);
+        if (!old.size) return [];
+        const fresh = _term_groups(after, fa), out = [];
+        for (const [key, group] of old) {
+            const pair = fresh.has(key) ? _one_change(group, fresh.get(key), x => x[0]) : null;
+            if (pair) {
+                const [[was, b], [now, a]] = pair, what = JSON.parse(key)[0];
+                let detail;
+                if (what === "срок") detail = `«${b}» → «${a}»: проверь, не изменился ли срок`;
+                else if (what === "часовой пояс") detail = `«${b}» → «${a}»: проверь часовой пояс`;
+                else detail = `«${b}»: ${was} → ${now}`;
+                out.push({kind: "hedge", what, detail});
+            }
+        }
+        return out;
+    }
+
+    function _hedge_detail(hedge, old, fresh) {
+        if (old.length === 1 && fresh.length === 1) {
+            const a = fresh[0], cls = hedge_class(a.hedge);
+            const pair = new Set([hedge_class(hedge), cls]);
+            if ((pair.has("≥") && pair.has(">")) || (pair.has("≤") && pair.has("<"))) {
+                const change = ["≥", "≤"].includes(cls) ? "включена" : "исключена";
+                return `«${hedge} ${old[0].raw}» → «${a.hedge} ${a.raw}»: граница теперь ${change}`;
+            }
+        }
+        return `«${hedge}» перед ${old[0].raw} не найдено`;
+    }
+
     // START_CONTRACT: compare
     // PURPOSE: Find lost, invented, rebound or inverted facts, preserving Python report order.
+    //          Flag uncertain service boundaries and punctuation shifts in uniquely paired direct speech.
     // INPUTS: before, after: strings.
-    // OUTPUTS: {errors: [{kind, what, detail}], checks: [...], counts: {...}}.
+    // OUTPUTS: {errors: [{kind, what, detail}], checks: [...], service: [...], counts: {...}}.
     // SIDE_EFFECTS: none outside internal regex/index caches; input strings are unchanged.
     // END_CONTRACT: compare
     function compare(before, after) {
+        const paired_years = [];
+        const report = _compare_calendar_scoped(before, after, paired_years);
+        if (paired_years[0]) report.counts.number += paired_years[0];
+        return report;
+    }
+
+    function _dated_stage_markers(before, fb, after, fa, skip = []) {
+        const empty = [new Set(), new Set(), []];
+        if (!before.toLowerCase().includes("этап") || !fb.of("number").some(f => f.unit === "номер")) return empty;
+        function timeline(text, facts, spans = []) {
+            const years = [], amounts = [], marks = [];
+            for (const f of facts.of("number").sort((a, b) => a.pos - b.pos)) {
+                if (spans.length && !f.unit && spans.some(([a, b]) => a <= f.pos && f.pos < b)) continue;
+                if (f.unit === "номер") marks.push(f);
+                else if (f.unit === "год" && /^[1-9][0-9]{3}$/.test(f.value) &&
+                         /^[0-9]{4}\s+год(?:у|а)?$/iu.test(f.raw)) {
+                    const prev = years[years.length - 1];
+                    if (prev && (f.value <= prev.value || f.sent <= prev.sent)) return null;
+                    years.push(f);
+                    amounts.push([]);
+                } else if (!years.length) return null;
+                else amounts[amounts.length - 1].push(JSON.stringify([f.value, f.unit, f.hedge]));
+            }
+            const scan = spans.length ? _mask_spans(text, spans) : text;
+            const mentions = scan.match(/(?<![а-яё])этап(?:а|у|е|ом|ы|ов|ам|ами|ах)?(?![а-яё])/giu) || [];
+            if (years.length < 3 || mentions.length !== marks.length) return null;
+            const at = new Map(years.map((y, i) => [y.sent, i]));
+            const slots = Array(years.length).fill(null);
+            for (const f of marks) {
+                const i = at.get(f.sent);
+                if (i === undefined || slots[i] !== null || f.hedge) return null;
+                const y = years[i], end = f.pos + len(f.raw);
+                const prefix = strip(slice(text, facts.starts[f.sent], f.pos)).toLowerCase();
+                const words = split_space(f.raw.toLowerCase()), noun = words[words.length - 1];
+                if (!((prefix === "на" && noun === "этапе") || (prefix === "" && noun === "этап")) ||
+                    end > y.pos || !/^[\s,(:—–-]*(?:в\s+)?$/iu.test(slice(text, end, y.pos))) return null;
+                slots[i] = f;
+            }
+            return [years.map(y => y.value), amounts.map(a => a.sort()), slots];
+        }
+        const left = timeline(before, fb, skip), right = timeline(after, fa);
+        if (!left || !right || JSON.stringify(left.slice(0, 2)) !== JSON.stringify(right.slice(0, 2))) return empty;
+        const [years, , src] = left, dst = right[2];
+        const consecutive = slots => slots.every((f, i) => f !== null && f.value === String(i + 1));
+        if (!consecutive(src) && !(consecutive(dst) && src.filter(f => f !== null).length >= 2)) return empty;
+        const omitted = new Set(), supplied = new Set(), changed = [];
+        for (let i = 0; i < years.length; ++i) {
+            const old = src[i], fresh = dst[i];
+            if (old && fresh && old.value !== fresh.value) {
+                changed.push({kind: "changed", what: "номер этапа", detail: years[i] + ": " + old.raw + " → " + fresh.raw});
+            } else if (old && !fresh && !/^\p{Nd}/u.test(old.raw)) omitted.add(old.pos);
+            else if (fresh && !old && !/^\p{Nd}/u.test(fresh.raw)) supplied.add(fresh.pos);
+        }
+        return changed.length ? [new Set(), new Set(), changed] : [omitted, supplied, []];
+    }
+
+    function _separate_common_years(fb, fa, before, after) {
+        if (Math.min(fb.calendar_years.size, fa.calendar_years.size) < 2) return 0;
+        const bound = [];
+        for (const [group, text] of [[fb, before], [fa, after]]) {
+            const rows = Array.from(_date_links(group, _person_groups(group, text)));
+            const byOwner = new Map(rows.filter(([, value]) => value[1]).map(([owner, value]) => [JSON.stringify(owner), value]));
+            if (rows.length !== byOwner.size || byOwner.size !== group.calendar_years.size) return 0;
+            bound.push(byOwner);
+        }
+        let [a, b] = bound;
+        const remap = _align_person_keys(Array.from(a.keys(), JSON.parse), Array.from(b.keys(), JSON.parse));
+        if (remap.size) {
+            const nb = new Map();
+            for (const [k, v] of b) nb.set(remap.has(k) ? remap.get(k)[0] : k, v);
+            b = nb;
+        }
+        const changed = [];
+        if (a.size !== b.size) return 0;
+        for (const [k, value] of a) {
+            if (!b.has(k)) return 0;
+            if (value[0] !== b.get(k)[0] || value[1] !== b.get(k)[1]) changed.push(k);
+        }
+        if (changed.length) {
+            if (changed.length !== 2) return 0;
+            const [k, j] = changed;
+            if (!_calendar_exchange(a.get(k), b.get(k), a.get(j), b.get(j))) return 0;
+        }
+        const counts = group => {
+            const result = new Map();
+            for (const [, y] of group.calendar_years.values()) result.set(y, (result.get(y) || 0) + 1);
+            return result;
+        };
+        const left = counts(fb), right = counts(fa), paired = new Map();
+        let total = 0;
+        for (const [y, n] of left) {
+            const common = Math.min(n, right.get(y) || 0);
+            if (common) { paired.set(y, common); total += common; }
+        }
+        if (!total) return 0;
+        for (const group of [fb, fa]) {
+            const remaining = new Map(paired);
+            group.items = group.items.filter(f => {
+                const owner = group.calendar_years.get(f.pos);
+                if (f.kind !== "number" || !owner || owner[1] !== f.value || !remaining.get(f.value)) return true;
+                remaining.set(f.value, remaining.get(f.value) - 1);
+                return false;
+            });
+        }
+        return total;
+    }
+
+    function _compare_calendar_scoped(before, after, paired_years) {
         clear_text_views();
         hasAstral = ASTRAL_RX.test(before) || ASTRAL_RX.test(after);
         const before_st = _strip_tracking(before, true);
@@ -3440,6 +4362,9 @@
         flush_view_cache();
         const fa = extract(after, true, true);
         flush_view_cache();
+        paired_years.push(_separate_common_years(fb, fa, before, after));
+        _pair_short_dates(fb, fa);
+        _pair_short_dates(fa, fb);
         const errors = [];
         const service = [];
         const checks = _pair_dot_decimals(fb, fa).concat(_pair_dot_decimals(fa, fb));
@@ -3447,7 +4372,67 @@
         // START_BLOCK_SERVICE
         // The chat assistant's own lines around the text ("Готово, вот текст:", "Если нужно,
         // могу…"): their values are not facts of the text, but they are not errors either.
-        let [service_spans, tail_spans] = _service_regions(before, _norm(lower(after)));
+        let [service_spans, tail_spans, offers] = _service_regions(before, _norm(lower(after)));
+
+        function is_counter(text, f) {
+            return f.kind === "number" && !f.unit && Boolean(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)));
+        }
+        // Do not silence an offer containing author facts. A count or the requested format
+        // (e.g. «в формате карточки Ozon») describes the editing job instead.
+        const suspect = new Set();
+        for (const [a, b] of offers) {
+            if (fb.items.some(f => a <= f.pos && f.pos < b && f.kind !== "subject" && !is_counter(before, f)
+                && !(f.kind === "name" && search(r`(?i)\bв формате\s+(?:\w+\s+)?$`, slice(before, a, f.pos))))) suspect.add(a);
+        }
+        if (suspect.size) {
+            service_spans = service_spans.filter(([a]) => !suspect.has(a));
+            offers = offers.filter(([a]) => !suspect.has(a));
+        }
+        // G4: the service lines may not swallow the source: when they take more than 40% of its
+        // text and hold more than 40% of its facts, the source is a chat answer, not a text, and
+        // no span applies.
+        if (service_spans.length) {
+            const eligible = fb.items.filter(f => (f.kind === "number" && !f.unit) || f.kind === "name"
+                || (f.kind === "quote" && !f.speech));
+            const held = eligible.filter(f => service_spans.some(([a, b]) => a <= f.pos && f.pos < b)).length;
+            const covered = service_spans.reduce((total, [a, b]) => total + (b - a), 0);
+            if (covered > 0.4 * len(before) && held > 0.4 * fb.items.length) {
+                service_spans = [];
+                tail_spans = [];
+                offers = [];
+            }
+        }
+        // Set aside removed counters before grouping by value. «120 слов» can neither
+        // supply an invented price of 120 рублей nor make a real one look less frequent.
+        if (service_spans.length) {
+            // Count net missing counter mentions; an equal surviving body count is not this footer.
+            const missing_counters = new Map();
+            for (const [facts, text, step] of [[fb, before, 1], [fa, after, -1]]) {
+                for (const f of facts.of("number")) {
+                    if (is_counter(text, f)) missing_counters.set(f.value, (missing_counters.get(f.value) || 0) + step);
+                }
+            }
+            const body = [];
+            for (const f of fb.items) {
+                if (is_counter(before, f) && missing_counters.get(f.value) > 0 && service_spans.some(([a, b]) => a <= f.pos && f.pos < b)) {
+                    service.push({kind: "lost", what: "число", detail: f.raw});
+                    missing_counters.set(f.value, missing_counters.get(f.value) - 1);
+                } else body.push(f);
+            }
+            fb.items = body;
+        }
+        const [omitted, supplied, changedStages] = _dated_stage_markers(before, fb, after, fa, service_spans);
+        errors.push(...changedStages);
+        if (omitted.size) {
+            fb.items = fb.items.filter(f => !(f.unit === "номер" && omitted.has(f.pos)));
+            checks.push({kind: "fewer", what: "нумерация этапов",
+                         detail: "Сквозные номера этапов сняты; годы и числа по годам совпадают. Проверьте, не нужны ли исходные номера как ссылки."});
+        }
+        if (supplied.size) {
+            fa.items = fa.items.filter(f => !(f.unit === "номер" && supplied.has(f.pos)));
+            checks.push({kind: "changed", what: "нумерация этапов",
+                         detail: "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."});
+        }
         const service_groups = new Map();
         const service_items = {};
         const svc_exact = new Map();
@@ -3508,23 +4493,17 @@
             }
             return group.get(key);
         }
-        // G4: the service lines may not swallow the source: when they take more than 40% of its
-        // text and hold more than 40% of its facts, the source is a chat answer, not a text, and
-        // no span applies.
-        if (service_spans.length) {
-            const eligible = fb.items.filter(f => (f.kind === "number" && !f.unit) || f.kind === "name"
-                || (f.kind === "quote" && !f.speech));
-            const held = eligible.filter(f => service_spans.some(([a, b]) => a <= f.pos && f.pos < b)).length;
-            const covered = service_spans.reduce((total, [a, b]) => total + (b - a), 0);
-            if (covered > 0.4 * len(before) && held > 0.4 * fb.items.length) {
-                service_spans = [];
-                tail_spans = [];
-                service_groups.clear();
-            }
+        // An appended count of variants is neither a length note nor certainly the author's.
+        const uncertain = new Map();
+        for (const [, end] of offers) {
+            const tally = SERVICE_TALLY_RX.match(before, end);
+            if (tally) uncertain.set(tally.start(tally.group(2) ? 2 : 3), tally.group(1));
         }
         // END_BLOCK_SERVICE
 
         // START_BLOCK_NUMBERS_DIFF
+        for (const item of _term_changes(before, after, fb, fa)) checks.push(item);
+
         function bag(facts, kind) {
             const out = new Map();
             for (const f of facts.of(kind)) append_to(out, f.value, f);
@@ -3532,8 +4511,7 @@
         }
         const one_rx = r`(?<![а-яё])(?:${ONE_FORMS.join("|")})(?![а-яё])`;
         const one_in = {before: Boolean(search(one_rx, _norm(lower(before)))), after: Boolean(search(one_rx, _norm(lower(after))))};
-        // "16:00" and "16 часов" are the same hour.
-        const unit_of = f => f.unit === "время" ? "ч" : f.unit;
+        const unit_of = f => f.unit === "время?" ? "время" : f.unit;
         const _units_match = (u1, u2) => u1 === u2 || (u1 === "¥" && (u2 === "JPY" || u2 === "CNY")) || (u2 === "¥" && (u1 === "JPY" || u1 === "CNY"));
         // A mention whose unit is in none of the mentions of the edit: the fact is lost, not
         // only rarer. The edit keeps a unit of its own: if it kept none, the unit check says so.
@@ -3547,8 +4525,25 @@
         }
         for (const [kind, label] of [["number", "число"], ["date", "дата"]]) {
             const bb = bag(fb, kind), ba = bag(fa, kind);
+            if (kind === "number") {
+                _align_hours(bb, ba);
+                _align_hours(ba, bb);
+            }
             for (const [value, items] of bb) {
                 const missing = items.length - (ba.get(value) || []).length;
+                if (missing > 0 && kind === "number" && uncertain.size) {
+                    // Blame the tally only if all other occurrences, with their units, survive.
+                    const possible = items.filter(f => !f.unit && uncertain.has(f.pos));
+                    const units = items.filter(f => !uncertain.has(f.pos)).map(f => f.unit).sort();
+                    const kept = (ba.get(value) || []).map(f => f.unit).sort();
+                    if (possible.length === missing && units.length === kept.length && units.every((u, i) => u === kept[i])) {
+                        for (const f of possible) {
+                            checks.push({kind: "service_boundary", what: label,
+                                detail: `Неясна граница служебной реплики: «${uncertain.get(f.pos)}». Возможно, потеряно число ${f.raw}`});
+                        }
+                        continue;
+                    }
+                }
                 if (missing > 0 && !ba.has(value)) {
                     if (value === "1" && one_in.after) continue;
                     if (["number", "date"].includes(kind) && in_service(kind, items[0])) {
@@ -3575,7 +4570,24 @@
                 if (kind === "number") {
                     const units_b = Array.from(new Set(items.filter(f => f.unit).map(unit_of)));
                     const units_a = Array.from(new Set(ba.get(value).filter(f => f.unit).map(unit_of)));
-                    if (units_b.length && units_a.length && !units_b.some(ub => units_a.some(ua => _units_match(ub, ua)))) {
+                    const money = ["₽", "$", "€", "£", "¥", "JPY", "CNY"];
+                    const other = ba.get(value);
+                    const repeated_money = items.length > 1 && items.length === other.length
+                        && items.every(f => money.includes(f.unit)) && other.every(f => money.includes(f.unit));
+                    let changed = null;
+                    if (repeated_money || ["время", "¥", "JPY", "CNY"].some(u => units_b.includes(u) || units_a.includes(u))) {
+                        changed = _one_change(items, ba.get(value), f => f.unit);
+                    }
+                    if (changed && changed.every(f => ["время", "ч"].includes(unit_of(f)))) {
+                        checks.push(_time_change(before, after, ...changed));
+                    } else if (changed && (repeated_money || changed.every(f => ["¥", "JPY", "CNY"].includes(f.unit)))) {
+                        const [b, a] = changed;
+                        if ([b.unit, a.unit].includes("¥") && _units_match(b.unit, a.unit)) {
+                            checks.push({kind: "unit", what: "валюта", detail: `«${b.raw}» → «${a.raw}»: по знаку ¥ неясно, иены это или юани`});
+                        } else {
+                            errors.push({kind: "unit", what: "единица", detail: `${b.raw} → ${a.raw}`});
+                        }
+                    } else if (units_b.length && units_a.length && !units_b.some(ub => units_a.some(ua => _units_match(ub, ua)))) {
                         errors.push({kind: "unit", what: "единица", detail: `${items[0].raw} → ${ba.get(value)[0].raw}`});
                     } else if (units_b.length && !units_a.length) {
                         checks.push({kind: "unit", what: "единица", detail: `${items[0].raw} → ${ba.get(value)[0].raw} без единицы`});
@@ -3594,7 +4606,10 @@
                         for (const h of was.keys()) if (hedge_class(h) === cls && was.get(h) > now.get(h)) lost.add(h);
                     }
                 }
-                for (const h of sorted(lost)) checks.push({kind: "hedge", what: "оговорка", detail: `«${h}» перед ${items[0].raw} не найдено`});
+                // A dash conveys both bounds, but there are no literal words «от», «до» to lose.
+                for (const h of sorted(lost)) {
+                    if (!_RANGE_BOUNDS.includes(h)) checks.push({kind: "hedge", what: "оговорка", detail: _hedge_detail(h, items, ba.get(value))});
+                }
                 // A hedge turned the other way ("не менее 5" → "не более 5") changes the meaning.
                 const dirs_b = new Set(items.filter(f => f.hedge).map(f => hedge_direction(f.hedge)).filter(Boolean));
                 const dirs_a = new Set(ba.get(value).filter(f => f.hedge).map(f => hedge_direction(f.hedge)).filter(Boolean));
@@ -3619,6 +4634,8 @@
             const rev = `${b_r}:${a_r}`;
             if (!ratios_a.has(f.value) && ratios_a.has(rev) && !ratios_b.has(rev)) {
                 errors.push({kind: "lost", what: "число", detail: f.raw});
+                const target = fa.of("ratio").find(r => r.value === rev);
+                errors.push({kind: "added", what: "число", detail: target.raw});
             }
         }
         // END_BLOCK_NUMBERS_DIFF
@@ -3679,7 +4696,17 @@
             for (const bk of bks) append_to(seen_by_key, bk, fn);
             return false;
         }
-        const after_words = findall(r`[\w-]+`, after);
+        const people_b = prose_before !== prose_after ? _person_groups(fb, prose_before) : [];
+        const people_a = prose_before !== prose_after ? _person_groups(fa, prose_after) : [];
+        const changed_b = new Set(), changed_a = new Set();
+        const change = _changed_person(people_b, people_a);
+        if (change && !change[0].parts.some(f => in_service("name", f))) {
+            const [src, edit] = change;
+            for (const f of src.parts) changed_b.add(f.pos);
+            for (const f of edit.parts) changed_a.add(f.pos);
+            errors.push({kind: "changed", what: "имя", detail: `«${src.raw}» → «${edit.raw}»`});
+        }
+        const after_words = findall(r`\w+(?:-\w+)*`, after);
         const [after_exact, after_by2] = _build_name_lookup(after_words);
         let after_init_ngrams = null;
         let seen_exact_n = new Set();
@@ -3687,7 +4714,7 @@
         for (const f of fb.of("name")) {
             const fn = _norm(lower(f.value));
             if (_mark_seen_name(seen_exact_n, seen_names, fn)) continue;
-            if (_has_name_match(f.value, fn, after_exact, after_by2)) continue;
+            if (changed_b.has(f.pos) || _has_name_match(f.value, fn, after_exact, after_by2)) continue;
             if (isupper(f.value) && 2 <= len(f.value) && len(f.value) <= 4) {
                 if (after_init_ngrams === null) {
                     const init_chars = after_words.filter(Boolean).map(w => lower(char(w, 0)));
@@ -3704,16 +4731,16 @@
                 service.push({kind: "lost", what: "имя или название", detail: f.raw});
                 continue;
             }
-            errors.push({kind: "lost", what: "имя или название", detail: f.raw});
+            errors.push({kind: "lost", what: "имя или название", detail: _name_with_initials(prose_before, f.pos, f.raw) || f.raw});
         }
-        const before_words = findall(r`[\w-]+`, before);
+        const before_words = findall(r`\w+(?:-\w+)*`, before);
         const [before_exact, before_by2] = _build_name_lookup(before_words);
         seen_exact_n = new Set();
         seen_names = new Map();
         for (const f of fa.of("name")) {
             const fn = _norm(lower(f.value));
             if (_mark_seen_name(seen_exact_n, seen_names, fn)) continue;
-            if (!_has_name_match(f.value, fn, before_exact, before_by2)) {
+            if (!changed_a.has(f.pos) && !_has_name_match(f.value, fn, before_exact, before_by2)) {
                 checks.push({kind: "added", what: "имя или название", detail: f.raw});
             }
         }
@@ -3725,7 +4752,7 @@
         // END_BLOCK_NAMES_DIFF
 
         // START_BLOCK_QUOTES_DIFF
-        const words = s => findall(r`[\w\u0301-]+`, s);
+        const words = s => findall(r`[\w\u0301]+(?:-[\w\u0301]+)*`, s);
         const _qkey = w => slice(_norm(lower(w.replace(/\u0301/gu, ""))), 0, 3);
         function _stress_pos(w) {
             const out = [];
@@ -3753,32 +4780,49 @@
             seq.forEach((w_i, pos_i) => append_to(idx_map, _qkey(w_i), pos_i));
             return idx_map;
         }
+        function _anchor(needle, index) {
+            // Even stem_match requires the same first three letters. Start with the rarest
+            // key, not every occurrence of a repeated opening word in a long quotation.
+            let offset = 0, hits = index.get(_qkey(needle[0])) || [];
+            for (let j = 1; j < needle.length && hits.length; j += 1) {
+                const other = index.get(_qkey(needle[j])) || [];
+                if (other.length < hits.length) {
+                    offset = j;
+                    hits = other;
+                }
+            }
+            return [offset, hits];
+        }
         function contains_indexed(seq, seq_idx, needle, exact = false) {
             const n = needle.length;
             if (!n || seq.length < n) return false;
             const limit = seq.length - n;
-            const starts = seq_idx.get(_qkey(needle[0])) || [];
-            for (const i of starts) {
-                if (i <= limit && needle.every((word, j) => _same_qword(seq[i + j], word, exact))) return true;
+            const [k, hits] = _anchor(needle, seq_idx);
+            for (const i of hits) {
+                if (i >= k && i - k <= limit && needle.every((word, j) => _same_qword(seq[i - k + j], word, exact))) return true;
             }
             return false;
         }
+        const source_quotes = fb.of("quote"), edited_quotes = fa.of("quote");
+        const long_speech = source_quotes.some(f => f.speech && len(f.raw) > 80);
         const both_stressed = before_st.includes("\u0301") && after_st.includes("\u0301");
         const st_b_map = new Map();
         let quotes_a, after_q_words;
-        if (both_stressed) {
+        if (both_stressed || long_speech) {
             function _mask_quote_st(s) {
                 const p = _mask_code_fences(s);
                 return p.includes("<") ? _mask_spans(p, HTML_ANY_TAG_RX.finditer(p).map(m => [m.start(), m.end()])) : p;
             }
-            for (const m of QUOTE_RX.finditer(_mask_quote_st(before_st))) {
-                const q_st = strip(m.groups().find(Boolean));
-                append_to(st_b_map, lower(CYR_STRESS_RX.sub("", q_st)), q_st);
+            if (both_stressed) {
+                for (const [, q_st] of _quotes(_mask_quote_st(before_st))) {
+                    append_to(st_b_map, lower(CYR_STRESS_RX.sub("", q_st)), q_st);
+                }
             }
-            quotes_a = QUOTE_RX.finditer(_mask_quote_st(after_st)).map(m => words(strip(m.groups().find(Boolean))));
-            after_q_words = words(after_st);
+            const target = _mask_quote_st(both_stressed ? after_st : after);
+            quotes_a = _quotes(target, long_speech).map(([, q]) => words(q));
+            after_q_words = both_stressed ? words(after_st) : after_words;
         } else {
-            quotes_a = fa.of("quote").map(f => words(f.raw));
+            quotes_a = edited_quotes.map(f => words(f.raw));
             after_q_words = after_words;
         }
         const quotes_a_exact = both_stressed ? new Set() : new Set(quotes_a.map(q => JSON.stringify(q.map(x => _norm(lower(x))))));
@@ -3788,16 +4832,35 @@
         const before_q_idx = _index_word_seq(before_words);
         function in_quotes_a(needle, exact) {
             const n = needle.length;
-            const hits = quotes_a_idx.get(_qkey(needle[0])) || [];
+            const [k, hits] = _anchor(needle, quotes_a_idx);
             for (const [qi, pi] of hits) {
                 const q = quotes_a[qi];
-                if (pi <= q.length - n && needle.every((word, j) => _same_qword(q[pi + j], word, exact))) return true;
+                if (pi >= k && pi - k <= q.length - n && needle.every((word, j) => _same_qword(q[pi - k + j], word, exact))) return true;
             }
             return false;
         }
+        function _excerpts(src, dst) {
+            // Omit only shared context, never the changed passage. Keep two words on either side.
+            const x = _fold_spaces(src).split(" "), y = _fold_spaces(dst).split(" ");
+            let left = 0, right = 0;
+            const n = Math.min(x.length, y.length);
+            while (left < n && x[left] === y[left]) left += 1;
+            while (right < n - left && x[x.length - 1 - right] === y[y.length - 1 - right]) right += 1;
+            left = Math.max(0, left - 2);
+            right = Math.max(0, right - 2);
+            const span = (n, w) => n + len(w) + 1;
+            const start = x.slice(0, left).reduce(span, 0), tail = x.slice(x.length - right).reduce(span, 0);
+            function clip(text) {
+                return (left ? "… " : "") + slice(text, start, len(text) - tail) + (right ? " …" : "");
+            }
+            return [clip(src), clip(dst)];
+        }
+        // A repeated word sequence (even in a non-speech quote) cannot identify a speaker.
+        const speech_b = new Map(), speech_a = new Map();
+        let added_excerpt = null;
         let seen = new Set();
         const st_b_idx = new Map();
-        for (const f of fb.of("quote")) {
+        for (const f of source_quotes) {
             const k_q = CYR_STRESS_RX.sub("", f.value);
             let raw_q = f.raw;
             if (st_b_map.has(k_q)) {
@@ -3808,21 +4871,45 @@
             }
             const w = words(raw_q);
             const key = JSON.stringify(w.map(x => _norm(lower(x))));
+            const plain = both_stressed ? JSON.stringify(words(f.raw).map(x => _norm(lower(x)))) : key;
+            const unique = !speech_b.has(plain);
+            speech_b.set(plain, null);
             const skey = key + "|" + (f.speech ? 1 : 0);
             if (!w.length || seen.has(skey)) continue;
             seen.add(skey);
-            if (quotes_a_exact.has(key) || in_quotes_a(w, f.speech)) continue;
+            if (quotes_a_exact.has(key) || in_quotes_a(w, f.speech)) {
+                if (unique && f.speech) speech_b.set(plain, f.raw);
+                continue;
+            }
             if (contains_indexed(after_q_words, after_q_idx, w, f.speech)) checks.push({kind: "unquoted", what: "цитата", detail: `«${raw_q}» без кавычек`});
             else if (!f.speech && in_service("quote", f)) service.push({kind: "lost", what: "цитата", detail: raw_q});
-            else (f.speech ? errors : checks).push({kind: "lost", what: "цитата", detail: `«${raw_q}»`});
+            else {
+                if (f.speech && len(raw_q) > (char(before, f.pos) === '"' ? 80 : 500)
+                    && source_quotes.length === 1 && edited_quotes.length === 1 && edited_quotes[0].speech) {
+                    [raw_q, added_excerpt] = _excerpts(raw_q, edited_quotes[0].raw);
+                }
+                (f.speech ? errors : checks).push({kind: "lost", what: "цитата", detail: `«${raw_q}»`});
+            }
         }
         seen = new Set();
-        for (const f of fa.of("quote")) {
+        for (const f of edited_quotes) {
             const w = words(f.raw);
             const key = JSON.stringify(w.map(x => _norm(lower(x))));
+            if (speech_b.get(key)) speech_a.set(key, f.speech && !speech_a.has(key) ? f.raw : null);
             if (!w.length || seen.has(key)) continue;
             seen.add(key);
-            if (!contains_indexed(before_words, before_q_idx, w)) checks.push({kind: "added", what: "цитата", detail: `«${f.raw}»`});
+            if (!contains_indexed(before_words, before_q_idx, w)) checks.push({kind: "added", what: "цитата", detail: `«${added_excerpt || f.raw}»`});
+        }
+        function punctuation(s) {
+            // One empty entry per word: identical commas in different gaps are not equal.
+            return JSON.stringify(findall(r`[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])`, _quote_scan(s)));
+        }
+        for (const [key, dst] of speech_a) {
+            const src = speech_b.get(key);
+            if (dst && src !== dst && punctuation(src) !== punctuation(dst)) {
+                checks.push({kind: "punctuation", what: "цитата",
+                    detail: `изменилась пунктуация в прямой речи: «${src}» → «${dst}»`});
+            }
         }
         // END_BLOCK_QUOTES_DIFF
 
@@ -3846,7 +4933,7 @@
         // END_BLOCK_CODE_DIFF
 
         // START_BLOCK_NEGATIONS_DIFF
-        const after_norm = _norm(lower(after)), before_norm = _norm(lower(before));
+        const after_norm = _norm(lower(prose_after)), before_norm = _norm(lower(prose_before));
         const NEG_SKIP = new Set(["только", "менее", "более", "свыше", "раньше", "позже", "позднее", "просто", "всегда", "совсем"]);
         const idx_a = new TextIndex(after_norm), idx_b = new TextIndex(before_norm);
         const gone_cache = new Map();
@@ -3886,10 +4973,7 @@
                     if (f.unit === "polar_li") {
                         let ok_li = polar_li_ok.get(word);
                         if (ok_li === undefined) {
-                            ok_li = hits.every(([a, b]) => {
-                                const [sf, st] = idx_a.sentence(a, b);
-                                return Boolean(search(r`(?<![а-яё])ли(?![а-яё])`, slice(after_norm, sf, st)));
-                            });
+                            ok_li = idx_a.all_questions(hits);
                             polar_li_ok.set(word, ok_li);
                         }
                         if (ok_li) continue;
@@ -3909,19 +4993,39 @@
             seen.add(word);
             const src_hits = idx_b.occurrences(word);
             if (src_hits.length && idx_b.none_negated(word) && idx_a.all_negated(word)) {
+                if (f.unit === "polar_li" && idx_b.all_questions(src_hits)) continue;
                 checks.push({kind: "inverted", what: "отрицание", detail: `«${f.raw}» в правке стоит с отрицанием`});
             }
         }
         // END_BLOCK_NEGATIONS_DIFF
 
         // START_BLOCK_MODALITY_DIFF
-        const prose_before_norm = prose_before === before ? before_norm : _norm(lower(prose_before));
-        const prose_after_norm = prose_after === after ? after_norm : _norm(lower(prose_after));
+        // An editing offer can repeat the author's verb. Its «могу» must not compete for that action.
+        const modal_before = _mask_spans(prose_before, offers.map(([a, , lead]) => [a, lead]).sort((a, b) => a[0] - b[0]));
+        const prose_before_norm = _fold_spaces(modal_before === before ? before_norm : _norm(lower(modal_before)));
+        const prose_after_norm = _fold_spaces(prose_after === after ? after_norm : _norm(lower(prose_after)));
+        const [local, used_b, used_a] = _local_checks(modal_before, prose_after, fb, fa);
+        checks.push(...local);
         for (const [label, rx] of MODALITY) {
             const pat = r`(?<![а-яё])(?:${rx})(?![а-яё])`;
-            const nb = findall(pat, prose_before_norm).length, na = findall(pat, prose_after_norm).length;
-            if (nb > na) checks.push({kind: "modality", what: "уверенность и охват", detail: `«${label}» встречается реже (${nb} → ${na}): не стало ли утверждение сильнее?`});
-            else if (na > nb && nb === 0) checks.push({kind: "modality", what: "уверенность и охват", detail: `появилось «${label}», которого не было`});
+            const cues_b = findall(pat, prose_before_norm), cues_a = findall(pat, prose_after_norm);
+            const nb = cues_b.length, na = cues_a.length;
+            // Never describe residual counts as document-wide counts.
+            if (nb === na || nb - used_b.get(label) === na - used_a.get(label)) continue;
+            if (label === "только" &&
+                nb - used_b.get(label) - _additive_pairs(prose_before_norm, prose_after_norm) ===
+                na - used_a.get(label) - _additive_pairs(prose_after_norm, prose_before_norm)) continue;
+            if (label === "если" && nb === 1 && !na) {
+                const condition = search(pat + r`[^,;.!?\n]{1,160}`, _fold_spaces(modal_before), "i");
+                if (condition) {
+                    const raw = strip(slice(modal_before, condition.start(), condition.end()));
+                    checks.push({kind: "modality", what: "условие", detail: `не найдено «${raw}»`});
+                    continue;
+                }
+            }
+            const shown = ["может", "только"].includes(label) && new Set(cues_b.concat(cues_a)).size === 1 ? (cues_b[0] || cues_a[0]) : label;
+            if (nb > na) checks.push({kind: "modality", what: "уверенность и охват", detail: `«${shown}» встречается реже (${nb} → ${na}): не стало ли утверждение сильнее?`});
+            else if (na > nb && nb === 0) checks.push({kind: "modality", what: "уверенность и охват", detail: `появилось «${shown}», которого не было`});
         }
         const pat = r`(?<![а-яё])(?:${INTENSIFIERS})(?![а-яё])`;
         const nb = findall(pat, prose_before_norm).length, na = findall(pat, prose_after_norm).length;
@@ -4500,6 +5604,7 @@
             }
         }
         errors.push(..._item_swap_errors(fb, fa, before, after, swapped_after_pos));
+        if (prose_before !== prose_after) checks.push(..._binding_checks(fb, fa, prose_before, prose_after, people_b, people_a));
         // END_BLOCK_BINDINGS
 
         // The values of the chat assistant's own lines are not facts of the text: they are not
@@ -4507,7 +5612,7 @@
         const counts = {};
         for (const k of ["number", "date", "name", "url", "phone", "quote", "negation"]) {
             const items = fb.of(k);
-            counts[k] = items.length;
+            counts[k] = items.length + (k === "number" ? omitted.size : 0);
             if (["number", "date", "name", "quote"].includes(k)) {
                 for (const [key, group] of service_items[k]) {
                     if (in_service(k, group[0])) counts[k] -= group.length;
@@ -4530,12 +5635,12 @@
 
     // START_BLOCK_RENDER
     const KIND_RU = {"lost": "потеряно", "added": "появилось", "unit": "изменилась", "swap": "перепутано",
-        "inverted": "перевёрнуто", "fewer": "реже", "hedge": "потеряна", "negation": "проверь"};
+        "inverted": "перевёрнуто", "changed": "изменено", "fewer": "реже", "hedge": "потеряна", "negation": "проверь"};
     const KIND_FEM = {"потеряно": "потеряна", "появилось": "появилась", "перевёрнуто": "перевёрнута",
                       "перепутано": "перепутана"};
     const KIND_MASC = {"потеряно": "потерян", "появилось": "появился", "перевёрнуто": "перевёрнут",
-                       "перепутано": "перепутан"};
-    const MASC_WHAT = new Set(["телефон", "код"]);
+                       "перепутано": "перепутан", "изменено": "изменён"};
+    const MASC_WHAT = new Set(["телефон", "код", "номер этапа"]);
     function render(result) {
         const lines = ["Сверка фактов: исходник → правка"];
         const c = result.counts;
@@ -4544,8 +5649,8 @@
             lines.push(`Ошибки (${result.errors.length}):`);
             for (const e of result.errors) {
                 let verb = has(KIND_RU, e.kind) ? KIND_RU[e.kind] : e.kind;
-                if (e.what.endsWith("а")) verb = has(KIND_FEM, verb) ? KIND_FEM[verb] : verb;
-                else if (MASC_WHAT.has(e.what)) verb = has(KIND_MASC, verb) ? KIND_MASC[verb] : verb;
+                if (MASC_WHAT.has(e.what)) verb = has(KIND_MASC, verb) ? KIND_MASC[verb] : verb;
+                else if (e.what.endsWith("а")) verb = has(KIND_FEM, verb) ? KIND_FEM[verb] : verb;
                 lines.push(`  - ${verb} ${e.what}: ${e.detail}`);
             }
         }
@@ -4557,7 +5662,8 @@
             lines.push(`Проверь глазами (${result.checks.length}):`);
             for (const e of result.checks) lines.push(`  - ${e.what}: ${e.detail}`);
         }
-        lines.push("Итог: " + (result.errors.length ? "есть ошибки, верни факты в текст" : "ошибок не найдено (это не гарантия смысла: перечитай условия и связи)"));
+        lines.push("Итог: " + (result.errors.length ? "есть ошибки, верни факты в текст" :
+            result.checks.length ? `проверить вручную — ${result.checks.length}` : "ошибок не найдено (это не гарантия смысла: перечитай условия и связи)"));
         return lines.join("\n");
     }
     // END_BLOCK_RENDER
@@ -4567,7 +5673,7 @@
     const RECEIPT_FORMS = [  // counts key, forms for 1 / 2-4 / 5 and more
         ["number", ["число", "числа", "чисел"]],
         ["date", ["дата", "даты", "дат"]],
-        ["name", ["имя или название", "имени и названия", "имён и названий"]],
+        ["name", ["имя или название", "имени или названия", "имён или названий"]],
         ["url", ["ссылка", "ссылки", "ссылок"]],
         ["phone", ["телефон", "телефона", "телефонов"]],
         ["quote", ["цитата", "цитаты", "цитат"]],
@@ -4579,23 +5685,39 @@
         return forms[2];
     }
     function receipt(result) {
-        // «Сверка скриптом: …» for the notes; "" while there are errors other than lost facts.
+        // Summarise the deduplicated report; only lost errors can be listed in a receipt.
+        const errors = result.errors;
+        if (errors.some(e => e.kind !== "lost")) return "";
+        const checks = (result.checks || []).length;
         const c = result.counts;
-        const have = RECEIPT_FORMS.filter(([k]) => c[k]).map(([k, forms]) => `${c[k]} ${plural(c[k], forms)}`).join(", ");
-        // The values of the chat assistant's own lines are not facts of the text: they are named
-        // apart, so the notes line does not read as a list of lost facts.
-        const service = result.service && result.service.length
-            ? "; вместе со служебными строками чат-бота убрано: " + result.service.map(s => s.detail).join(", ")
-            : "";
-        if (!result.errors.length) {
-            return "Сверка скриптом: " + (have ? `${have} на месте${service}.` : `чисел, дат и имён в тексте нет${service}.`);
+        const counts = RECEIPT_FORMS.filter(([k]) => c[k]);
+        const parts = [];
+        if (counts.length) {
+            let lead = "в исходнике ";
+            if (!errors.length && !checks) {
+                const first = counts[0][0];
+                const one = first === "phone" ? "распознан" : ["date", "url", "quote"].includes(first) ? "распознана" : "распознано";
+                lead += plural(c[first], [one, "распознано", "распознано"]) + " ";
+            }
+            parts.push(lead + counts.map(([k, forms]) => `${c[k]} ${plural(c[k], forms)}`).join(", "));
         }
-        if (result.errors.every(e => e.kind === "lost")) {
-            return `Сверка скриптом: в исходнике ${have || "фактов нет"}; в правке нет: ${result.errors.map(e => e.detail).join(", ")}${service}.`;
+        if (errors.length) parts.push("в правке нет: " + errors.map(e => e.detail).join(", "));
+        if (result.service && result.service.length) {
+            parts.push("вместе со служебными строками чат-бота убрано: " + result.service.map(s => s.detail).join(", "));
         }
-        return "";
+        let line = parts.join("; ");
+        if (checks || !errors.length) {
+            const status = checks ? `Проверить вручную — ${checks}` : "Ошибок и предупреждений нет. Смысл и авторство сверьте по тексту";
+            line = line ? line + ". " + status : lower(status[0]) + status.slice(1);
+        }
+        return "Сверка скриптом: " + line + ".";
     }
     function receipt_hint(result) {
+        const n = (result.checks || []).length;
+        if (n) {
+            const fix = result.errors.length ? "исправь ошибки и " : "";
+            return `Строки для заметок нет: ${fix}проверь вручную ${n} ${plural(n, ["место", "места", "мест"])}.`;
+        }
         const line = receipt(result);
         if (!result.errors.length) return "Строка для заметок: " + line;
         if (line) {

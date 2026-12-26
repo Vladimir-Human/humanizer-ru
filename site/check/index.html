@@ -8,19 +8,23 @@ PURPOSE: A Russian, browser-only style and technical-hygiene check presented as 
 SCOPE: Static form and report UI; never sends or persists the entered text over the network
        (only same-origin ./engine.js, ./rules.json, and optional one-shot tab sessionStorage).
 DEPENDS: ./engine.js (window.RuSlop: loadRules, lint, annotate, cleanPaste, LEVEL_TEXT);
+         ./cards.js (window.HumanizerCards: getCard, listCards, REQUEST_INTENT_TIP);
          one same-origin fetch of ./rules.json.
 LINKS: M-SITE-CHECK; R-LINT-STYLE; R-DETECTOR-RISK; R-PASTE; V-M-SITE-CHECK.
 END_MODULE_CONTRACT
 START_MODULE_MAP
 HTML: Top studio nav header landmark, privacy note, accessible text form with 1-row desktop actions,
-      demo trigger, contextual 1-step undo, non-live report region, and footer landmark.
+      opt-in demo trigger with non-destructive confirm, contextual 1-step undo, non-live report
+      region, collapsed editorial cards reference, and footer landmark.
 CSS: Responsive notebook layout, light/dark palette with semantic --bad/--ok tokens, interactive
-     highlight badges and pulse animation, collapsed all-metrics list, >=44px touch targets.
-UI: initialize loads rules once (consumes & clears sessionStorage handoff with size guard);
+     highlight badges and pulse animation, editorial card drawer/disclosures, collapsed all-metrics
+     list, >=44px touch targets.
+UI: initialize loads rules once (consumes & clears handoff; size guard only for automatic scoring);
     submitCheck runs lint; cleanInput runs RuSlop.cleanPaste with undo snapshot; undoClean restores
-    text/selection; copyInput copies text; toSverka hands off origin-aware source/after;
-    renderReport builds safe DOM with delta bar, filterable highlights, detail bar, jump buttons,
-    and all-metrics disclosure.
+    text/selection and handoff roles; copyInput copies text; toSverka hands off origin-aware source/after;
+    openEditorialCard/closeEditorialCard open local 3-part guidance from highlights with keyboard
+    focus return; renderReport builds safe DOM with delta bar, filterable highlights, detail bar,
+    jump buttons, per-finding editorial cards, and all-metrics disclosure.
 END_MODULE_MAP
 -->
 <html lang="ru">
@@ -28,7 +32,7 @@ END_MODULE_MAP
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-n9b7LEKQTs0L4Ena8ARYioQ0fcDoS/a1xuPRd/gbuI0='; style-src 'sha256-AEzmr13O41KKCBKxkZmayI3NfV7r+/3rAUJQMvrJQj8='; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Проверка стиля русского текста — humanizer-ru</title>
   <meta name="description" content="Офлайн-проверка русского текста в браузере: находит штампы нейросети, однообразный ритм, невидимые символы и буквы-двойники и очищает следы вставки из чата. Текст не покидает браузер.">
   <link rel="canonical" href="https://vladimir-human.github.io/humanizer-ru/check/">
@@ -59,6 +63,8 @@ END_MODULE_MAP
       --bad-wash: #fbeceb;
       --ok: #1f6b3a;
       --ok-wash: #e8f5ec;
+      --warn: #7a4b00;
+      --warn-wash: #fff4d6;
       --display: 'PT Serif', Georgia, 'Times New Roman', serif;
       --mono: Consolas, 'SFMono-Regular', ui-monospace, monospace;
       --hl-phrase-bg: #fff2cc;
@@ -82,6 +88,8 @@ END_MODULE_MAP
         --bad-wash: #3a1f1f;
         --ok: #7fd09a;
         --ok-wash: #1b3324;
+        --warn: #f4c66a;
+        --warn-wash: #382c12;
         --hl-phrase-bg: #3b3113;
         --hl-phrase-line: #e5b53b;
         --hl-mixed-bg: #3a1f1f;
@@ -333,6 +341,166 @@ END_MODULE_MAP
     }
 
     .status.is-error { color: var(--bad); font-weight: 600; }
+
+    .confirm-bar {
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.85rem;
+      border: 1px solid var(--warn);
+      border-radius: 4px;
+      background: var(--warn-wash);
+      color: var(--ink);
+      font-size: 0.9rem;
+    }
+
+    .confirm-bar p { margin: 0; }
+
+    .confirm-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.55rem;
+    }
+
+    .editorial-trigger-row {
+      margin-top: 0.55rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .editorial-card-btn,
+    .editorial-card-close,
+    .confirm-actions .check-button,
+    .confirm-actions .quiet-button {
+      white-space: normal;
+      max-width: 100%;
+    }
+
+    .editorial-panel {
+      margin-top: 0.65rem;
+      padding: 0.9rem 1rem;
+      border: 1px solid var(--pencil);
+      border-left: 4px solid var(--pencil);
+      border-radius: 4px;
+      background: var(--sheet);
+    }
+
+    .editorial-panel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.6rem;
+    }
+
+    .editorial-panel-title {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: var(--pencil);
+    }
+
+    .editorial-card-details {
+      margin-top: 0.65rem;
+      padding: 0 0.8rem;
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      background: var(--paper);
+    }
+
+    .editorial-card-details[open] { padding-bottom: 0.75rem; }
+
+    .editorial-card-details summary {
+      display: flex;
+      align-items: center;
+      min-height: 2.75rem;
+      padding: 0.45rem 0;
+      cursor: pointer;
+      color: var(--pencil);
+      font-size: 0.92rem;
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .editorial-card-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.55rem;
+      margin-top: 0.35rem;
+    }
+
+    .editorial-part {
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      background: var(--sheet);
+      font-size: 0.9rem;
+    }
+
+    .editorial-part.is-good { border-left: 3px solid var(--ok); }
+    .editorial-part.is-bad { border-left: 3px solid var(--bad); }
+    .editorial-part.is-keep { border-left: 3px solid var(--pencil); }
+
+    .editorial-part-label {
+      margin: 0 0 0.25rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--soft);
+    }
+
+    .editorial-part.is-good .editorial-part-label { color: var(--ok); }
+    .editorial-part.is-bad .editorial-part-label { color: var(--bad); }
+    .editorial-part.is-keep .editorial-part-label { color: var(--pencil); }
+
+    .editorial-part-quote {
+      margin: 0;
+      color: var(--ink);
+      font-weight: 600;
+      overflow-wrap: anywhere;
+    }
+
+    .editorial-part-note {
+      margin: 0.3rem 0 0;
+      color: var(--soft);
+      font-size: 0.88rem;
+      overflow-wrap: anywhere;
+    }
+
+    .editorial-guide {
+      margin-top: 1.5rem;
+      padding: 0 1rem;
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      background: var(--sheet);
+    }
+
+    .editorial-guide[open] { padding-bottom: 1rem; }
+
+    .editorial-guide summary {
+      display: flex;
+      align-items: center;
+      min-height: 2.75rem;
+      padding: 0.55rem 0;
+      cursor: pointer;
+      color: var(--pencil);
+      font-weight: 600;
+      user-select: none;
+    }
+
+    .editorial-guide-item {
+      margin-top: 0.85rem;
+      padding-top: 0.85rem;
+      border-top: 1px solid var(--rule);
+    }
+
+    .editorial-guide-item h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.96rem;
+    }
 
     .noscript-note {
       margin: 1rem 0 0;
@@ -725,6 +893,7 @@ END_MODULE_MAP
     /* END_BLOCK_CSS */
   </style>
   <script src="./engine.js" defer referrerpolicy="no-referrer"></script>
+  <script src="./cards.js" defer referrerpolicy="no-referrer"></script>
 </head>
 <body>
   <!-- START_BLOCK_HTML
@@ -765,10 +934,23 @@ END_MODULE_MAP
         <p id="form-status" class="status" role="status" aria-live="polite" aria-atomic="true">Загружаем правила…</p>
         <button id="undo-clean" class="quiet-button compact-button" type="button" hidden>Отменить очистку</button>
       </div>
+      <div id="demo-confirm" class="confirm-bar" hidden>
+        <p>Заменить текущий черновик примером с мусором чата и омоглифами? Черновик можно будет вернуть.</p>
+        <div class="confirm-actions">
+          <button id="confirm-demo-replace" class="check-button compact-button" type="button">Да, заменить примером</button>
+          <button id="cancel-demo-replace" class="quiet-button compact-button" type="button">Оставить мой текст</button>
+        </div>
+      </div>
       <noscript><p class="noscript-note">Для проверки нужен JavaScript. Без него текст никуда не отправляется.</p></noscript>
     </form>
 
     <section id="results" class="results" aria-label="Результат проверки"></section>
+
+    <details id="editorial-guide" class="editorial-guide">
+      <summary id="editorial-guide-summary">Карточки редактора: удачные правки, контрпримеры и границы</summary>
+      <p class="field-help">Локальные примеры к трём частым сигналам линтера. Открытие карточек не меняет вставленный текст и балл проверки.</p>
+      <div id="editorial-guide-body"></div>
+    </details>
   </main>
 
   <footer class="page-footer">
@@ -789,7 +971,11 @@ END_MODULE_MAP
       const copyButton = document.getElementById("copy-button");
       const toSverkaButton = document.getElementById("to-sverka");
       const demoButton = document.getElementById("demo-button");
+      const demoConfirm = document.getElementById("demo-confirm");
+      const confirmDemoBtn = document.getElementById("confirm-demo-replace");
+      const cancelDemoBtn = document.getElementById("cancel-demo-replace");
       const undoButton = document.getElementById("undo-clean");
+      const editorialGuideBody = document.getElementById("editorial-guide-body");
       const status = document.getElementById("form-status");
       const results = document.getElementById("results");
       const numbers = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
@@ -825,6 +1011,8 @@ END_MODULE_MAP
       let beforeCompareText = null;
       let beforeScoreCache = null;
       let jumpCursor = new Map();
+      let activeCardOpener = null;
+      let activeMarkRef = null;
 
       function element(tag, className, text) {
         const node = document.createElement(tag);
@@ -913,16 +1101,131 @@ END_MODULE_MAP
         return hint ? base + " · " + hint : base;
       }
 
+      function getEditorialCard(ruleId) {
+        const mod = window.HumanizerCards;
+        if (!mod || typeof mod.getCard !== "function") return null;
+        return mod.getCard(ruleId);
+      }
+
+      // START_CONTRACT: buildEditorialCardContent
+      // PURPOSE: Build safe-DOM 3-part editorial card (safe edit, rejected variant, keep original).
+      // INPUTS: card object from HumanizerCards. OUTPUTS: DocumentFragment (textContent only).
+      // END_CONTRACT: buildEditorialCardContent
+      function buildEditorialCardContent(card) {
+        const grid = element("div", "editorial-card-grid");
+
+        const good = element("div", "editorial-part is-good");
+        good.append(
+          element("p", "editorial-part-label", "Удачная правка"),
+          element("p", "editorial-part-quote", "«" + card.before + "» → «" + card.goodAfter + "»")
+        );
+        if (card.goodAlt) {
+          good.append(element("p", "editorial-part-note", "Допустима перестановка: «" + card.goodAlt + "»."));
+        }
+        good.append(element("p", "editorial-part-note", card.goodNote));
+        grid.append(good);
+
+        const bad = element("div", "editorial-part is-bad");
+        bad.append(
+          element("p", "editorial-part-label", "Почему отклонить другой вариант"),
+          element("p", "editorial-part-quote", "Неудачно: «" + card.badAfter + "»"),
+          element("p", "editorial-part-note", card.badNote)
+        );
+        grid.append(bad);
+
+        const keep = element("div", "editorial-part is-keep");
+        keep.append(
+          element("p", "editorial-part-label", "Когда сохранить исходник"),
+          element("p", "editorial-part-quote", card.keepExample),
+          element("p", "editorial-part-note", card.keepNote)
+        );
+        grid.append(keep);
+
+        return grid;
+      }
+
+      function closeEditorialCard(restoreFocus = false) {
+        const panel = document.getElementById("editorial-card-panel");
+        const opener = activeCardOpener;
+        activeCardOpener = null;
+        if (panel) {
+          panel.hidden = true;
+          panel.replaceChildren();
+        }
+        const openBtn = document.getElementById("hl-open-card");
+        if (openBtn) openBtn.setAttribute("aria-expanded", "false");
+        if (restoreFocus && opener && opener.isConnected) {
+          opener.focus();
+        }
+      }
+
+      function openEditorialCard(ruleId, openerEl) {
+        const card = getEditorialCard(ruleId);
+        const panel = document.getElementById("editorial-card-panel");
+        if (!card || !panel) return;
+        activeCardOpener = openerEl || activeMarkRef;
+        panel.replaceChildren();
+        const head = element("div", "editorial-panel-head");
+        const title = element("h4", "editorial-panel-title", "Карточка редактора · #" + card.sign + " " + card.title);
+        const closeBtn = element("button", "quiet-button compact-button editorial-card-close", "Вернуться к фрагменту");
+        closeBtn.id = "editorial-card-close";
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => closeEditorialCard(true));
+        head.append(title, closeBtn);
+        panel.append(head, buildEditorialCardContent(card));
+        panel.dataset.cardId = card.id;
+        panel.hidden = false;
+        const openBtn = document.getElementById("hl-open-card");
+        if (openBtn) openBtn.setAttribute("aria-expanded", "true");
+        closeBtn.focus();
+      }
+
+      function renderEditorialGuide() {
+        const mod = window.HumanizerCards;
+        if (!mod || !editorialGuideBody) return;
+        editorialGuideBody.replaceChildren();
+        const cards = typeof mod.listCards === "function" ? mod.listCards() : [];
+        for (const card of cards) {
+          const item = element("article", "editorial-guide-item");
+          item.dataset.guideCardId = card.id;
+          item.append(element("h3", "", "#" + card.sign + " " + card.title));
+          item.append(buildEditorialCardContent(card));
+          editorialGuideBody.append(item);
+        }
+        if (mod.REQUEST_INTENT_TIP) {
+          const tip = mod.REQUEST_INTENT_TIP;
+          const item = element("article", "editorial-guide-item");
+          item.dataset.guideCardId = "request_intent";
+          item.append(element("h3", "", tip.title));
+          const part = element("div", "editorial-part is-keep");
+          part.append(
+            element("p", "editorial-part-label", "Редакторский тест"),
+            element("p", "editorial-part-quote", "«" + tip.before + "» ≠ «" + tip.badAfter + "»"),
+            element("p", "editorial-part-note", tip.note)
+          );
+          item.append(part);
+          editorialGuideBody.append(item);
+        }
+      }
+
       function clearActiveHighlight() {
+        const panel = document.getElementById("editorial-card-panel");
+        if (panel && !panel.hidden) {
+          closeEditorialCard(true);
+          return;
+        }
         const activeMarks = results.querySelectorAll("mark.hl.is-active, mark.hl.is-pulsing");
         for (const m of activeMarks) {
           m.classList.remove("is-active", "is-pulsing");
         }
+        activeMarkRef = null;
         const detailBar = document.getElementById("hl-detail");
         if (detailBar) {
           detailBar.textContent = DETAIL_DEFAULT;
           detailBar.classList.remove("is-active");
         }
+        const triggerRow = document.getElementById("hl-card-trigger");
+        if (triggerRow) triggerRow.hidden = true;
       }
 
       function activateMark(mark, scrollToMark) {
@@ -946,9 +1249,24 @@ END_MODULE_MAP
         for (const t of targets) {
           t.classList.add("is-active", "is-pulsing");
         }
+        activeMarkRef = mark;
         if (detailBar) {
           detailBar.textContent = mark.dataset.detail || mark.title || DETAIL_DEFAULT;
           detailBar.classList.add("is-active");
+        }
+        const triggerRow = document.getElementById("hl-card-trigger");
+        const openBtn = document.getElementById("hl-open-card");
+        const card = getEditorialCard(mark.dataset.ruleId || "");
+        closeEditorialCard(false);
+        if (triggerRow && openBtn) {
+          if (card) {
+            openBtn.dataset.ruleId = card.id;
+            openBtn.textContent = "Открыть карточку редактора: " + card.title;
+            openBtn.setAttribute("aria-expanded", "false");
+            triggerRow.hidden = false;
+          } else {
+            triggerRow.hidden = true;
+          }
         }
         if (scrollToMark) {
           mark.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
@@ -1079,6 +1397,27 @@ END_MODULE_MAP
         detailBar.id = "hl-detail";
         section.append(detailBar);
 
+        const triggerRow = element("div", "editorial-trigger-row");
+        triggerRow.id = "hl-card-trigger";
+        triggerRow.hidden = true;
+        const openCardBtn = element("button", "quiet-button compact-button editorial-card-btn", "Открыть карточку редактора");
+        openCardBtn.id = "hl-open-card";
+        openCardBtn.type = "button";
+        openCardBtn.setAttribute("aria-expanded", "false");
+        openCardBtn.setAttribute("aria-controls", "editorial-card-panel");
+        openCardBtn.addEventListener("click", () => {
+          openEditorialCard(openCardBtn.dataset.ruleId || "", activeMarkRef || openCardBtn);
+        });
+        triggerRow.append(openCardBtn);
+        section.append(triggerRow);
+
+        const cardPanel = element("div", "editorial-panel");
+        cardPanel.id = "editorial-card-panel";
+        cardPanel.setAttribute("role", "region");
+        cardPanel.setAttribute("aria-label", "Карточка редактора");
+        cardPanel.hidden = true;
+        section.append(cardPanel);
+
         const norm = sourceText.normalize("NFC").replace(/\r\n/g, "\n");
         let cursor = 0;
         for (const sp of spans) {
@@ -1144,6 +1483,16 @@ END_MODULE_MAP
             heading.append(element("span", "finding-count", "Совпадений: " + numbers.format(hit.count)));
             const body = element("div", "finding-body");
             body.append(buildExamplesList(hit.examples, hit.id, hit.sign, hit.name), element("p", "finding-hint", hit.hint));
+            const card = getEditorialCard(hit.id);
+            if (card) {
+              const cardDetails = element("details", "editorial-card-details");
+              cardDetails.dataset.cardId = card.id;
+              cardDetails.append(
+                element("summary", "", "Карточка редактора: удачная правка, контрпример и когда оставить"),
+                buildEditorialCardContent(card)
+              );
+              body.append(cardDetails);
+            }
             item.append(heading, body);
             list.append(item);
           }
@@ -1317,6 +1666,14 @@ END_MODULE_MAP
         runCheckWithMessage("Проверка завершена");
       }
 
+      function rememberInput() {
+        undoState = {
+          text: textInput.value, selectionStart: textInput.selectionStart, selectionEnd: textInput.selectionEnd,
+          handoffOrigin, beforeCompareText
+        };
+        undoButton.hidden = false;
+      }
+
       function cleanInput() {
         const engine = window.RuSlop;
         if (!engine || typeof engine.cleanPaste !== "function") {
@@ -1330,10 +1687,7 @@ END_MODULE_MAP
           return;
         }
         textInput.removeAttribute("aria-invalid");
-        const prevText = textInput.value;
-        const prevStart = textInput.selectionStart;
-        const prevEnd = textInput.selectionEnd;
-        const cleaned = engine.cleanPaste(prevText);
+        const cleaned = engine.cleanPaste(textInput.value);
         const entries = Object.entries(cleaned.counts);
         if (!entries.length) {
           if (rules && textInput.value.length > 0 && !hasReport) {
@@ -1343,8 +1697,7 @@ END_MODULE_MAP
           }
           return;
         }
-        undoState = { text: prevText, selectionStart: prevStart, selectionEnd: prevEnd };
-        undoButton.hidden = false;
+        rememberInput();
         textInput.value = cleaned.text;
         const summary = entries
           .map(([k, n]) => (CLEAN_LABELS[k] || k) + " — " + numbers.format(n))
@@ -1362,6 +1715,8 @@ END_MODULE_MAP
         const snap = undoState;
         undoState = null;
         undoButton.hidden = true;
+        handoffOrigin = snap.handoffOrigin;
+        beforeCompareText = snap.beforeCompareText;
         textInput.value = snap.text;
         textInput.focus();
         try {
@@ -1390,12 +1745,17 @@ END_MODULE_MAP
         }
       }
 
-      function insertDemo() {
+      function applyDemoText(saveUndo) {
+        if (saveUndo) {
+          rememberInput();
+        } else {
+          undoState = null;
+          undoButton.hidden = true;
+        }
         handoffOrigin = null;
         beforeCompareText = null;
         beforeScoreCache = null;
-        undoState = null;
-        undoButton.hidden = true;
+        demoConfirm.hidden = true;
         textInput.removeAttribute("aria-invalid");
         textInput.value = DEMO_TEXT;
         if (rules) {
@@ -1405,22 +1765,35 @@ END_MODULE_MAP
         }
       }
 
+      function insertDemo() {
+        if (textInput.value === DEMO_TEXT) return;
+        if (textInput.value.length || beforeCompareText !== null) {
+          demoConfirm.hidden = false;
+          setStatus("Подтвердите замену черновика примером.");
+          confirmDemoBtn.focus();
+          return;
+        }
+        applyDemoText(false);
+      }
+
+      function clearSverkaHandoff() {
+        sessionStorage.removeItem("humanizer_source");
+        sessionStorage.removeItem("humanizer_after");
+      }
+
       function toSverka() {
         const raw = textInput.value;
         try {
-          sessionStorage.removeItem("humanizer_source");
-          sessionStorage.removeItem("humanizer_after");
-          if (raw.trim()) {
-            if (handoffOrigin === "after") {
-              sessionStorage.setItem("humanizer_after", raw);
-              if (beforeCompareText && beforeCompareText.trim()) {
-                sessionStorage.setItem("humanizer_source", beforeCompareText);
-              }
-            } else {
-              sessionStorage.setItem("humanizer_source", raw);
-            }
+          clearSverkaHandoff();
+          if (handoffOrigin === "after") {
+            if (raw.length) sessionStorage.setItem("humanizer_after", raw);
+            if (beforeCompareText !== null) sessionStorage.setItem("humanizer_source", beforeCompareText);
+          } else if (raw.trim()) {
+            sessionStorage.setItem("humanizer_source", raw);
           }
         } catch {
+          // A later setItem can exceed quota after the first text was stored.
+          try { clearSverkaHandoff(); } catch {}
           setStatus("Хранилище вкладки недоступно (превышен лимит или режим приватности). Скопируйте текст вручную и откройте «Сверку фактов».", true);
           return;
         }
@@ -1428,6 +1801,7 @@ END_MODULE_MAP
       }
 
       async function initialize() {
+        renderEditorialGuide();
         let skippedHugeAutoCheck = false;
         try {
           const saved = sessionStorage.getItem("humanizer_check");
@@ -1438,9 +1812,10 @@ END_MODULE_MAP
           sessionStorage.removeItem("humanizer_before");
           if (saved && !textInput.value.trim()) {
             textInput.value = saved;
-            if (savedOrigin === "after") handoffOrigin = "after";
-            if (savedBefore && savedBefore.trim() && savedBefore.length <= AUTO_CHECK_MAX_CHARS) {
-              beforeCompareText = savedBefore;
+            if (savedOrigin === "after") {
+              handoffOrigin = "after";
+              // getBeforeScore guards expensive linting; keep the original for the return trip.
+              if (savedBefore && savedBefore.trim()) beforeCompareText = savedBefore;
             }
             if (saved.length <= AUTO_CHECK_MAX_CHARS) {
               pendingAutoCheck = true;
@@ -1497,6 +1872,12 @@ END_MODULE_MAP
       undoButton.addEventListener("click", undoClean);
       copyButton.addEventListener("click", copyInput);
       demoButton.addEventListener("click", insertDemo);
+      confirmDemoBtn.addEventListener("click", () => applyDemoText(true));
+      cancelDemoBtn.addEventListener("click", () => {
+        demoConfirm.hidden = true;
+        setStatus("Ваш текст сохранён без изменений.");
+        demoButton.focus();
+      });
       toSverkaButton.addEventListener("click", toSverka);
       textInput.addEventListener("keydown", (event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -1509,11 +1890,15 @@ END_MODULE_MAP
       });
       textInput.addEventListener("input", () => {
         textInput.removeAttribute("aria-invalid");
+        demoConfirm.hidden = true;
         if (undoState) {
           undoState = null;
           undoButton.hidden = true;
         }
         if (hasReport) {
+          closeEditorialCard(false);
+          const triggerRow = document.getElementById("hl-card-trigger");
+          if (triggerRow) triggerRow.hidden = true;
           results.classList.add("is-stale");
           setStatus("Текст изменён — нажмите «Проверить» или Ctrl+Enter.");
         } else if (rules && status.classList.contains("is-error")) {

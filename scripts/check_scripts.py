@@ -1,52 +1,47 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Check the skill scripts on real texts before a commit that changes them. Properties
-#          that must hold on any text (an unchanged text has no errors, line endings and paste
-#          garbage change no facts, cleaning twice changes nothing) are run over every eval text;
-#          --against REF reruns check_facts of REF and of the working tree on every eval edit and
-#          lists the errors that appeared or vanished, so a new false alarm is seen before release.
-#          Holdout5 (h5_*, holdout5*) prose details are redacted by default to protect R-HOLDOUT,
-#          printing aggregate counts only and failing non-zero on clean->error regressions.
-# SCOPE: offline, stdlib only, no API calls; reads eval/corpus/texts and eval/results/*/outputs.
-#        The comparison is information for a person: every new public error row must be read.
-# DEPENDS: Python 3.8+ standard library; git (only for --against).
+# PURPOSE: Check facts and paste invariants on both sides of public edits; --against REF
+#          compares errors AND checks per edit, including multiplicity and changed wording.
+# SCOPE: No archive access by default. --isolated runs the full original corpus/output
+#        checks and emits counters only. Public changes require explicit ID-by-ID review;
+#        a reviewed difference never waives a property failure or an isolated regression.
+# DEPENDS: Python 3.8+ stdlib; check_inputs.py; git for --against and the isolated inventory.
 # LINKS: M-CHECK-SCRIPTS; R-FACTS; R-PASTE; R-HOLDOUT; V-M-CHECK-SCRIPTS.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# load: path -> module (a dataclass module needs its sys.modules entry).
-# is_holdout5: detect holdout5 / h5_* paths so prose details are redacted (R-HOLDOUT).
-# eval_texts / eval_pairs: unique texts; (run, system, name, source, edit) for each eval edit.
+# eval_texts / eval_pairs: unique texts and all saved edits from an explicit archive snapshot.
+# public_edits: unique named texts and all approved edit IDs, without visiting the archive.
 # properties: texts, check_facts, clean_paste -> {property: [failures]}.
-# against: ref -> rows of errors that appeared (+) or vanished (-) and per-system flip counts.
-# main: CLI `check_scripts.py [--against REF] [--rows FILE] [--show N]`; exit 1 on failure or holdout5 regression.
+# differences / against: multiset diff by channel and cause, plus per-system flip counts.
+# report_changes: aggregate frequencies; details and reviewed IDs in public mode only.
+# main: CLI [--isolated] [--against REF [--rows FILE] [--audited ID ...]] [--show N].
 # END_MODULE_MAP
-"""Проверка скриптов навыка на текстах замеров.
-
-    python scripts/check_scripts.py                    # свойства на всех текстах eval/
-    python scripts/check_scripts.py --against v4.1.4   # и сравнение ошибок check_facts с версией из git
-
-Код выхода: 0 — свойства выполнены (и нет регрессий на holdout5), 1 — есть нарушения.
-"""
+"""Проверить свойства скриптов и сравнить ошибки и предупреждения с базовой версией."""
 from __future__ import annotations
 
 import argparse
 import collections
 import hashlib
-import importlib.util
 import json
 import random
 import re
 import subprocess
 import sys
 import tempfile
-import traceback
-from pathlib import Path
-from typing import Dict, List
+from itertools import zip_longest
+from pathlib import Path, PurePosixPath
+from typing import Dict, NamedTuple, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "skills" / "humanizer-ru" / "scripts"
 EVAL = ROOT / "eval"
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_inputs as inputs  # noqa: E402
+sys.path.pop(0)
+
+load = inputs.load
+is_holdout5 = inputs.is_holdout5
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
@@ -54,39 +49,111 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
-def is_holdout5(run_or_path: str, name: str = "") -> bool:
-    norm = str(run_or_path).replace("\\", "/").lower()
-    stem = str(name).lower()
-    if stem.startswith("h5_") or norm.startswith("holdout5") or norm.startswith("h5_"):
-        return True
-    parts = norm.split("/")
-    return any(p.startswith("holdout5") or p.startswith("h5_") for p in parts)
-
-
-def load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 # START_BLOCK_DATA
-def eval_texts() -> Dict[str, str]:
-    """Every source and every edit of past runs, each distinct text once: {text: its path}."""
-    paths = sorted((EVAL / "corpus" / "texts").glob("*.txt")) + sorted((EVAL / "results").glob("*/outputs/*/*.txt"))
-    out: Dict[str, str] = {}
-    for p in paths:
-        out.setdefault(p.read_text(encoding="utf-8"), str(p.relative_to(EVAL)))
+def eval_texts(snapshot=None) -> Dict[str, str]:
+    """Every corpus source (including unpaired ones) and every edit, each distinct text once."""
+    sources, pairs = snapshot if snapshot is not None else inputs.archive(EVAL, probes=False)
+    out = {text: key for key, text in sources.items()}
+    for label, _, edit in pairs:
+        out.setdefault(edit, label)
     return out
 
 
-def eval_pairs():
-    for out in sorted((EVAL / "results").glob("*/outputs/*/*.txt")):
-        src = EVAL / "corpus" / "texts" / out.name
-        if src.exists():
-            yield (out.parent.parent.parent.name, out.parent.name, out.stem,
-                   src.read_text(encoding="utf-8"), out.read_text(encoding="utf-8"))
+def eval_pairs(snapshot=None):
+    _, pairs = snapshot if snapshot is not None else inputs.archive(EVAL, probes=False)
+    for label, before, after in pairs:
+        path = PurePosixPath(label)
+        run, *folders, filename = path.parts
+        # Include outputs/probes and every intervening directory; equal leaf IDs
+        # in different lanes are independent comparisons.
+        yield run, "/".join(folders), PurePosixPath(filename).stem, before, after
+
+
+# Independent release-specific aggregate witness, not a list of member IDs.
+# A matching count does not replace the per-path and per-source checks below.
+H4_WITNESS = (36, 289)
+
+
+class ArchiveCoverage:
+    def __init__(self):
+        self.joined, self.history, self.corpus, self.compared = set(), set(), set(), set()
+        self.index = None
+
+    def protected(self, key):
+        return self.index is not None and self.index.get(PurePosixPath(key).stem) in ("holdout4", "holdout5")
+
+
+def _full_comparison_snapshot(legacy, coverage):
+    wide = inputs.archive(EVAL, probes=True, inventory=coverage)
+    wide_sources, wide_pairs = wide
+    by_key = {key: (source, answer) for key, source, answer in wide_pairs}
+    if (set(by_key) != coverage.joined or len(by_key) != len(wide_pairs) or
+            any(wide_sources.get(key) != text for key, text in legacy[0].items()) or
+            any(by_key.get(key) != (source, answer) for key, source, answer in legacy[1])):
+        raise inputs.VerificationError("Не совпал состав обязательного архива.")
+    return wide
+
+
+def _archive_coverage(c, emit):
+    # Sorted/printed data are never supplied by the index, filesystem or engine.
+    def summarize(label, wanted, got):
+        emit("  Покрытие [%s]: ожидается %d; сравнено %d." % (label, len(wanted), len(got)))
+        return wanted == got
+
+    complete = summarize("all", c.joined, c.compared)
+    emit("  Сопоставлены все доступные пары: %d." % int(complete))
+    if c.index is None:
+        emit("  Индекс корпуса не подтверждён: 1. Защищённая база не подтверждена: 1.")
+        return False
+
+    unknown_history = c.history - c.joined
+    emit("  Исторических ответов без пары: %d." % len(unknown_history))
+    # A pin proves the identity of an orphan, not the contents of its absent prior source.
+    # Where there is no index assignment, its protection status is also not proven.
+    uncertain = {k for k in unknown_history if c.protected(k) or inputs.protected_label(k)
+                 or PurePosixPath(k).stem not in c.index}
+    emit("  Не исключён пропуск защищённого исходника для ответов: %d." % len(uncertain))
+    legacy_h5 = {k for k in c.history if inputs.is_holdout5(k)}
+    emit("  Исторические признаки [h5]: ответов %d; без пары %d; исходников с префиксом %d."
+         % (len(legacy_h5), len(legacy_h5 - c.joined),
+            sum(inputs.is_holdout5(name) for name in c.corpus)))
+    complete = complete and not uncertain
+    for label, group in (("h4", "holdout4"), ("h5", "holdout5")):
+        members = {name for name, value in c.index.items() if value == group}
+        wanted = {k for k in c.history if PurePosixPath(k).stem in members}
+        got = {k for k in c.compared if PurePosixPath(k).stem in members}
+        paths_match = summarize(label, wanted, got)
+        on_disk = members & c.corpus
+        answered = {PurePosixPath(k).stem for k in got}
+        known = bool(members) and members == on_disk == answered and paths_match
+        if group == "holdout4":
+            known = known and (len(members), len(wanted)) == H4_WITNESS
+        emit("  Источники [%s]: в индексе %d; в корпусе %d; с парой %d; подтверждено %d."
+             % (label, len(members), len(on_disk), len(answered), int(known)))
+        complete = complete and known
+
+    def nested(k):
+        folders = PurePosixPath(k).parts[1:-1]
+        return ("outputs" in folders and (folders.index("outputs") > 0 or len(folders) > 2)
+                and c.protected(k))
+
+    # A genuine empty layout bucket is not a missing corpus set; still check exact identities.
+    nested_match = summarize("protected-nested-outputs", {k for k in c.history if nested(k)},
+                             {k for k in c.compared if nested(k)})
+    complete = complete and nested_match
+    emit("  Защищённая база не подтверждена: %d." % int(not complete))
+    return complete
+
+
+def public_edits():
+    pairs, controls = inputs.public_cases(ROOT)
+    labels = collections.defaultdict(list)
+    edits = []
+    for key, before, after in pairs:
+        labels[before].append(key + " (исходник)")
+        labels[after].append(key + " (правка)")
+        edits.append(("public", "acceptance", key, before, after))
+    return {text: ", ".join(names) for text, names in labels.items()}, edits, controls
 # END_BLOCK_DATA
 
 
@@ -96,8 +163,19 @@ CITATIONS = [" :contentReference[oaicite:3]{index=3}", " " + chr(0x3010) + "4" +
              " [cite: 2]"]
 
 
-def _errors(report) -> list:
-    return [(e["kind"], e["what"], e["detail"]) for e in report["errors"]][:3]
+def _channels(report):
+    for channel in ("errors", "checks"):
+        if not isinstance(report.get(channel), list):
+            raise inputs.VerificationError("В отчёте нет списка ошибок или предупреждений.")
+        yield channel, report[channel]
+
+
+def _issues(report, *, include_checks=True):
+    issues = []
+    for channel, rows in _channels(report):
+        if channel == "errors" or include_checks:
+            issues.extend((item["kind"], item["what"], item["detail"]) for item in rows[:3])
+    return issues
 
 
 def _code_spans(text: str, cp) -> list:
@@ -158,25 +236,28 @@ def _inject_garbage(cleaned: str, cp, rnd: random.Random):
 # SIDE_EFFECTS: none (deterministic per-text sha256 seed picks where garbage goes outside code/emoji).
 # END_CONTRACT: properties
 def properties(texts: Dict[str, str], cf, cp) -> Dict[str, list]:
+    if not texts:
+        raise inputs.VerificationError("Нет текстов для проверки свойств.")
     fails: Dict[str, list] = collections.defaultdict(list)
     for text, name in texts.items():
         rnd = random.Random(hashlib.sha256(text.encode("utf-8")).digest())
         try:
-            r = cf.compare(text, text)
-            if r["errors"] or r["checks"]:
-                fails["same text has errors or checks"].append((name, _errors(r) or r["checks"][:2]))
-            for label, variant in (("CRLF", text.replace("\n", "\r\n")), ("BOM", chr(0xFEFF) + text),
+            issues = _issues(cf.compare(text, text))
+            if issues:
+                fails["same text has errors or checks"].append((name, issues))
+            crlf = text.replace("\r\n", "\n").replace("\n", "\r\n")
+            for label, variant in (("CRLF", crlf), ("BOM", chr(0xFEFF) + text),
                                    ("NBSP", text.replace(" ", chr(0xA0))), ("blank lines", text.rstrip() + "\n\n")):
-                r = cf.compare(text, variant)
-                if r["errors"]:
-                    fails["%s changes facts" % label].append((name, _errors(r)))
+                issues = _issues(cf.compare(text, variant))
+                if issues:
+                    fails["%s changes facts" % label].append((name, issues))
             cleaned, _ = cp.clean(text)
             again, counts = cp.clean(cleaned)
             if again != cleaned:
                 fails["second clean changes text"].append((name, counts))
-            r = cf.compare(text, cleaned)
-            if r["errors"]:
-                fails["clean loses facts"].append((name, _errors(r)))
+            issues = _issues(cf.compare(text, cleaned), include_checks=False)
+            if issues:
+                fails["clean loses facts"].append((name, issues))
             # Paste garbage put into prose (outside code spans and emoji ZWJ clusters) must come out cleanly.
             dirty = _inject_garbage(cleaned, cp, rnd)
             if dirty is not None:
@@ -185,88 +266,334 @@ def properties(texts: Dict[str, str], cf, cp) -> Dict[str, list]:
                     at = next((k for k, (x, y) in enumerate(zip(cleaned, result)) if x != y),
                               min(len(cleaned), len(result)))
                     fails["garbage left after clean"].append((name, repr(result[max(0, at - 30):at + 30])))
-        except Exception:  # a crash on a real text is a failure of its own, not the end of the run
-            fails["crash"].append((name, traceback.format_exc().splitlines()[-1]))
+        except Exception as exc:  # a crash on a real text is a failure of its own, not the end of the run
+            fails["crash"].append((name, type(exc).__name__))
     return dict(fails)
 # END_BLOCK_PROPERTIES
 
 
 # START_BLOCK_AGAINST
-def against(ref: str):
-    """Errors of check_facts at REF and in the working tree on every eval edit."""
-    src = subprocess.run(["git", "-C", str(ROOT), "show", "%s:skills/humanizer-ru/scripts/check_facts.py" % ref],
-                         capture_output=True, check=True).stdout
+class Change(NamedTuple):
+    # The first seven columns also describe a legacy +/- error row.
+    sign: str
+    run: str
+    system: str
+    name: str
+    kind: str
+    what: str
+    detail: str
+    channel: str = "errors"
+    previous: Optional[str] = None
+
+
+def _baseline(ref):
+    if not ref.strip() or ref.startswith("-") or ":" in ref:
+        raise inputs.VerificationError("Укажите базовую ревизию для --against.")
+    try:
+        proc = subprocess.run(["git", "-C", str(ROOT), "show", "%s:skills/humanizer-ru/scripts/check_facts.py" % ref],
+                              capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise inputs.VerificationError("Не удалось прочитать базовую версию из Git.") from exc
+    if proc.returncode or not proc.stdout.strip():
+        raise inputs.VerificationError("Базовая версия недоступна или файл пуст.")
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "check_facts_ref.py"
-        path.write_bytes(src)
-        old = load("check_facts_ref", path)
-    new = load("check_facts_new", SCRIPTS / "check_facts.py")
-    rows: List[tuple] = []
+        path.write_bytes(proc.stdout)
+        return load("check_facts_ref", path)
+
+
+def _messages(report):
+    causes = collections.defaultdict(collections.Counter)
+    for channel, entries in _channels(report):
+        for row in entries:
+            kind, what, detail = row["kind"], row["what"], row["detail"]
+            if not all(isinstance(s, str) for s in (kind, what, detail)):
+                raise inputs.VerificationError("Неверный формат сообщения сверки.")
+            causes[channel, kind, what][detail] += 1
+    return causes
+
+
+def differences(identity, before, after):
+    """Cancel exact matches first. Only a change within one cause can be a wording change."""
+    old, new = _messages(before), _messages(after)
+    for cause in sorted(old.keys() | new.keys()):
+        channel, kind, what = cause
+        removed = sorted((old[cause] - new[cause]).elements())
+        added = sorted((new[cause] - old[cause]).elements())
+        for previous, current in zip_longest(removed, added):
+            sign = "+" if previous is None else "-" if current is None else "~"
+            detail = previous if current is None else current
+            yield Change(sign, *identity, kind, what, detail, channel, previous)
+
+
+# Fixed public vocabulary: a future or malformed engine kind must not expose
+# arbitrary archive strings via an aggregate key. "other" never drops a change.
+_ARCHIVE_KINDS = (
+    "added", "changed", "date_binding", "direction", "fewer", "hedge",
+    "inverted", "lost", "modality", "negation", "punctuation", "service_boundary",
+    "swap", "tax_binding", "unit", "unquoted",
+)
+
+
+def _report_key(report):
+    # Ignore only order within the two diagnostic multisets. Missing fields, extra row
+    # fields, different JSON types and changes in service/receipt/counts remain observable.
+    def encode(obj):
+        return json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+    return (encode({k: v for k, v in report.items() if k not in ("errors", "checks")}),
+            tuple(sorted(encode(row) for row in report["errors"])),
+            tuple(sorted(encode(row) for row in report["checks"])))
+
+
+def _count_archive_delta(stats, protected, changed, flipped, unflipped, changes):
+    prefix = ("archive", protected)
+    stats[prefix + ("pairs",)] += 1
+    stats[prefix + ("changed",)] += changed
+    stats[prefix + ("clean_error",)] += flipped
+    stats[prefix + ("error_clean",)] += unflipped
+    for row in changes:
+        kind = row.kind if row.kind in _ARCHIVE_KINDS else "other"
+        group = prefix + (row.channel, kind)
+        stats[group + (row.sign,)] += 1
+        if flipped and row.channel == "errors":
+            stats[group + ("on_flip",)] += 1
+
+
+def _emit_archive_delta(stats, emit):
+    for protected, label in ((True, "защищённые"), (False, "незащищённые")):
+        prefix = ("archive", protected)
+        emit("  %s: пар %d; с изменениями %d; без ошибок → с ошибками %d; "
+             "с ошибками → без ошибок %d." % (label, stats[prefix + ("pairs",)],
+                 stats[prefix + ("changed",)], stats[prefix + ("clean_error",)],
+                 stats[prefix + ("error_clean",)]))
+        for channel in ("errors", "checks"):
+            for kind in _ARCHIVE_KINDS + ("other",):
+                group = prefix + (channel, kind)
+                plus, minus, wording = (stats[group + (key,)] for key in ("+", "-", "~"))
+                if plus or minus or wording:
+                    line = "    %s/%s: +%d -%d ~%d" % (channel, kind, plus, minus, wording)
+                    if channel == "errors":
+                        line += "; новых сообщений на переходах к ошибкам: %d" % stats[group + ("on_flip",)]
+                    emit(line)
+
+
+# START_CONTRACT: against
+# PURPOSE: Compare the same edit in two versions before aggregating anything (R-FACTS).
+# INPUTS: ref; optional validated snapshot, current engine, labelled controls and frequency counter.
+# OUTPUTS: changed rows, per-system error flips in each direction, totals, both holdout flip counts.
+# SIDE_EFFECTS: read the requested revision locally; update stats, never print source data.
+# END_CONTRACT: against
+def against(ref: str, edits=None, *, current=None, controls=(), stats=None, isolated=False, coverage=None):
+    if edits is None:
+        _, edits, controls = public_edits()
+    if stats is None:
+        stats = collections.Counter()
+    old = _baseline(ref)
+    new = current if current is not None else load("check_facts_new", SCRIPTS / "check_facts.py")
+    rows, seen = [], set()
     flips, unflips, total = collections.Counter(), collections.Counter(), collections.Counter()
     h5_flips = h5_unflips = 0
-    for run, system, name, source, edit in eval_pairs():
+    for run, system, name, source, edit in edits:
+        identity = run, system, name
+        if identity in seen:
+            raise inputs.VerificationError("При сравнении версий повторился идентификатор пары.")
+        seen.add(identity)
         total[system] += 1
-        before = {(e["kind"], e["what"], e["detail"]) for e in old.compare(source, edit)["errors"]}
-        after = {(e["kind"], e["what"], e["detail"]) for e in new.compare(source, edit)["errors"]}
-        rows += [("+", run, system, name) + e for e in sorted(after - before)]
-        rows += [("-", run, system, name) + e for e in sorted(before - after)]
-        flipped = bool(after and not before)
-        unflipped = bool(before and not after)
+        before = old.compare(source, edit)
+        after = new.compare(source, edit)
+        changes = list(differences(identity, before, after))
+        rows.extend(changes)
+        for version, report in (("old", before), ("new", after)):
+            for channel in ("errors", "checks"):
+                stats[version, channel] += bool(report[channel])
+            if name in controls:
+                stats[version, "alarms"] += bool(report["errors"] or report["checks"])
+        flipped = bool(after["errors"] and not before["errors"])
+        unflipped = bool(before["errors"] and not after["errors"])
+        if isolated:
+            key = "/".join(x for x in (run, system, name + ".txt") if x)
+            full_change = _report_key(before) != _report_key(after)
+            other_only = full_change and not changes
+            stats["other_only"] += bool(other_only)
+            protected = coverage.protected(key) if coverage is not None else inputs.protected_label(*identity)
+            _count_archive_delta(stats, protected, bool(changes or other_only), flipped, unflipped, changes)
+            if coverage is not None:
+                coverage.compared.add(key)
         flips[system] += flipped
         unflips[system] += unflipped
-        if is_holdout5(run, name):
+        if is_holdout5("/".join(identity)):
             h5_flips += flipped
             h5_unflips += unflipped
+    if not seen:
+        raise inputs.VerificationError("Нет пар для сравнения версий.")
     return rows, flips, unflips, total, h5_flips, h5_unflips
 # END_BLOCK_AGAINST
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--against", metavar="REF", help="git ref to compare check_facts errors with (v4.1.4, main)")
-    ap.add_argument("--rows", metavar="FILE", help="write every changed error row to this JSON file (holdout5 redacted)")
-    ap.add_argument("--show", type=int, default=40, help="changed error rows to print (default 40)")
-    args = ap.parse_args(argv)
+# START_BLOCK_REPORT
+PROPERTY_NAMES = {
+    "same text has errors or checks": "Сверка текста с самим собой дала замечания",
+    "CRLF changes facts": "Замечания при замене LF на CRLF",
+    "BOM changes facts": "Замечания при добавлении BOM",
+    "NBSP changes facts": "Замечания при замене пробелов неразрывными (NBSP)",
+    "blank lines changes facts": "Замечания при добавлении пустых строк",
+    "second clean changes text": "Повторная очистка изменила текст",
+    "clean loses facts": "При очистке пропали факты",
+    "garbage left after clean": "После очистки остались следы вставки",
+    "crash": "Проверка прервалась",
+}
+
+
+def _public_row(row, audited):
+    return {"id": row.name, "change": row.sign, "channel": row.channel, "kind": row.kind, "what": row.what,
+            "before": row.detail if row.sign == "-" else row.previous,
+            "after": None if row.sign == "-" else row.detail, "audited": row.name in audited}
+
+
+def _row_key(row):
+    fields = ("id", "change", "channel", "kind", "what", "before", "after")
+    if (not isinstance(row, dict) or set(row) != set(fields) | {"audited"} or
+            type(row["audited"]) is not bool or row["id"] not in inputs.PUBLIC_IDS or
+            not all(isinstance(row[k], str) and row[k] for k in fields[:5]) or
+            row["channel"] not in ("errors", "checks") or
+            any(row[k] is not None and not isinstance(row[k], str) for k in ("before", "after"))):
+        raise inputs.VerificationError("Неверная запись разбора открытых изменений.")
+    sign, before, after = row["change"], row["before"], row["after"]
+    if not ((sign == "+" and before is None and isinstance(after, str)) or
+            (sign == "-" and after is None and isinstance(before, str)) or
+            (sign == "~" and isinstance(before, str) and isinstance(after, str) and before != after)):
+        raise inputs.VerificationError("Неверное направление разбора открытых изменений.")
+    return tuple(row[k] for k in fields)
+
+
+def _approved_public_rows():
+    return inputs.parse_json((ROOT / "tests/data/public-changes1.json").read_text(encoding="utf-8"))
+
+
+def _reviewed_public_diff(public):
+    # A zero delta already proves equality vs the requested base. Otherwise require
+    # the complete reviewed multiset (d1a055c -> approved release), not merely IDs.
+    if not public:
+        return False
+    approved = _approved_public_rows()
+    if not isinstance(approved, list) or not approved:
+        raise inputs.VerificationError("Нет закреплённого разбора открытых изменений.")
+    return collections.Counter(map(_row_key, approved)) == collections.Counter(map(_row_key, public))
+
+
+def report_changes(args, edits, cf, controls, emit, *, coverage=None):
+    stats = collections.Counter()
+    rows, flips, unflips, total, h5_flips, h5_unflips = against(
+        args.against, edits, current=cf, controls=controls, stats=stats, isolated=args.isolated,
+        **({"coverage": coverage} if coverage is not None else {}))
+    rows = [Change(*row) for row in rows]
+    incomplete = sum(total.values()) != len(edits)
+    if incomplete:
+        emit("Число сравнений не совпало с числом пар: %d вместо %d." % (sum(total.values()), len(edits)))
+    counts = collections.Counter((row.channel, row.sign) for row in rows)
+    emit("[M-CHECK-SCRIPTS][BLOCK_AGAINST] Пар: %d. Разных исходников: %d. Изменилось пар: %d."
+         % (sum(total.values()), len({e[3] for e in edits}), len({row[1:4] for row in rows}) + stats["other_only"]))
+    for channel in ("errors", "checks"):
+        emit("  %s: пар %d → %d; новых сообщений: %d, исчезло: %d, изменился текст: %d."
+             % (channel, stats["old", channel], stats["new", channel], counts[channel, "+"],
+                counts[channel, "-"], counts[channel, "~"]))
+    emit("  Появились ошибки в парах: %d. Исчезли все ошибки в парах: %d."
+         % (sum(flips.values()), sum(unflips.values())))
+    if args.isolated:
+        # No verdict about false alarms on an unlabelled archive; even a swap with zero
+        # net change must be noticed. No run, system, ID, ref, path or message is printed.
+        if stats["other_only"]:
+            emit("  Пар с изменениями только прочих полей отчёта: %d." % stats["other_only"])
+        if coverage is None or coverage.index is not None:
+            _emit_archive_delta(stats, emit)
+        return bool(incomplete or rows or stats["other_only"] or h5_flips or h5_unflips)
+
+    if controls:
+        emit("  Ложные тревоги на чистых примерах: %d → %d из %d (разных исходников: %d)."
+             % (stats["old", "alarms"], stats["new", "alarms"], len(controls),
+                len({e[3] for e in edits if e[2] in controls})))
+    audited = set(args.audited)
+    # Defence in depth for the old row format: never export a protected row in public mode.
+    public = [_public_row(row, audited) for row in rows if not inputs.protected_label(row.run, row.system, row.name)]
+    hidden = len(rows) - len(public)
+    if hidden or h5_flips or h5_unflips:
+        emit("  holdout5 (redacted, R-HOLDOUT): скрыто строк: %d." % hidden)
+    changed = {row["id"] for row in public}
+    if not incomplete and not hidden and not audited and _reviewed_public_diff(public):
+        audited = changed.copy()
+        for row in public:
+            row["audited"] = True
+        emit("  Полный набор изменений совпал с закреплённым разбором (d1a055c).")
+    for row in public[:args.show]:
+        old, new = ("нет" if row[k] is None else json.dumps(row[k], ensure_ascii=False) for k in ("before", "after"))
+        emit("  {change} {id} | {channel} | {kind} | {what} | {old} → {new}".format(
+            **row, old=old, new=new))
+    if len(public) > args.show:
+        emit("  Ещё строк: %d. Все изменения доступны через --rows." % (len(public) - args.show))
+    if changed & audited:
+        emit("  Проверены изменения по ID: " + ", ".join(sorted(changed & audited)))
+    if changed - audited:
+        emit("  Осталось проверить (--audited ID): " + ", ".join(sorted(changed - audited)))
+    if audited - changed:
+        emit("  В --audited указаны ID без изменений: %d." % len(audited - changed))
+    if args.rows and not incomplete:
+        Path(args.rows).write_bytes((json.dumps(public, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    return bool(incomplete or hidden or h5_flips or h5_unflips or changed != audited)
+# END_BLOCK_REPORT
+
+
+def _verify(args, emit):
+    if args.isolated and (args.rows is not None or args.audited):
+        raise inputs.VerificationError("В изолированном режиме доступны только счётчики.")
+    if (args.rows is not None or args.audited) and args.against is None:
+        raise inputs.VerificationError("Для --rows и --audited укажите --against.")
+    if args.show < 0 or args.rows == "" or len(set(args.audited)) != len(args.audited):
+        raise inputs.VerificationError("Проверьте параметры --show, --rows и --audited.")
+
+    coverage = None
+    if args.isolated:
+        snapshot = inputs.archive(EVAL, probes=False)
+        if args.against is not None:
+            coverage = ArchiveCoverage()
+            snapshot = _full_comparison_snapshot(snapshot, coverage)
+            try:
+                coverage.index = inputs.corpus_sets(EVAL)
+            except (OSError, ValueError, inputs.VerificationError):
+                pass  # Compare present pairs; the independent coverage verdict below fails closed.
+        texts, edits, controls = eval_texts(snapshot), list(eval_pairs(snapshot)), set()
+    else:
+        texts, edits, controls = public_edits()
+    if not edits or not texts:
+        raise inputs.VerificationError("Отсутствует обязательный набор для проверки.")
 
     cf = load("check_facts", SCRIPTS / "check_facts.py")
     cp = load("clean_paste", SCRIPTS / "clean_paste.py")
-    texts = eval_texts()
     fails = properties(texts, cf, cp)
-    print("[M-CHECK-SCRIPTS][BLOCK_PROPERTIES] texts=%d failed_properties=%d" % (len(texts), len(fails)))
-    for prop, items in fails.items():
-        print("  %s: %d" % (prop, len(items)))
-        h5_count = sum(1 for name, _ in items if is_holdout5(name))
-        public_items = [(name, detail) for name, detail in items if not is_holdout5(name)]
-        for item in public_items[:5]:
-            print("    %s" % (item,))
-        if h5_count:
-            print("    <holdout5 redacted (R-HOLDOUT): %d>" % h5_count)
+    emit("[M-CHECK-SCRIPTS][BLOCK_PROPERTIES] texts=%d failed_properties=%d. Нарушений: %d."
+         % (len(texts), len(fails), sum(map(len, fails.values()))))
+    if not args.isolated:
+        for prop, items in fails.items():
+            emit("  %s: %d" % (PROPERTY_NAMES[prop], len(items)))
+            for name, detail in items[:5]:
+                if isinstance(detail, list):
+                    detail = "; ".join("%s (%s): %s" % (what, kind, text) for kind, what, text in detail)
+                emit("    %s: %s" % (name, detail))
+    changed = args.against is not None and report_changes(
+        args, edits, cf, controls, emit, **({"coverage": coverage} if coverage is not None else {}))
+    if coverage is not None and not _archive_coverage(coverage, emit):
+        return 2
+    return int(bool(fails or changed))
 
-    h5_regressed = False
-    if args.against:
-        rows, flips, unflips, total, h5_flips, h5_unflips = against(args.against)
-        public_rows = [r for r in rows if not is_holdout5(r[1], r[3])]
-        h5_rows = [r for r in rows if is_holdout5(r[1], r[3])]
-        print("[M-CHECK-SCRIPTS][BLOCK_AGAINST] ref=%s edits=%d added=%d removed=%d" % (
-            args.against, sum(total.values()), sum(r[0] == "+" for r in rows), sum(r[0] == "-" for r in rows)))
-        print("  clean -> error: %s" % dict(+flips))
-        print("  error -> clean: %s" % dict(+unflips))
-        if h5_rows or h5_flips or h5_unflips:
-            print("  holdout5 (redacted, R-HOLDOUT): added=%d removed=%d clean->error=%d error->clean=%d" % (
-                sum(r[0] == "+" for r in h5_rows), sum(r[0] == "-" for r in h5_rows), h5_flips, h5_unflips))
-        if h5_flips > 0:
-            h5_regressed = True
-        for row in public_rows[:args.show]:
-            print("  " + " | ".join(row))
-        if len(public_rows) > args.show:
-            print("  ... %d more (--show, --rows)" % (len(public_rows) - args.show))
-        if args.rows:
-            safe_rows = [
-                (r[:6] + ("<redacted: R-HOLDOUT>",) if is_holdout5(r[1], r[3]) else r)
-                for r in rows
-            ]
-            Path(args.rows).write_text(json.dumps(safe_rows, ensure_ascii=False, indent=1), encoding="utf-8")
-    return 1 if (fails or h5_regressed) else 0
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    ap.add_argument("--against", metavar="REF", help="сравнить с ревизией Git, например main")
+    ap.add_argument("--rows", metavar="FILE", help="записать все открытые изменения в JSON (только с --against)")
+    ap.add_argument("--audited", metavar="ID", action="append", default=[],
+                    help="явно проверен этот открытый ID; без --audited применяется точный закреплённый разбор")
+    ap.add_argument("--show", type=int, default=40, metavar="N", help="сколько строк сравнения показать")
+    return inputs.command(ap, argv, _verify)
 
 
 if __name__ == "__main__":

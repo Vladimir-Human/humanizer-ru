@@ -628,10 +628,15 @@ class EvalNewMeasuresTest(unittest.TestCase):
         self.assertEqual((none["line"], none["counts_match"]), ("", False))
         self.assertIn("20%", none["script_errors"])
         # Since 4.2.0 the agent copies the script's own line; it is compared word for word.
-        copied = "Скидка 20% до 30 ноября. Пишите Анне.\n\n---\n- Сверка скриптом: 1 число, 1 дата, 1 имя или название на месте."
-        r = re_.score_one(src, copied)
-        self.assertEqual(r["expected"], "Сверка скриптом: 1 число, 1 дата, 1 имя или название на месте.")
+        certified = ("Сверка скриптом: в исходнике распознано 1 число, 1 дата, 1 имя или название. "
+                     "Ошибок и предупреждений нет. Смысл и авторство сверьте по тексту.")
+        prefix = "Скидка 20% до 30 ноября. Пишите Анне.\n\n---\n- "
+        r = re_.score_one(src, prefix + certified)
+        self.assertEqual(r["expected"], certified)
         self.assertTrue(r["same_line"])
+        self.assertTrue(r["counts_match"])
+        self.assertFalse(re_.score_one(src, prefix + "Сверка скриптом: 1 число, 1 дата, "
+                                      "1 имя или название на месте.")["same_line"])
         self.assertFalse(re_.score_one(src, good)["same_line"])  # retold, not copied
         lost = re_.score_one(src, "Скидка до 30 ноября. Пишите Анне.\n\n---\n"
                                   "Сверка скриптом: в исходнике 1 число, 1 дата, 1 имя или название; в правке нет: 20%")

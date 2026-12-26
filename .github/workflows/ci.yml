@@ -1,68 +1,354 @@
 name: Проверки
-
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('protected {0} {1} {2}', inputs.run, inputs.base, inputs.manifest) || github.event.pull_request.title || github.sha }}
 on:
+  workflow_dispatch:
+    inputs:
+      run: {description: 'Accepted public push run ID', type: string, required: true}
+      base: {description: 'Full public comparison base SHA', type: string, required: true}
+      manifest: {description: 'Frozen manifest SHA-256', type: string, required: true}
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-
 permissions:
   contents: read
+env:
+  PYTHONUTF8: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+  GIT_CONFIG_COUNT: '1'
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: 'false'
+  SOURCE_DATE_EPOCH: '1767225600'
+  REQUIRE_NODE: '1'
+  BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+  PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  freeze:
+    if: github.event_name != 'workflow_dispatch'
+    name: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      manifest: ${{ steps.freeze.outputs.manifest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          python-version: "3.12"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/eval/
+            !/tests/test_eval.py
+            !/tests/test_voice.py
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
-          node-version: "22"
-      - name: Проверка репозитория
-        run: python3 scripts/check_repo.py
-      - name: Проверка синтаксиса JS (site/)
+          python-version: '3.12'
+      - name: Подготовить сборщик
+        run: python -m pip install setuptools==80.9.0 Pillow==11.3.0
+      - name: Собрать комплект один раз
+        id: freeze
+        shell: bash
         run: |
-          shopt -s globstar
-          for f in site/**/*.js; do
-            node --check "$f"
-          done
-      - name: Модульные тесты (с обязательной проверкой JS-паритета)
+          set -eu
+          python scripts/release_bundle.py build "$RUNNER_TEMP/candidate"
+          echo "manifest=$(sha256sum "$RUNNER_TEMP/candidate/manifest.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          sha256sum "$RUNNER_TEMP/candidate/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: humanizer-460-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  native:
+    name: ${{ matrix.label }}
+    needs: freeze
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, label: linux-3.12}
+          - {os: windows-latest, label: windows-3.12}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      REQUIRE_BUILD: '1'
+      HUMANIZER_REQUIRE_INTEGRATIONS: '1'
+      HUMANIZER_EXTENSION_DOM: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/eval/
+            !/tests/test_eval.py
+            !/tests/test_voice.py
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.freeze.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Сверить принятые байты и подготовить зависимости проверок
+        shell: bash
         env:
-          REQUIRE_NODE: "1"
-        run: python3 -m unittest discover -s tests -t tests -v
-      - name: Полный паритет Python ↔ JS (check_site_facts.py)
-        run: python3 scripts/check_site_facts.py
-      - name: Сухая сборка ZIP и дерева каталога во временную папку
+          MANIFEST: ${{ needs.freeze.outputs.manifest }}
         run: |
-          TMP=$(mktemp -d)
-          python3 scripts/build_zip.py "$TMP/humanizer-ru-skill.zip"
-          python3 scripts/build_directory.py "$TMP/directory"
-          rm -rf "$TMP"
-
-  properties:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.12"
-      - name: Свойства скриптов навыка на текстах eval/
-        run: python3 scripts/check_scripts.py
-
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: "22"
-      - name: Проверка репозитория (Windows)
-        run: python scripts/check_repo.py
-      - name: Модульные тесты (Windows)
+          set -eu
+          python scripts/release_bundle.py verify "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$MANIFEST"
+      - name: Подготовить локальные зависимости и Chromium для этого раннера
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from pathlib import Path
+          tmp = Path(os.environ["RUNNER_TEMP"]).resolve()
+          wh, browsers = tmp / "acceptance-wheels", tmp / "pw-browsers"
+          wh.mkdir(exist_ok=False)
+          browsers.mkdir(exist_ok=False)
+          for rel in ("eval", "tests/test_eval.py", "tests/test_voice.py"):
+              if Path(rel).exists() or Path(rel).is_symlink():
+                  raise SystemExit(f"private-lane input in public worktree: {rel}")
+          env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(browsers))
+          def cmd(*args):
+              subprocess.run([sys.executable, "-I", "-m", *args], env=env, check=True)
+          req = "scripts/integration-requirements.txt"
+          # Resolve public test dependencies once; do not download either project wheel.
+          cmd("pip", "download", "--only-binary=:all:", "--dest", str(wh), "-r", req,
+              "setuptools==80.9.0", "Pillow==11.3.0", "pre-commit==4.3.0")
+          if any(p.name.lower().startswith(("humanizer_ru_tools-", "humanizer_ru_tools_mcp-")) for p in wh.iterdir()):
+              raise SystemExit("project wheel in dependency cache")
+          env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=wh.as_uri(), HUMANIZER_WHEELHOUSE=str(wh))
+          cmd("pip", "install", "--no-index", "--only-binary=:all:", "--find-links", wh.as_uri(), "-r", req,
+              "setuptools==80.9.0", "Pillow==11.3.0", "pre-commit==4.3.0")
+          cmd("playwright", "install", "chromium")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8", newline="\n") as f:
+              for key in ("PLAYWRIGHT_BROWSERS_PATH", "HUMANIZER_WHEELHOUSE", "PIP_NO_INDEX", "PIP_FIND_LINKS"):
+                  print(f"{key}={env[key]}", file=f)
+      - name: Подготовить отдельную среду для настоящего меню Chromium
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-venv python3-pyatspi at-spi2-core xauth xvfb dbus-x11 xdotool
+          /usr/bin/python3 -m venv --copies --system-site-packages "$RUNNER_TEMP/menu-tools"
+          menu_python="$RUNNER_TEMP/menu-tools/bin/python"
+          pw_version=$(python -I -c 'from importlib.metadata import version; print(version("playwright"))')
+          "$menu_python" -I -m pip install --no-index --only-binary=:all: --find-links "$PIP_FIND_LINKS" "playwright==$pw_version"
+          "$menu_python" -I -c "import pyatspi, playwright.sync_api"
+          echo "HUMANIZER_NATIVE_MENU_PYTHON=$menu_python" >> "$GITHUB_ENV"
+      - name: Публичные проверки и паритет
+        shell: bash
+        run: |
+          set -eu
+          python scripts/bump_version.py --check
+          python scripts/build_facts.py --check
+          python scripts/check_months.py
+          python scripts/check_repo.py
+          python -c "from pathlib import Path; import subprocess; files=sorted(Path('site').rglob('*.js')); assert files; [subprocess.run(['node','--check',str(p)],check=True) for p in files]"
+          python - <<'PY'
+          import os, shutil, sys, unittest
+          import playwright.sync_api  # noqa: F401
+          if not shutil.which("node"):
+              raise SystemExit("Node.js required for public unit suite")
+          suite = unittest.defaultTestLoader.discover("tests", top_level_dir="tests")
+          def ids(node):
+              if isinstance(node, unittest.TestSuite):
+                  for item in node:
+                      yield from ids(item)
+              else:
+                  yield node.id()
+          planned = list(ids(suite))
+          if len(planned) != len(set(planned)):
+              raise SystemExit("Duplicate public test ID")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          allowed = {
+              "test_nyx_c.Consumer.test_extension_archives_offer_loadable_local_popup_options_and_background",
+              "test_nyx_c.Consumer.test_engine_inside_both_extension_archives_cleans_offline",
+              "test_nyx_c.Consumer.test_wheel_commands_resolve_and_core_dependencies_are_offline",
+              "test_nyx_c.Consumer.test_preinstalled_bound_tools_cli_uses_utf8_stdin_without_touching_cwd",
+              "test_nyx_c.Consumer.test_installed_mcp_recovers_with_same_session_and_keeps_result_forms_in_sync",
+          }
+          allowed_reasons = {name: "No accepted bundle supplied; use the offline integration gate"
+                             for name in allowed}
+          if os.name == "nt":
+              allowed_reasons["test_bump_version.BumpTests.test_posix_file_modes_are_preserved"] = "POSIX mode bits"
+          unexpected = [case.id() for case, why in result.skipped
+                        if case.id() not in allowed_reasons or why != allowed_reasons[case.id()]]
+          if (result.testsRun < 500 or result.testsRun != len(planned)
+                  or not allowed <= set(planned) or not result.wasSuccessful()
+                  or result.expectedFailures or unexpected):
+              raise SystemExit(f"Public unit suite failed or skipped required checks: unexpected_skips={unexpected}")
+          PY
+          python scripts/check_scripts.py --against "$BASE"
+          python scripts/check_site_facts.py
+          python scripts/build_zip.py "$RUNNER_TEMP/local-skill.zip"
+          python scripts/build_directory.py "$RUNNER_TEMP/local-directory"
+          python scripts/release_bundle.py compare-local "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/local-skill.zip" "$RUNNER_TEMP/local-directory"
+      - name: Установка принятых wheel и проверка интеграций
+        shell: bash
         env:
-          REQUIRE_NODE: "1"
-        run: python -m unittest discover -s tests -t tests -v
+          HUMANIZER_ACCEPTED_BUNDLE: ${{ runner.temp }}/candidate
+          MANIFEST: ${{ needs.freeze.outputs.manifest }}
+        run: |
+          set -eu
+          python scripts/release_bundle.py installed-smoke "$RUNNER_TEMP/candidate" --manifest-sha "$MANIFEST" --source-commit "$GITHUB_SHA"
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            python scripts/check_integrations.py --bundle "$HUMANIZER_ACCEPTED_BUNDLE" --manifest-sha "$MANIFEST" --source-commit "$GITHUB_SHA" --native-menu-python "$HUMANIZER_NATIVE_MENU_PYTHON"
+          else
+            python scripts/check_integrations.py --bundle "$HUMANIZER_ACCEPTED_BUNDLE" --manifest-sha "$MANIFEST" --source-commit "$GITHUB_SHA"
+          fi
+          python scripts/release_bundle.py verify "$RUNNER_TEMP/candidate" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$BASE" "$MANIFEST"
+
+  protected:
+    name: protected-archive
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on:
+      group: humanizer-protected
+      labels: humanizer-offline
+    environment: humanizer-protected
+    permissions: {}
+    timeout-minutes: 180
+    env:
+      PUBLIC_RUN: ${{ inputs.run }}
+      PUBLIC_BASE: ${{ inputs.base }}
+      PUBLIC_MANIFEST: ${{ inputs.manifest }}
+    steps:
+      # No checkout, downloads, cache, upload or repository token. The runner group
+      # is restricted out of band to this workflow on reviewed, protected main.
+      - name: Verify sealed input
+        id: seal
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY_ID" =~ ^[1-9][0-9]*$ && "$PUBLIC_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$PUBLIC_BASE" =~ ^[0-9a-f]{40}$ && "$PUBLIC_MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          ticket="/etc/humanizer-offline/$GITHUB_REPOSITORY_ID/$GITHUB_SHA.$PUBLIC_RUN.$PUBLIC_BASE.$PUBLIC_MANIFEST"
+          image=$(cat "$ticket" 2>/dev/null) || { echo 'No authorized input'; exit 2; }
+          [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+          tool=$(mktemp "$RUNNER_TEMP/private-run.XXXXXXXX")
+          cat >"$tool" <<'SH'
+          #!/bin/bash
+          set -eu
+          program=$1; shift
+          rc=0
+          docker run --rm --pull=never --network=none --read-only --log-driver=none \
+            --cap-drop=ALL --security-opt=no-new-privileges --user=65534:65534 \
+            --pids-limit=256 --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --workdir=/input \
+            -e HOME=/tmp -e PYTHONUTF8=1 -e PYTHONDONTWRITEBYTECODE=1 -e REQUIRE_NODE=1 \
+            -e GIT_OPTIONAL_LOCKS=0 -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/input --entrypoint "$program" "$SEALED_IMAGE" "$@" \
+            </dev/null >/dev/null 2>&1 || rc=$?
+          case "$rc" in 0|1|2) ;; *) rc=2 ;; esac
+          printf 'aggregate exit=%s\n' "$rc"
+          exit "$rc"
+          SH
+          chmod 700 "$tool"
+          export SEALED_IMAGE="$image"
+          "$tool" /bin/sh -ec 'test "$(git rev-parse HEAD)" = "$1"
+          git merge-base --is-ancestor "$3" "$1"
+          git diff --quiet --no-ext-diff HEAD --
+          git diff --cached --quiet --no-ext-diff HEAD --
+          git ls-files -v > /tmp/index-state
+          test -s /tmp/index-state
+          if grep -qv "^H " /tmp/index-state; then exit 2; else test "$?" -eq 1; fi
+          python -I -B scripts/release_bundle.py verify /bundle "$1" "$2" 1 "$3" "$4"' verify "$GITHUB_SHA" "$PUBLIC_RUN" "$PUBLIC_BASE" "$PUBLIC_MANIFEST"
+          printf 'OFFLINE_TOOL=%s\nSEALED_IMAGE=%s\n' "$tool" "$image" >>"$GITHUB_ENV"
+      - name: Protected parity
+        shell: bash
+        run: '"$OFFLINE_TOOL" python -I -B scripts/check_site_facts.py --isolated'
+      - name: Protected baseline and properties
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        shell: bash
+        run: '"$OFFLINE_TOOL" python -I -B scripts/check_scripts.py --isolated --against "$PUBLIC_BASE"'
+      - name: Protected offline unit modules
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' }}
+        shell: bash
+        run: |
+          "$OFFLINE_TOOL" python -I -B -c '
+          import sys, unittest
+          ok = True
+          for f in ("test_eval.py", "test_voice.py"):
+              suite = unittest.TestLoader().discover("tests", pattern=f, top_level_dir="tests")
+              result = unittest.TextTestRunner().run(suite)
+              ok = ok and result.testsRun > 0 and result.wasSuccessful() and not result.skipped and not result.expectedFailures
+          sys.exit(0 if ok else 1)'
+
+  skill:
+    name: skill-${{ matrix.py }}
+    needs: freeze
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, py: '3.8'}
+          - {os: ubuntu-24.04, py: '3.14'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.py }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.freeze.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Автономный навык без зависимостей в пустой папке
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.freeze.outputs.manifest }}
+          COMMIT: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          python -I - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, sys, tempfile, zipfile
+          p = pathlib.Path("candidate")
+          m = (p/"manifest.json").read_bytes()
+          if hashlib.sha256(m).hexdigest() != os.environ["MANIFEST"]:
+              raise SystemExit("SHA манифеста не совпал")
+          doc = json.loads(m.decode("utf-8"))
+          if (doc.get("version") != "4.6.0" or doc.get("commit") != os.environ["COMMIT"]
+                  or doc.get("base") != os.environ["BASE"] or doc.get("run") != os.environ["RUN_ID"]
+                  or doc.get("attempt") != os.environ["ATTEMPT"]):
+              raise SystemExit("Манифест комплекта не соответствует ревизии запуска")
+          name = "humanizer-ru-skill.zip"
+          raw_zip = (p/name).read_bytes()
+          if (hashlib.sha256(raw_zip).hexdigest() != doc["assets"][name]["sha256"]
+                  or len(raw_zip) != doc["assets"][name]["bytes"]):
+              raise SystemExit("Архив навыка не совпал с манифестом")
+          with tempfile.TemporaryDirectory() as t, zipfile.ZipFile(p/name) as z:
+              # Only copy regular, explicitly named members needed for this smoke test.
+              dst = pathlib.Path(t)
+              for f in ("check_facts.py", "clean_paste.py", "lint_style.py", "rules.json"):
+                  (dst/f).write_bytes(z.read("humanizer-ru/scripts/" + f))
+              for f in ("check_facts.py","clean_paste.py","lint_style.py"):
+                  subprocess.run([sys.executable,"-I","-B",str(dst/f),"--help"],cwd=t,check=True)
+              a,b = dst/"a.txt",dst/"b.txt"
+              a.write_text("Скидка 5%.",encoding="utf8")
+              b.write_bytes(a.read_bytes())
+              args = [sys.executable,"-I","-B",str(dst/"check_facts.py"),str(a),str(b)]
+              subprocess.run(args,cwd=t,check=True)
+              b.write_text("Скидка 35%.",encoding="utf8")
+              if subprocess.run(args,cwd=t).returncode != 1:
+                  raise SystemExit("Изменение процента не обнаружено")
+          PY

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>humanizer-ru</title><link rel="stylesheet" href="ui.css">
+<script defer src="engine.js"></script><script defer src="facts.js"></script>
+<script defer src="common.js"></script><script defer src="popup.js"></script></head>
+<body><main><h1>humanizer-ru</h1>
+<label id="sourceLabel" for="source">Исходный текст</label><textarea id="source" rows="5" autofocus></textarea>
+<div class="row"><button id="style">Проверить стиль</button><button id="clean">Показать очистку</button></div>
+<details><summary id="factsTitle">Сверить два текста</summary>
+<label id="draftLabel" for="draft">Правка для сравнения</label><textarea id="draft" rows="4"></textarea>
+<button id="compare">Сверить факты</button></details>
+<p id="status" role="status"></p><pre id="result" tabindex="0"></pre>
+<div class="row"><button id="copy" hidden>Скопировать результат</button>
+<button id="options">Настройки</button></div></main></body></html>

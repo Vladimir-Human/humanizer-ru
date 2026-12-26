@@ -32,7 +32,7 @@ self.addEventListener("activate", (event) => {
         const keys = await self.caches.keys();
         await Promise.all(
           keys
-            .filter((key) => key.startsWith("humanizer-ru"))
+            .filter((key) => key === "humanizer-ru" || key.startsWith("humanizer-ru-"))
             .map((key) => self.caches.delete(key))
         );
       } catch (_) {}

@@ -1,7 +1,7 @@
 # humanizer-ru
 
-> Редактура русского текста после нейросети, сверка фактов и чистка следов вставки из чата (MIT, Python 3.8+ stdlib и офлайн-инструменты в браузере). Снижает вероятность срабатывания ИИ-детекторов и отметки «Подозрительный документ» в «Антиплагиате» с проверкой сохранности фактов и без гарантий обхода. Не выносит вердиктов об авторстве.
-> Russian AI-text editing skill, deterministic fact checker, and offline browser tools (`0` external requests). Lowers AI-detector and Antiplagiat trigger probability with deterministic fact checking and without promising 100% bypass; never judges authorship.
+> Редактура русского текста, очистка следов вставки и локальное сравнение исходника с правкой. Инструмент не определяет авторство текста, не гарантирует результат у детектора и не заменяет проверку смысла человеком.
+> Russian editorial skill with local fact comparison and paste cleanup. No authorship verdict; a clean report is not proof of semantic equivalence.
 
 ## Без установки (офлайн в браузере и промпт для чата)
 
@@ -11,7 +11,7 @@
 - [Готовый промпт для чата (TXT)](https://vladimir-human.github.io/humanizer-ru/sverka/prompt.txt): сжатая инструкция (до 4000 знаков) для GigaChat, Алисы, DeepSeek, ChatGPT и Claude (текст, вставленный в выбранный вами веб-чат, обрабатывается провайдером этого чата как обычное сообщение).
 - [Промпт для чата в репозитории (Markdown)](https://github.com/Vladimir-Human/humanizer-ru/blob/main/prompt/chat.md): поддерживаемый исходник `prompt/chat.md`.
 
-## Установка в ИИ-агенты (Agent Skills & Plugins, v4.5.0)
+## Установка в ИИ-агенты (Agent Skills & Plugins, v4.6.0)
 
 - Универсальная установка ([Agent Skills](https://agentskills.io) — Claude Code, Codex, Cursor, Gemini CLI): `npx skills add Vladimir-Human/humanizer-ru`
 - Claude Code (плагин с автообновлением): в один шаг `/plugin install humanizer-ru --marketplace Vladimir-Human/humanizer-ru` (или в два шага: `/plugin marketplace add Vladimir-Human/humanizer-ru` и `/plugin install humanizer-ru@humanizer-ru`; в официальном каталоге плагинов Claude пакет носит имя `humanizer-russian`, сам навык везде `humanizer-ru`).
@@ -19,11 +19,12 @@
 - Cursor: `npx skills add Vladimir-Human/humanizer-ru -a cursor` или локальным плагином `git clone --depth 1 https://github.com/Vladimir-Human/humanizer-ru ~/.cursor/plugins/local/humanizer-ru` (в PowerShell — `$HOME/.cursor/plugins/local/humanizer-ru`, в `cmd.exe` — `%USERPROFILE%\.cursor\plugins\local\humanizer-ru`).
 - [Claude.ai (ZIP-архив релиза)](https://github.com/Vladimir-Human/humanizer-ru/releases/latest): загрузите `humanizer-ru-skill.zip` целиком (не распаковывая) в `Settings → Capabilities → Skills`.
 - Вручную: скопируйте папку `skills/humanizer-ru` в `~/.claude/skills/` или `~/.agents/skills/`.
-- Важно: `pip install humanizer-ru` ставит архивный сервер версии 3 (`legacy-v3`), а не навык версии 4. В версии 4 нет серверов MCP, фоновых хуков и сетевых запросов.
+- `pip install humanizer-ru` относится к архивной версии 3, а не к установке навыка. Локальный CLI поставляется отдельно. Для подключения по stdio есть отдельный [MCP-адаптер](https://github.com/Vladimir-Human/humanizer-ru/blob/main/mcp/README.md); сам навык его не запускает.
+- [Локальный CLI](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/cli.md) · [проверки в CI и pre-commit](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/ci-usage.md) · [расширение](https://github.com/Vladimir-Human/humanizer-ru/blob/main/extension/README.md). Установка одного компонента не устанавливает остальные.
 
 ## Локальные CLI-скрипты (Python 3.8+ stdlib, 0 dependencies)
 
-- `python skills/humanizer-ru/scripts/check_facts.py before.txt after.txt` — детерминированная сверка чисел, валют, дат, имён, ссылок, цитат, отрицаний, оговорок и перепутанных сумм; печатает итоговую строку «Сверка скриптом: …».
+- `python skills/humanizer-ru/scripts/check_facts.py before.txt after.txt` сравнивает распознанные значения. Ошибка и предупреждение — разные результаты. Числа в квитанции относятся к исходнику; при ошибке кроме потери квитанции может не быть. [Границы сверки](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/limitations.md).
 - `python skills/humanizer-ru/scripts/clean_paste.py text.txt --in-place` — удаляет метки чата (`contentReference`, `citeturn`, `utm_source` ассистентов), невидимые символы, пустой Брайль `U+2800` и чинит латинские/греческие буквы-двойники внутри русских слов (сохраняет копию `.bak`).
 - `python skills/humanizer-ru/scripts/lint_style.py text.txt` (или `--json`) — ищет штампы и считает метрики ритма, отглагольных цепочек и технической чистоты по единой базе `rules.json`.
 

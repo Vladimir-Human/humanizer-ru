@@ -1,0 +1,30 @@
+{
+  "outputs": {
+    "orphans": {
+      "count": 56,
+      "sha256": "ca2470f6c1c0e4de96c07606c41f573c35498d59d1410806c98d2415365bb179"
+    },
+    "empty_answers": {
+      "count": 1,
+      "sha256": "6c9fd185559a33e7065b60e8d0f96a384b99af040e8731bbc98224a668a23e09"
+    },
+    "answer_shape": {
+      "count": 3082,
+      "sha256": "a50c2e9ed8096bd5cddddd21a54e2cd56532ff1fcfbe1d03654b74f2841c15ad"
+    }
+  },
+  "parity": {
+    "orphans": {
+      "count": 200,
+      "sha256": "4f35e821a39d7eaf4f3afb2b182aface84e04f6cb6cd864b498bbcc37df9ec2a"
+    },
+    "empty_answers": {
+      "count": 1,
+      "sha256": "6c9fd185559a33e7065b60e8d0f96a384b99af040e8731bbc98224a668a23e09"
+    },
+    "answer_shape": {
+      "count": 5562,
+      "sha256": "6dfaee81ce8a4a84651601795736207b673bdfd4251ef8c039a437a1925573c6"
+    }
+  }
+}

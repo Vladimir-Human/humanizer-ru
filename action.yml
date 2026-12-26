@@ -1,0 +1,39 @@
+name: humanizer-ru lint
+description: |
+  Проверяет стиль русского текста и следы вставки, не изменяя файлы.
+  Checks Russian prose and paste artifacts without changing files.
+inputs:
+  paths:
+    description: 'Шаблоны путей от корня рабочего каталога. Имена с пробелами заключайте в кавычки.'
+    default: '**/*.md'
+  max-score:
+    description: 'Верхняя граница балла. Пустое значение: показать балл, не отклонять по нему.'
+    default: ''
+  exclude:
+    description: 'Исключаемые шаблоны, в том же формате, что и paths.'
+    default: 'node_modules/** .git/** CHANGELOG.md'
+  clean-paste-check:
+    description: 'Проверять следы вставки: true или false.'
+    default: 'true'
+  python-version:
+    description: 'Версия Python для проверки.'
+    default: '3.12'
+  report:
+    description: 'Куда вывести результат: summary, annotations или both.'
+    default: 'both'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Проверка текста
+      shell: bash
+      env:
+        HR_ACTION_DIR: ${{ github.action_path }}
+        HR_PATHS: ${{ inputs.paths }}
+        HR_EXCLUDE: ${{ inputs.exclude }}
+        HR_MAX_SCORE: ${{ inputs.max-score }}
+        HR_CLEAN: ${{ inputs.clean-paste-check }}
+        HR_REPORT: ${{ inputs.report }}
+      run: python -I -B "$HR_ACTION_DIR/scripts/lint_paths.py" --action

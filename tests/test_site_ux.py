@@ -133,7 +133,8 @@ class SiteStaticContractsTest(unittest.TestCase):
         self.assertIn('"имён или названий"', sverka_html)
 
         sw_js = (SITE / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('startsWith("humanizer-ru")', sw_js)
+        self.assertIn('key === "humanizer-ru" || key.startsWith("humanizer-ru-")', sw_js)
+        self.assertNotIn('key.startsWith("humanizer-ru")', sw_js)
         self.assertIn("isV4ToolRoute", sw_js)
         self.assertIn("unregister()", sw_js)
 
@@ -199,7 +200,18 @@ class SiteBrowserUxTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._pw = sync_playwright().start()
-        cls._browser = cls._pw.chromium.launch(headless=True)
+        try:
+            options = {"headless": True}
+            override = os.environ.get("HUMANIZER_CHROMIUM")
+            if override:
+                exe = Path(override)
+                if not exe.is_absolute() or not exe.is_file():
+                    raise RuntimeError("HUMANIZER_CHROMIUM: нужен абсолютный путь к локальному Chromium.")
+                options["executable_path"] = str(exe)
+            cls._browser = cls._pw.chromium.launch(**options)
+        except BaseException:
+            cls._pw.stop()
+            raise
 
     @classmethod
     def tearDownClass(cls):
@@ -527,7 +539,7 @@ class SiteBrowserUxTest(unittest.TestCase):
                 page.wait_for_url("**/check/")
                 page.wait_for_selector("#score-delta")
 
-                self.assertEqual(page.input_value("#text-input"), edt_text)
+                self.assertEqual(page.input_value("#text-input"), edt_text + "\n")  # raw edit ends before the separator
                 delta_text = page.locator("#score-delta").text_content()
                 self.assertIn("До → После: балл", delta_text)
                 leftover = page.evaluate("() => [sessionStorage.getItem('humanizer_check'), sessionStorage.getItem('humanizer_before'), sessionStorage.getItem('humanizer_origin')]")
@@ -576,7 +588,9 @@ class SiteBrowserUxTest(unittest.TestCase):
                 page.goto(srv.url("/check/"), wait_until="networkidle")
                 page.wait_for_function("() => !document.getElementById('check-button').disabled")
                 page.evaluate("""async () => {
+                  await caches.open("humanizer-ru");
                   await caches.open("humanizer-ru-v3-cache");
+                  await caches.open("humanizer-rules-unrelated");
                   await caches.open("other-app-cache");
                   await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
                   await navigator.serviceWorker.ready;
@@ -612,7 +626,9 @@ class SiteBrowserUxTest(unittest.TestCase):
                 root_page.wait_for_load_state("networkidle")
 
                 self.assertEqual(done["regs"], 0)
+                self.assertNotIn("humanizer-ru", done["keys"])
                 self.assertNotIn("humanizer-ru-v3-cache", done["keys"])
+                self.assertIn("humanizer-rules-unrelated", done["keys"])
                 self.assertIn("other-app-cache", done["keys"])
                 # /check/ tab was NOT force-reloaded: JS marker & textarea survived!
                 self.assertEqual(page.evaluate("() => window.__marker"), "alive")

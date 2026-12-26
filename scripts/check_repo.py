@@ -309,6 +309,56 @@ class _HtmlCheckParser(HTMLParser):
                 self.local_refs.append(("a", href))
 
 
+# Paths relative to the complete repository, not to an installed skill.
+RC_PRIMARY_SOURCES = {
+    "M-RC-ACCEPT": "tests/test_acceptance.py",
+    "M-RC-MONTHS": "scripts/check_months.py",
+    "M-RC-GENERATOR": "scripts/build_facts.py",
+    "M-RC-CLI": "packaging/humanizer_ru_tools/cli.py",
+    "M-RC-MCP": "mcp/humanizer_ru_mcp/server.py",
+    "M-RC-ACTION": "action.yml",
+    "M-RC-PRECOMMIT": ".pre-commit-hooks.yaml",
+    "M-RC-EXT": "extension/manifest.json",
+    "M-RC-BUNDLE": "scripts/release_bundle.py",
+    "M-RC-INTEGRATIONS": "scripts/check_integrations.py",
+}
+RC_SUPPORT_FILES = (
+    ".grace/context/requirements.xml", ".grace/verification/index.xml",
+    ".github/workflows/ci.yml", ".github/workflows/pages.yml",
+    "tests/data/acceptance.json", "tests/data/signals.json", "tests/data/months.json",
+    "tests/test_build_facts.py", "tests/test_months.py", "tests/test_release_bundle.py",
+    "tests/test_cli_package.py", "tests/test_action.py", "tests/test_extension.py",
+    "mcp/pyproject.toml", "mcp/tests/test_server.py", "scripts/build_extension.py",
+    "pyproject.toml", "scripts/bump_version.py", "scripts/lint_paths.py",
+    "scripts/check_scripts.py", "scripts/check_site_facts.py", "scripts/facts_adapter.js",
+    "skills/humanizer-ru/SKILL.md", "skills/humanizer-ru/scripts/check_facts.py",
+    "prompt/chat.md", "site/index.html", "site/check/index.html", "site/sverka/index.html",
+    "site/check/cards.js", "site/check/facts.js", "site/check/engine.js",
+    "site/check/rules.json", "site/sverka/prompt.txt", "site/sverka/diff.js",
+    "docs/limitations.md", "docs/releasing.md",
+)
+
+
+def check_release_sources(root: Path, problems: list) -> None:
+    """Check the complete release checkout; neither execute nor import its tools."""
+    graph = root / ".grace/graph/index.xml"
+    try:
+        mods = ET.parse(graph).getroot().findall("./modules/module")
+    except (ET.ParseError, OSError) as exc:
+        problems.append("Карта исходников выпуска недоступна: %s" % exc)
+        return
+    actual = {mod.get("id"): mod.get("file") for mod in mods}
+    for mid, rel in RC_PRIMARY_SOURCES.items():
+        if actual.get(mid) != rel:
+            problems.append("Карта выпуска: модуль %s должен указывать на %s" % (mid, rel))
+    for rel in sorted(set(RC_PRIMARY_SOURCES.values()) | set(RC_SUPPORT_FILES)):
+        if not (root / rel).is_file():
+            problems.append("Нет обязательного файла выпуска: %s" % rel)
+    fragments = root / "src/facts"
+    if not fragments.is_dir() or not any(p.is_file() for p in fragments.glob("*.py")):
+        problems.append("Нет исходных частей src/facts/*.py; проверьте принятую сборку")
+
+
 def check_site(root: Path, version: str, problems: list) -> None:
     site_dir = root / "site"
     if not site_dir.exists():
@@ -328,6 +378,13 @@ def check_site(root: Path, version: str, problems: list) -> None:
         html_text = hp.read_text(encoding="utf-8")
         parser = _HtmlCheckParser()
         parser.feed(html_text)
+        expected_script = {"site/check/index.html": "cards.js",
+                           "site/sverka/index.html": "diff.js"}.get(rel)
+        if expected_script:
+            local_scripts = [(hp.parent / url.split("#", 1)[0].split("?", 1)[0]).resolve()
+                             for kind, url in parser.local_refs if kind == "script"]
+            if local_scripts.count((hp.parent / expected_script).resolve()) != 1:
+                problems.append("%s: ожидается одно подключение %s" % (rel, expected_script))
         if not parser.csp:
             problems.append("%s: нет meta Content-Security-Policy" % rel)
         else:
@@ -690,7 +747,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Проверка целостности репозитория humanizer-ru.")
     ap.add_argument("root", nargs="?", default=str(ROOT), help="Корень репозитория (по умолчанию текущий)")
     args = ap.parse_args(argv)
-    problems = check(Path(args.root))
+    root = Path(args.root)
+    problems = check(root)
+    check_release_sources(root, problems)
     for p in problems:
         print("ОШИБКА:", p)
     print("Проверка репозитория: %s" % ("ошибок нет" if not problems else "%d ошибок" % len(problems)))

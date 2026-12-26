@@ -1,0 +1,19 @@
+- id: humanizer-ru-lint
+  name: humanizer-ru (стиль текста из индекса)
+  entry: humanizer-ru-lint-paths --staged --mode lint
+  language: python
+  types: [markdown]
+  pass_filenames: true
+  require_serial: true
+  additional_dependencies: []
+  args: ['--']
+- id: humanizer-ru-clean-paste-check
+  name: humanizer-ru (следы вставки в индексе)
+  entry: humanizer-ru-lint-paths --staged --mode clean
+  language: python
+  types: [file]
+  files: '(?i)\.(md|txt)$'
+  pass_filenames: true
+  require_serial: true
+  additional_dependencies: []
+  args: ['--']

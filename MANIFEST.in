@@ -1,0 +1,10 @@
+# Start from an empty source manifest, not setuptools' test or VCS discovery.
+global-exclude *
+include pyproject.toml MANIFEST.in LICENSE README.en.md
+include packaging/humanizer_ru_tools/*.py
+include packaging/humanizer_ru_tools/_build/guard.py
+include skills/humanizer-ru/SKILL.md prompt/chat.md
+include skills/humanizer-ru/scripts/check_facts.py
+include skills/humanizer-ru/scripts/clean_paste.py
+include skills/humanizer-ru/scripts/lint_style.py
+include skills/humanizer-ru/scripts/rules.json

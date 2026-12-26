@@ -11,26 +11,28 @@
 #        The tree's plugin.json gets the directory's own name (DIRECTORY_NAME): the portal holds
 #        the name humanizer-ru as a look-alike of other plugins named humanizer, and passes
 #        humanizer-russian (portal Validate, 2026-10-29). main and the GitHub marketplace keep
-#        humanizer-ru.
-# DEPENDS: Python 3.8+ stdlib.
+#        humanizer-ru. The release layout is fixed independently of the checkout. Validate every
+#        input and both README and manifest transformations before writing any file.
+# DEPENDS: Python 3.8+ stdlib; scripts/skill_files.py.
 # LINKS: M-BUILD-DIRECTORY; V-M-BUILD-DIRECTORY; R-DIRECTORY.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
-# listing: the files of the plugin tree (relative paths with /) for a repository root.
+# DIRECTORY_FILES_V1 / listing: declared plugin paths (relative, with /) checked against inputs.
 # map_links: apply a function to the target of every inline markdown link outside code fences and inline code spans.
 # rewrite_links: a relative link that leaves the tree becomes an absolute link to main on GitHub.
 # rename_plugin: plugin.json text with name and displayName set to DIRECTORY_NAME, every other byte kept.
-# build: write the tree into an empty folder (refusing symlinks/out-of-tree paths), return the file list.
+# _prepared / build: prepare the exact bytes, then write into an empty folder, return the file list.
 # verify: list of problems for a built tree (files that should not be there or are missing, CRLF,
 #         binaries, secret/network API strings, inline/HTML/reference links that lead nowhere,
-#         a plugin.json that differs from the repository's by more than the name, the icon named
-#         in another file, the directory's limits).
+#         unexpected byte changes, the icon named in another file, the directory's limits).
 # main: CLI `build_directory.py <out>`; --help exits 0, clean exits 0, problems exit 1.
 # END_MODULE_MAP
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import os
 import posixpath
 import re
 import sys
@@ -42,16 +44,22 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 ROOT = Path(__file__).resolve().parents[1]
+# Support both the standalone CLI and loading by filename without relying on cwd or sys.path.
+_spec = importlib.util.spec_from_file_location("skill_files", Path(__file__).with_name("skill_files.py"))
+skill_files = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(skill_files)
 MANIFEST = ".claude-plugin/plugin.json"
-FILES = (MANIFEST, ".claude-plugin/icon.png", "README.md", "README.en.md", "LICENSE")
+ICON = ".claude-plugin/icon.png"
+FILES = (MANIFEST, ICON, "README.md", "README.en.md", "LICENSE")
 SKILL = "skills/humanizer-ru"
+DIRECTORY_FILES_V1 = tuple(sorted(FILES + tuple(SKILL + "/" + name for name in skill_files.SKILL_FILES_V1)))
 DOCS = ("README.md", "README.en.md")  # the files whose links are made to resolve inside the tree
 DIRECTORY_NAME = "humanizer-russian"  # plugin name and displayName in the tree, see SCOPE
 LINK_REF = "main"
 MAX_FILES = 512  # the portal screens the first 512 files by path
-MAX_BYTES = 256 * 1024  # and reads a file that is not an image only up to this size
-SKIP_SUFFIXES = frozenset({".pyc", ".bak", ".swp"})
-SKIP_NAMES = frozenset({".DS_Store", "Thumbs.db"})
+MAX_BYTES = skill_files.MAX_BYTES
+SKIP_SUFFIXES = skill_files.SKIP_SUFFIXES
+SKIP_NAMES = skill_files.SKIP_NAMES
 LINK = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
 HTML_LINK = re.compile(r'<(?:a|img)\b[^>]*?\b(?:href|src)=["\']([^"\']+)["\']', re.I)
 REF_LINK = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?")
@@ -147,33 +155,39 @@ def _resolve(rel: str, target: str) -> str:
     return posixpath.normpath(posixpath.join(posixpath.dirname(rel), target.partition("#")[0]))
 
 
+def _in_tree(path: str, names) -> bool:
+    return path in names or any(name.startswith(path + "/") for name in names)
+
+
 def rewrite_links(text: str, rel: str, root: Path, base: str, names) -> str:
     def fix(target: str) -> str:
         if OUTSIDE.match(target):
             return target
         full = _resolve(rel, target)
-        if full in names or any(n.startswith(full + "/") for n in names):
+        if _in_tree(full, names):
             return target
-        src = root / full
-        if full == ".." or full.startswith("../") or not src.exists():
-            raise SystemExit("%s: ссылка %s ведёт в никуда" % (rel, target))
         path, sep, frag = target.partition("#")
-        return "%s/%s/%s/%s%s%s%s" % (base, "tree" if src.is_dir() else "blob", LINK_REF, full,
+        # Public sparse checkouts (ci.yml) and isolated public copies omit eval/ (R-HOLDOUT).
+        if full == "eval" and path == "eval/" and not os.path.lexists(root / "eval"):
+            skill_files.check_location(root)
+            if not skill_files.member(root, SKILL + "/SKILL.md").is_file():
+                raise SystemExit("Missing ordinary SKILL.md for public eval/ link")
+            is_dir = True
+        else:
+            try:
+                src = skill_files.member(root, full)
+            except SystemExit as exc:
+                raise SystemExit("%s: проверьте ссылку %s. %s" % (rel, target, exc)) from None
+            is_dir = src.is_dir()
+            if path.endswith("/") and not is_dir:
+                raise SystemExit("%s: directory link points to a file: %s" % (rel, target))
+        return "%s/%s/%s/%s%s%s%s" % (base, "tree" if is_dir else "blob", LINK_REF, full,
                                       "/" if path.endswith("/") else "", sep, frag)
     return map_links(text, fix)
 # END_BLOCK_LINKS
 
 
 # START_BLOCK_BUILD
-def _check_safe_src(path: Path, root: Path) -> None:
-    if path.is_symlink():
-        raise SystemExit("символическая ссылка запрещена в дереве каталога: %s" % path)
-    try:
-        path.resolve().relative_to(root.resolve())
-    except ValueError:
-        raise SystemExit("файл выходит за пределы репозитория: %s" % path)
-
-
 def rename_plugin(text: str) -> str:
     """plugin.json for the directory: name and displayName replaced, every other byte kept."""
     for key in ("name", "displayName"):
@@ -184,56 +198,90 @@ def rename_plugin(text: str) -> str:
     return text
 
 
+def _manifest_problems(plugin: dict, names) -> list:
+    # These values are data, not permission to stat or open arbitrary paths on the machine.
+    problems = []
+    for key in ("icon", "skills"):
+        value = plugin.get(key)
+        path = value[2:].rstrip("/") if isinstance(value, str) and value.startswith("./") else ""
+        if not _in_tree(path, names) or (key == "icon" and path != ICON):
+            problems.append("%s: %s ведёт на %s, нужен путь внутри дерева плагина" % (MANIFEST, key, value))
+    return problems
+
+
+def _sources(root: Path) -> tuple:
+    skill_files.check_location(root)
+    data = {rel: skill_files.read_member(root, rel, icon=rel == ICON) for rel in FILES}
+    try:
+        plugin = json.loads(data[MANIFEST])
+    except ValueError as exc:
+        raise SystemExit("%s: ошибка JSON: %s" % (MANIFEST, exc)) from None
+    if not isinstance(plugin, dict) or not isinstance(plugin.get("repository"), str):
+        raise SystemExit("%s: укажите адрес репозитория в поле repository" % MANIFEST)
+
+    skill = skill_files.member(root, SKILL)
+    found = skill_files.inventory(skill, ignore_junk=True)
+    paths = sorted(list(FILES) + [SKILL + "/" + rel for rel in found])
+    # The directory API also serves as a dry-run validator for other, unversioned plain-text
+    # plugins. They have no release layout; verify() diagnoses their portal limits. Never use
+    # that mode for the release root, either product name, a versioned manifest or a code tree.
+    preview = (root.resolve() != ROOT and "version" not in plugin
+               and plugin.get("name") not in (None, "humanizer-ru", DIRECTORY_NAME)
+               and "SKILL.md" in found and not any("/" in n or n.lower().endswith(".py") for n in found))
+    if not preview:
+        skill_files.require_exact(paths, DIRECTORY_FILES_V1)
+    problems = _manifest_problems(plugin, paths)
+    if problems:
+        raise SystemExit("\n".join(problems))
+    for rel in found:
+        path = SKILL + "/" + rel
+        data[path] = (skill_files.member(skill, rel).read_bytes() if preview
+                      else skill_files.read_member(skill, rel))
+    return plugin, {name: data[name] for name in paths}
+
+
 def listing(root: Path) -> list:
-    names: list = list(FILES)
-    for p in sorted((root / SKILL).rglob("*")):
-        if p.is_symlink():
-            raise SystemExit("символическая ссылка запрещена в дереве каталога: %s" % p)
-        if not p.is_file():
-            continue
-        if "__pycache__" in p.parts or p.suffix in SKIP_SUFFIXES or p.name in SKIP_NAMES:
-            continue
-        _check_safe_src(p, root)
-        names.append(p.relative_to(root).as_posix())
-    return sorted(names)
+    return list(_sources(root)[1])
+
+
+def _prepared(root: Path) -> tuple:
+    plugin, data = _sources(root)
+    base = re.sub(r"(\.git)?/*$", "", plugin["repository"])
+    for rel in (*DOCS, MANIFEST):
+        text = data[rel].decode("utf-8")
+        text = rename_plugin(text) if rel == MANIFEST else rewrite_links(text, rel, root, base, data)
+        data[rel] = text.encode("utf-8")
+        skill_files.check_bytes(rel, data[rel])  # absolute URLs and the longer name can cross the cap
+    return plugin, data
 
 
 def build(out: Path, root: Path = ROOT) -> list:
-    if out.exists() and any(out.iterdir()):
+    skill_files.check_location(out)
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise SystemExit("%s не пуста: дерево собирается только в пустую папку" % out)
-    names = listing(root)
-    base = re.sub(r"(\.git)?/*$", "", json.loads((root / MANIFEST).read_text(encoding="utf-8"))["repository"])
-    keep = set(names)
-    for rel in names:
-        src = root / rel
-        if src.is_symlink():
-            raise SystemExit("символическая ссылка запрещена в дереве каталога: %s" % rel)
-        if not src.is_file():
-            raise SystemExit("нет файла %s" % rel)
-        _check_safe_src(src, root)
-        data = src.read_bytes()
-        if rel in DOCS:
-            data = rewrite_links(data.decode("utf-8"), rel, root, base, keep).encode("utf-8")
-        elif rel == MANIFEST:
-            data = rename_plugin(data.decode("utf-8")).encode("utf-8")
+    _, data = _prepared(root)
+    for rel, raw in data.items():
         dst = out / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(data)
-    return names
+        dst.write_bytes(raw)
+    return list(data)
 # END_BLOCK_BUILD
 
 
 # START_BLOCK_VERIFY
+# START_CONTRACT: verify
+# PURPOSE: Verify the materialized files, including the only three permitted transformations.
+# INPUTS: output tree and original repository root.
+# OUTPUTS: list of diagnostics, empty on success; unsafe paths stop traversal.
+# SIDE_EFFECTS: reads only, never follows a path supplied by the output manifest or README.
+# END_CONTRACT: verify
 def verify(out: Path, root: Path = ROOT) -> list:
     problems = []
-    found = []
-    for p in sorted(out.rglob("*")):
-        if p.is_symlink():
-            problems.append("%s: символическая ссылка запрещена" % p.relative_to(out).as_posix())
-            continue
-        if p.is_file():
-            found.append(p.relative_to(out).as_posix())
-    want = listing(root)
+    try:
+        found = skill_files.inventory(out)
+        source, want = _prepared(root)
+    except SystemExit as exc:
+        return [str(exc)]
     for rel in sorted(set(found) - set(want)):
         problems.append("%s: лишний файл, его нет в списке плагина" % rel)
     for rel in sorted(set(want) - set(found)):
@@ -241,48 +289,46 @@ def verify(out: Path, root: Path = ROOT) -> list:
     if len(found) > MAX_FILES:
         problems.append("файлов %d, а каталог проверяет только первые %d" % (len(found), MAX_FILES))
 
+    actual = {}
+    for rel in found:
+        if rel not in want:
+            continue
+        try:
+            actual[rel] = skill_files.read_member(out, rel, icon=rel == ICON)
+        except SystemExit as exc:
+            problems.append(str(exc))
     try:
-        plugin = json.loads((out / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        plugin = json.loads(actual[MANIFEST])
+        if not isinstance(plugin, dict):
+            raise ValueError
+    except (KeyError, ValueError):
         plugin = {}
         problems.append("%s не читается" % MANIFEST)
-    try:
-        source = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        source = {}
-    if plugin != dict(source, name=DIRECTORY_NAME, displayName=DIRECTORY_NAME):
+    if (plugin != dict(source, name=DIRECTORY_NAME, displayName=DIRECTORY_NAME)
+            or actual.get(MANIFEST) != want[MANIFEST]):
         problems.append("%s: не совпадает с plugin.json репозитория, допустимо отличие только в name и displayName (%s)"
                         % (MANIFEST, DIRECTORY_NAME))
-    icon = posixpath.normpath(plugin["icon"]) if isinstance(plugin.get("icon"), str) and plugin["icon"] else ""
-    for key in ("icon", "skills"):  # the manifest points at files the tree must have
-        value = plugin.get(key)
-        if isinstance(value, str) and value.startswith("./") and not (out / value).exists():
-            problems.append("%s: %s ведёт на %s, а его в дереве нет" % (MANIFEST, key, value))
-    if icon and (out / icon).is_file() and (root / icon).is_file() and (out / icon).read_bytes() != (root / icon).read_bytes():
-        problems.append("%s: иконка отличается от иконки в репозитории" % icon)
+    problems.extend(_manifest_problems(plugin, actual))
+    if ICON in actual and actual[ICON] != want[ICON]:
+        problems.append("%s: иконка отличается от иконки в репозитории" % ICON)
 
     def look(rel: str):
         def check(target: str) -> str:
             full = _resolve(rel, target)
-            if not OUTSIDE.match(target) and (full.startswith("..") or not (out / full).exists()):
+            if not OUTSIDE.match(target) and not _in_tree(full, actual):
                 problems.append("%s: ссылка %s не ведёт ни на какой файл дерева" % (rel, target))
             return target
         return check
 
-    for rel in found:
-        if rel == icon:
-            continue  # an image: its bytes are compared above, the limits below are for text
-        raw = (out / rel).read_bytes()
-        if b"\0" in raw:
-            problems.append("%s: двоичный файл, каталог такие не читает как код" % rel)
-        if len(raw) > MAX_BYTES:
-            problems.append("%s: больше 256 КиБ, каталог читает файл только до этого размера" % rel)
-        if b"\r" in raw:
-            problems.append("%s: переводы строк CRLF" % rel)
+    for rel, raw in actual.items():
+        if rel == ICON:
+            continue
+        if rel != MANIFEST and raw != want[rel]:
+            problems.append("%s: содержимое отличается от ожидаемого после сборки" % rel)
         # the portal holds the listing for any file that names an image it cannot read as code
-        if icon and rel != MANIFEST and posixpath.basename(icon).encode() in raw:
-            problems.append("%s: называет файл иконки %s, каталог за это придерживает плагин" % (rel, icon))
-        text = raw.decode("utf-8", "replace")
+        if rel != MANIFEST and posixpath.basename(ICON).encode() in raw:
+            problems.append("%s: называет файл иконки %s, каталог за это придерживает плагин" % (rel, ICON))
+        text = raw.decode("utf-8")
         bad_tok = FORBIDDEN_STRINGS.search(text)
         if bad_tok:
             problems.append("%s: содержит запрещённую строку %s (секрет или сетевой/процессный API)" % (rel, bad_tok.group(0)))
