@@ -12,7 +12,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     if not stripped:
         text = _strip_tracking(text)
     facts = Facts()
-    facts.calendar_years = {}  # digit offset -> (date start, normalized year)
+    facts.calendar_years = {}  # digit offset -> (start, year)
     sents = split_sentences(text)
     facts.sentences = [t for _, t in sents]
     facts.starts = [s for s, _ in sents]
@@ -97,7 +97,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("email", m.group().lower(), m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # Reserve accounts before phones.
     if has_cyr:
         for m in ACCT_FIELD_RX.finditer(text):
             pos = m.start(1)
@@ -105,9 +104,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("number", _canon_num(m.group(1)), m.group(1), sent_of(pos), pos))
                 take(pos, m.end())
         flush_taken()
-    # Unify domestic 8 and +7.
     if "+" in text or "8" in text:
-        # Exclude decimal fragments.
         phone_rx = (r"(?<!\d[.,])(?<![\w+])(?:\+\d{1,3}[ \xa0-]?|8[ \xa0-]?)\(?\d{3,5}\)?[ \xa0-]?"
                     r"\d{1,3}[ \xa0-]?\d{2}[ \xa0-]?\d{2}(?![\w-]|[.,]\d)")
         for m in re.finditer(phone_rx, text):
@@ -118,7 +115,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 facts.items.append(Fact("phone", digits, m.group(), sent_of(m.start()), m.start()))
                 take(m.start(), m.end())
         flush_taken()
-    # Only &nbsp; separates numeric tokens.
     nbsp_spans: List[Tuple[int, int]] = []
     if "&" in text:
         for m in HTML_ENTITY_RX.finditer(text):
@@ -138,7 +134,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             parts = m.group(1).split(".")
             cue = m.group()[0] in "vV" or VERSION_CUE_RX.search(text[max(0, m.start() - 24):m.start()])
             if not cue and len(parts) == 2:
-                continue  # decimal, short date or time
+                continue
             if (not cue and len(parts) == 3 and max(len(parts[0]), len(parts[1])) <= 2
                     and (len(parts[2]) == 4 or len(parts[1]) == len(parts[2]) == 2)
                     and _calendar_day(int(parts[0]), int(parts[1]), parts[2])):
@@ -217,14 +213,13 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if m.group(1):
                 hour = 0 if m.group(1).lower() in ("полночь", "полуночи") else 12
             elif m.group(5):
-                # A lone «один» needs a clock cue.
                 hour, unit = 1, _hour_unit(text, m.start(), m.end(), "1", "")
                 if not unit:
                     continue
             else:
                 num, part = (m.group(2) or "один").lower(), m.group(4).lower()
                 if part == "дня" and m.group(2) and not m.group(3):
-                    continue  # «три дня» is a duration, not «три часа дня»
+                    continue
                 hour = int(num) if num.isdecimal() else WORD_NUM.get(num, 1)
                 if hour == 12:
                     hour = 0 if part == "ночи" else 12
@@ -343,11 +338,24 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 re.search(r"(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[ \t\u00a0\u202f]+$",
                           text[max(0, m.start()-32):m.start()], re.I))
 
+    roman_text = None
     alternative = re.compile(rf"{_SPACE}(?:или|либо){_SPACE}([0-9]{{1,3}})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)", re.I)
-    for m in re.finditer(rf"(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?{_SPACE}(?:№[{SEP}\t]*)?(\*{{0,2}})([0-9]{{1,3}})\1"
+    for m in re.finditer(rf"(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?{_SPACE}(?:№[{SEP}\t]*)?(\*{{0,2}})([0-9]{{1,3}}|(?-i:[IVXLCDM]{{1,12}}))\1"
                          r"(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)", stage_text, re.I) if labels else ():
         if free(m.start(), m.end()) and not (qty_tail(m.end()) or quantity_after(m)):
-            facts.stage_refs[m.start(2)] = label_fact(m.start(), m.end(), m[2])
+            value = m[2]
+            if not value.isdecimal():
+                roman_text = roman_text or _label_prose(text, all_fences)
+                if roman_text[m.start(2)] == " " or len(value) == 1 and re.compile(
+                        rf"\.{_SPACE}[A-ZА-ЯЁ]\.").match(text, m.end()):
+                    continue
+                if not re.fullmatch(r"(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})", value):
+                    continue
+                weights = dict(I=1, V=5, X=10, L=50, C=100, D=500, M=1000)
+                digits = [weights[c] for c in value]
+                value = sum(-x if x < y else x for x, y in zip(digits, digits[1:] + [-1]))
+                take(m.start(2), m.end(2))
+            facts.stage_refs[m.start(2)] = label_fact(m.start(), m.end(), value)
             alt = alternative.match(stage_text, m.end())
             if alt and free(alt.start(1), alt.end()) and not qty_tail(alt.end()):
                 p = alt.start(1)
@@ -442,7 +450,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         if not prefix_unit and text[end:end + 1] in ("х", "x"):
             dm = DIM_RX.match(text, end)
             if dm:
-                # The unit belongs to the second dimension.
                 first = read_number(m.start(), digits, glued=False)
                 if first is None:
                     continue
@@ -512,7 +519,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                                     m.start(), hedge_before(m.start()), unit))
             take(m.start(), end)
         flush_taken()
-        # Count an unconsumed monetary thousand.
         for m in THOUSAND_RX.finditer(text):
             um = _match_unit(text, m.end())
             if not um or not free(m.start(), um.end()):
@@ -530,7 +536,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         for a, b in nbsp_spans:
             take(a, b)
         flush_taken()
-    # Share tight-range units, not clause dashes.
     num_idxs = [i for i, f in enumerate(facts.items) if f.kind == "number" and f.unit not in ("время", "время?")]
     num_idxs.sort(key=lambda i: facts.items[i].pos)
     for idx_pos in range(len(num_idxs) - 1):
@@ -546,7 +551,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_NUMBERS
 
     # START_BLOCK_NAMES_QUOTES
-    # Mask tags and code before names/quotes.
     tag_spans = [(m.start(), m.end()) for m in HTML_ANY_TAG_RX.finditer(prose_text)] if "<" in prose_text else []
     quote_text = _mask_spans(prose_text, tag_spans)
     for pos, q, speech in _quotes(quote_text):
@@ -572,7 +576,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         return False
 
     for s_start, sent in sents:
-        # Cap Cyrillic acronyms only.
         sent_clean = quote_text[s_start:s_start + len(sent)]
         for m in NAME_RX.finditer(sent_clean):
             word = m.group(1)
@@ -612,7 +615,6 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     # END_BLOCK_NEGATIONS
 
     # START_BLOCK_CODE
-    # Keep inline and low-Cyrillic code.
     def _code(s: str) -> str:
         return " ".join(s.split())
     skip_inline: List[Tuple[int, int]] = []

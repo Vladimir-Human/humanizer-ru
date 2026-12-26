@@ -41,7 +41,7 @@ def render(result: Dict) -> str:
 
 # START_BLOCK_RECEIPT
 # Copy script-owned counts verbatim (SKILL.md step 6; R-RECEIPT).
-RECEIPT_FORMS = (  # counts key, forms for 1 / 2-4 / 5 and more
+RECEIPT_FORMS = (
     ("number", ("число", "числа", "чисел")),
     ("date", ("дата", "даты", "дат")),
     ("name", ("имя или название", "имени или названия", "имён или названий")),

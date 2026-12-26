@@ -5,7 +5,6 @@ def _norm(s: str) -> str:
 
 
 def _fold_spaces(s: str) -> str:
-    # Preserve offsets.
     return s.replace("\u00a0", " ").replace("\u202f", " ")
 
 

@@ -185,7 +185,7 @@ _SPACE = rf"[{SEP}\t]+"
 _HUNDREDS = "сто|двести|триста|четыреста|(?:пять|шесть|семь|восемь|девять)сот"
 _LABEL_TENS = "двадцать|тридцать|сорок|(?:пять|шесть|семь|восемь)десят|девяносто"
 _RANK = rf"(?:{_DIGIT_ORD}|(?:(?:{_HUNDREDS}){_SPACE})?(?:(?:{_LABEL_TENS}){_SPACE})?(?:{'|'.join(_ORDINALS)}))"
-# Groups: elided ordinal (if any), final ordinal, head, case.
+# Elided rank, rank, head, case.
 LABEL_RX = re.compile(rf"(?<![\w.,:/-])(?:({_RANK}){_SPACE}(?:или|либо){_SPACE})?({_RANK}){_SPACE}(этап|шаг)(а|у|е|ом)?\b", re.I)
 ORDERED_RX = re.compile(
     rf"(?<![\w.,:/-])()({_DIGIT_ORD}|{_TENS}(?:{'|'.join(w for w, (n, _) in _ORDINALS.items() if n <= 30)}))"
@@ -320,8 +320,7 @@ def _wed_environment(text: str, start: int, end: int, bare: bool) -> bool:
     if WED_ENV_NOUN_RX.match(text, end):
         return True
     if not bare:
-        return False  # a demonstrative needs an explicit environment noun
-    # Bound the preceding clause to four words.
+        return False
     for _ in range(4):
         pos = start
         while pos > 0 and text[pos - 1].isspace() and text[pos - 1] not in WED_CLAUSE_BREAKS:
@@ -375,7 +374,6 @@ HEDGE_CLEAN_RX = re.compile(r"[ \u00a0\u202f*_]+")
 CYR_ANY_RX = re.compile(r"[а-яё]")
 HEDGE_TOK_PARTS = tuple(tuple(h.replace("ё", "е").split(" ")) for h in sorted(HEDGES, key=len, reverse=True)
                         if h not in ("без", "кроме"))
-# Direct speech: runs stop at delimiters or EOL.
 QUOTE_RX = re.compile(
     r'«(?:[^«»\n]|«[^«»\n]{0,500}»){1,500}»|„[^“”\n]{1,500}[“”]|“[^”\n]{1,500}”|(?<!\w)"(?!\s)[^"\n]{1,80}(?<!\s)"|'
     r'((?<!\w)"(?!\s)[^"\r\n]{81,}(?<!\s)"|«[^«»\r\n]{501,}»|„[^„“”\r\n]{501,}[“”]|“[^“”\r\n]{501,}”)')
@@ -383,7 +381,6 @@ DASH_AFTER_RX = re.compile(r"[*_]*(,?)[ \t\u00a0]+[—–-][ \t\u00a0]")
 LINE_EM_RX = re.compile(r"[ \t\u00a0>*_]*[—–][ \t\u00a0]*")
 LINE_HY_RX = re.compile(r"[ \t\u00a0>*_]*-[ \t\u00a0]*")
 COLON_BEFORE_QUOTE_RX = re.compile(r":(?:[ \t\u00a0]*\r?\n[ \t\u00a0]*>)?[ \t\u00a0*_]*$")
-# Share the predicate/preposition distinction with lookup.
 _NEG_TARGET = r"(?:[а-яё]{3,}|(?<!\w)е[лм](?!\w))"
 NEG_RX = re.compile(
     r"(?<![а-яё])(не|ни|без)[ \t\u00a0\u202f]+(?:(?:на|в|во|к|ко|с|со|по|за|до|от|из|у|о|об)[ \t\u00a0\u202f]+)?(%s)"

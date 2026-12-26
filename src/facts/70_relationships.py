@@ -866,14 +866,13 @@ def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
     if before != after:
         flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
                  if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
-        # Rebinding here; loss elsewhere.
         if re.search(r"\bнельзя\b", after, re.I):
             flags.add("ban")
         shared_neg = negated(fb) & negated(fa)
         rows = _link_changes(_clause_links(before, flags, shared_neg), _clause_links(after, flags, shared_neg))
         for (topic, _), old, new, src, edit, n in rows:
             if topic == "mode" and {old[0], new[0]} == {"can", "allow"}:
-                continue  # Ambiguous modality.
+                continue
             used_b[old[1]] += n
             used_a[new[1]] += n
             if old[0] != new[0]:
@@ -890,7 +889,6 @@ def _additive_pairs(src: str, dst: str) -> int:
         if left:
             form = r"\s+".join(map(re.escape, left + ["и", m.group(2)]))
             forms[r"(?<!\w)" + form + r"(?![\w-])"] += 1
-    # Do not credit other clauses.
     return sum(min(n, max(0, len(re.findall(rx, dst)) - len(re.findall(rx, src)))) for rx, n in forms.items())
 # END_BLOCK_LOCAL_LINKS
 
@@ -902,7 +900,7 @@ _LETTER_LABEL = re.compile(r"\b(?:план|вариант|пункт|разде�
 
 @dataclass
 class _PersonGroup:
-    key: Tuple[str, ...]  # Initials first; empty if ambiguous.
+    key: Tuple[str, ...]
     raw: str
     parts: List[Fact]
 
@@ -926,7 +924,6 @@ def _name_with_initials(text: str, pos: int, word: str) -> str:
 
 
 def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
-    # Dates only for unknowns.
     groups = []
     for f in facts.of("name"):
         if groups:
@@ -1008,7 +1005,6 @@ def _date_links(facts, people):
             owner = owners[bisect.bisect_left(starts, a)]
             if not owner.key:
                 continue
-            # Incidental name, not assignee.
             first = owner.parts[0]
             head = first.pos - owner.raw.index(first.raw) - s0
             prefix = sent[a:max(a, min(head, days[i]))].strip().lower()
@@ -1018,7 +1014,6 @@ def _date_links(facts, people):
             yield owner.key, (d.value, years.get(d.pos, "")), (owner.raw, d.raw)
 
 
-# Adjacent legal name only.
 _INN = re.compile(
     r'^[ \t\u00a0\u202f]*((?:ООО|АО|ОАО|ПАО|ЗАО)[ \t\u00a0\u202f]+(?:«[^«»|\r\n]+»|"[^"|\r\n]+"))'
     r'[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?'
@@ -1173,7 +1168,6 @@ def _term_groups(text: str, facts: Facts) -> dict:
             if not noun:
                 continue
             obj, end = _norm(noun.group().strip().lower()), noun.end()
-        # Exclude opening dates.
         period = _PERIOD_AFTER.match(text, end) or _PERIOD_BEFORE.search(left[:limit.start()].rstrip())
         if period:
             name = (period.group(1) or period.group(2)).lower()

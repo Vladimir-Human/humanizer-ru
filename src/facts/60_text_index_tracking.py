@@ -214,7 +214,7 @@ def strip_utm(url: str) -> Tuple[str, int]:
     the '?' (when something is left) and the fragment."""
     try:
         parts = urlsplit(url)
-    except ValueError:  # Truncated IPv6.
+    except ValueError:
         return url, 0
     if not parts.query:
         return url, 0
@@ -525,7 +525,6 @@ def _strip_tracking(text: str, keep_stress: bool = False) -> str:
         word = m.group(1)
         return m.group(0) if word is None else unicodedata.normalize("NFC", word.translate(HOMOGLYPH_TRANS))
 
-    # Clean prose, not code.
     for _ in range(3):
         spans = _code_spans(text)
         parts, pos = [], 0

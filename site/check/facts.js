@@ -1647,6 +1647,9 @@
         // Keep backticks as non-space boundaries when the speaker quotes a command.
         return text.includes("`") ? _mask_spans(text, _code_spans(text).map(([a, b]) => [a + 1, b - 1])) : text;
     }
+    function _label_prose(text, fences) {
+        return _mask_spans(_quote_scan(text), fences.map(([a, b]) => [a, b]));
+    }
     function _quotes(text, matching = false) {
         // Use the same spans and speech cues for the plain and stress-preserving passes.
         const quote_text = _fold_spaces(_quote_scan(text));
@@ -2023,9 +2026,26 @@
                 (!m.group().includes("№") && compile(r`(?<!\w)(\*{0,2}|_{1,2})(?:этом|данном|том|каждом|одном|текущем|этот|данный)\1[${SEP}\t]+$`, "i")
                     .search(slice(text, Math.max(0, m.start() - 32), m.start())));
         }
-        if (labels) for (const m of finditer(r`(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?[${SEP}\t]+(?:№[${SEP}\t]*)?(\*{0,2})([0-9]{1,3})\1(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, stageProse, "i")) {
+        let romanProse;
+        if (labels) for (const m of finditer(r`(?<![^\s(«\[\"*])(?:этап|шаг)(?:а|у|е|ом)?[${SEP}\t]+(?:№[${SEP}\t]*)?(\*{0,2})([0-9]{1,3}|[IVXLCDM]{1,12})\1(?=\*{0,2}(?:$|[\s.,:;!?…»)\]\"]))(?![.,:]\w)`, stageProse, "i")) {
             if (free(m.start(), m.end()) && !qty_tail(m.end()) && !quantityAfter(m)) {
-                facts.stage_refs.set(m.start(2), new Fact("number", m.group(2), slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
+                let value = m.group(2);
+                if (!/^[0-9]/.test(value)) {
+                    if (!/^(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/.test(value)) continue;
+                    if (romanProse === undefined) romanProse = _label_prose(text, all_fences);
+                    if (char(romanProse, m.start(2)) !== value[0]) continue;
+                    if (value.length === 1 && compile(r`\.[ \t\u00a0\u202f]+[A-ZА-ЯЁ]\.`).match(text, m.end())) continue;
+                    const values = {I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000};
+                    let n = 0;
+                    for (let i = 0; i < value.length; ++i) {
+                        const digit = values[value[i]];
+                        n += digit < values[value[i + 1]] ? -digit : digit;
+                    }
+                    value = String(n);
+                    // The same token must not be counted again as an uppercase name.
+                    take(m.start(2), m.end(2));
+                }
+                facts.stage_refs.set(m.start(2), new Fact("number", value, slice(text, m.start(), m.end()), sent_of(m.start()), m.start(), hedge_before(m.start()), "номер"));
                 const q = compile(r`[${SEP}\t]+(?:или|либо)[${SEP}\t]+([0-9]{1,3})(?=$|[\s.,:;!?…»)\]\"])(?![.,:]\w)`, "i").match(stageProse, m.end());
                 if (q && free(q.start(1), q.end(1)) && !qty_tail(q.end(1))) {
                     const p = q.start(1);
@@ -4367,6 +4387,41 @@
         return changed.length ? [new Set(), new Set(), changed] : [omitted, supplied, []];
     }
 
+    function _stage_swaps(fb, before, fa, after) {
+        // Every label must identify one complete, unambiguous collection clause.
+        function bindings(fs, text) {
+            const nums = fs.of("number"), labels = nums.filter(f => f.unit === "номер");
+            const rows = new Map(), ids = new Set();
+            if (labels.length < 2) return rows;
+            const at = new Map(nums.map(f => [f.pos, f]));
+            const clauses = compile(r`(?m)(?:^|(?<=[,;.]))[ \t\u00a0\u202f]*на[ \t\u00a0\u202f]+([^,;.\n]{1,64}?)[ \t\u00a0\u202f]+(взяли|отобрали|собрали|получили|выдали)[ \t\u00a0\u202f]+([^,;.\n]{1,64}?)[ \t\u00a0\u202f]+(?:(проб)(?:у|ы)?|(образ)(?:ец|ца|цов))(?=[,;.!?]|$)`, "i");
+            for (const m of clauses.finditer(_label_prose(text, _code_fence_spans(text)))) {
+                const label = at.get(m.start(1)), qty = at.get(m.start(3));
+                if (!label || label.unit !== "номер" || label.raw !== m.group(1) ||
+                    !qty || qty.unit || qty.hedge || qty.raw !== m.group(3) || !/^[0-9]+$/.test(qty.value)) continue;
+                const noun = search(r`(этап|шаг)е\b`, label.raw, "i");
+                if (!noun) continue;
+                const head = lower(noun.group(1)), id = label.value;
+                ids.add(JSON.stringify([head, id]));
+                rows.set(JSON.stringify([head, id, lower(m.group(2)), lower(m.group(4) || m.group(5))]), qty.value);
+            }
+            return rows.size === labels.length && ids.size === labels.length ? rows : new Map();
+        }
+        const left = bindings(fb, before), right = bindings(fa, after);
+        if (!left.size || left.size !== right.size || [...left.keys()].some(k => !right.has(k))) return [];
+        const oldCounts = new Counter(left.values()), newCounts = new Counter(right.values());
+        if ([...oldCounts].some(([k, n]) => newCounts.get(k) !== n)) return [];
+        const changes = [];
+        for (const [key, old] of left) {
+            const value = right.get(key);
+            if (old !== value) {
+                const [head, id] = JSON.parse(key);
+                changes.push({kind: "changed", what: "количество на " + head + "е", detail: head + " " + id + ": " + old + " → " + value});
+            }
+        }
+        return changes;
+    }
+
     function _separate_common_years(fb, fa, before, after) {
         if (Math.min(fb.calendar_years.size, fa.calendar_years.size) < 2) return 0;
         const bound = [];
@@ -4540,6 +4595,7 @@
         _pair_short_dates(fb, fa);
         _pair_short_dates(fa, fb);
         const errors = changedHeads;
+        if (fb.items.some(f => f.unit === "номер")) errors.push(..._stage_swaps(fb, prose_before, fa, prose_after));
         const service = [];
         const checks = _pair_dot_decimals(fb, fa).concat(_pair_dot_decimals(fa, fb));
 

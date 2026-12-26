@@ -2,7 +2,6 @@
 
 def _read(path: str, encoding: str = "utf-8-sig") -> str:
     if path == "-":
-        # Use bytes on Windows.
         buf = getattr(sys.stdin, "buffer", None)
         if buf is not None:
             return buf.read().decode(encoding)

@@ -35,12 +35,11 @@ def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
         return unit
     cue = AT_HOUR_RX.search(text[max(0, start - 48):start])
     if not cue or (not unit and cue.group()[0].lower() == "к"):
-        # Ratios are not hours.
         return unit
     tail = text[end:end + 20]
     if not unit and not (re.match(rf"[{SEP}]*(?:$|[.,;!?…\n\r»)]|(?:в|у|на|по)\b)", tail, re.I)
                          or ZONE_RX.match(tail)):
-        return unit  # «в три раза», «в два этапа»
+        return unit
     if re.match(r"\s+(?:работы|пути|езды|сна|ожидания)\b", tail, re.I):
         return unit
     return "время?" if 1 <= int(value) <= 12 and text[start] != "0" else "время"
@@ -62,7 +61,6 @@ def _canon_num(raw: str, scale: int = 1) -> str:
 
 
 def _fmt(v: float) -> str:
-    # Only finite word-lexicon arithmetic, never digit literals.
     if not math.isfinite(v):
         return str(v)
     return str(int(v)) if v == int(v) else ("%.12g" % v)
@@ -75,19 +73,19 @@ def _match_unit(text: str, pos: int):
     raw_u = um.group(1)
     if raw_u.lower() == "с":
         if raw_u != "с":
-            return None  # uppercase spaced "С" ("1 С") is not seconds
+            return None  # Uppercase "С".
         if (CLOCK_AFTER_FROM_RX.match(text, um.end()) and
                 re.search(r"(?<![\w.,])\d{1,2}\.\d{2}$", text[max(0, pos - 7):pos])):
-            return None  # The preposition starts a time interval, not seconds.
+            return None
         tail = text[um.end():um.end() + 24]
         if tail.startswith("."):
             dm = BARE_S_DOT_LOWER_RX.match(_norm(tail))
             if dm and dm.group(1) not in BARE_S_ALLOW:
-                return None  # "52 с. текста" -> pages, not seconds
+                return None
         else:
             wm = BARE_S_NEXT_WORD_RX.match(_norm(tail))
             if wm and wm.group(1).lower() not in BARE_S_ALLOW:
-                return None  # "500 с доставкой", "50 с лишним", "500 с НДС" -> preposition
+                return None  # Preposition.
     return um
 
 
@@ -216,7 +214,6 @@ def _mask_code_fences(text: str) -> str:
 
 
 def _quote_scan(text: str) -> str:
-    # Backticks delimit quoted commands.
     return _mask_spans(text, [(a + 1, b - 1) for a, b in _code_spans(text)]) if "`" in text else text
 
 
@@ -242,7 +239,6 @@ def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
                     while k_right < len(quote_text) and quote_text[k_right] in ".!?…*_ \t\u00a0":
                         k_right += 1
                     speech = (k_right == len(quote_text) or quote_text[k_right] in "\r\n")
-        # External punctuation is not a quotation mark.
         if matching or speech or not m.group(1):
             out.append((m.start(), q, speech))
     return out
