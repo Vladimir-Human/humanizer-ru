@@ -847,22 +847,60 @@ class CheckScriptsTest(unittest.TestCase):
         self.assertFalse(check_scripts.is_holdout5("final3", "m01"))
         self.assertTrue(check_site_facts.is_holdout5("holdout5-2026-11-17/outputs/ours/h5_01.txt"))
         self.assertFalse(check_site_facts.is_holdout5("final3/outputs/ours/m01.txt"))
-        fake_rows = [
-            ("+", "holdout5-2026-11-17", "ours", "h5_01", "lost", "число", "SECRET_HOLDOUT_SPAN"),
-            ("+", "final3", "ours", "m01", "lost", "число", "PUBLIC_SPAN"),
-        ]
-        buf = io.StringIO()
-        with mock.patch.object(check_scripts, "eval_texts", return_value={}), \
-                mock.patch.object(check_scripts, "against",
-                                  return_value=(fake_rows, collections.Counter({"ours": 2}), collections.Counter(),
-                                                collections.Counter({"ours": 2}), 1, 0)), \
-                redirect_stdout(buf):
-            rc = check_scripts.main(["--against", "main"])
-        out = buf.getvalue()
-        self.assertEqual(rc, 1)
-        self.assertIn("PUBLIC_SPAN", out)
-        self.assertNotIn("SECRET_HOLDOUT_SPAN", out)
-        self.assertIn("holdout5 (redacted, R-HOLDOUT)", out)
+        # Use the real public adapter to construct the positive identity. Synthetic
+        # foreign identities below deliberately enter AFTER the adapter as a mixed stream.
+        with mock.patch.object(check_scripts.inputs, "public_cases", return_value=(
+                [("1", "source", "PUBLIC_SPAN")], set())):
+            texts, public, controls = check_scripts.public_edits()
+        self.assertEqual(public[0][:3], ("public", "acceptance", "1"))
+        approved = {"id": "1", "change": "+", "channel": "errors", "kind": "lost", "what": "число",
+                    "before": None, "after": "PUBLIC_SPAN", "audited": True}
+        baseline = SimpleNamespace(compare=lambda source, edit: {"errors": [], "checks": []})
+        current = SimpleNamespace(compare=lambda source, edit: {
+            "errors": [{"kind": "lost", "what": "число", "detail": edit}], "checks": []})
+
+        cases = (
+            None,                                        # only the exact reviewed public row
+            ("final3", "ours", "1"),                     # an ordinary, non-public row, even with a public ID
+            ("public", "other-lane", "1"),               # run alone does not grant disclosure
+            ("other-run", "acceptance", "1"),            # nor does system alone
+            ("holdout4-fixture", "outputs/arm", "unit-four"),
+            (check_scripts.H5_RUN, "outputs/arm", "unit-five"),
+            (check_scripts.LEAP_RUN, "outputs/arm/lane", "unit-leap"),
+            ("public", "acceptance", "h4_guard"),        # deny protected labels even in that lane
+            ("public", "acceptance", "h5_guard"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, private in enumerate(cases):
+                with self.subTest(private=private):
+                    marker = "PRIVATE_SPAN_%d" % i
+                    edits = public + ([(*private, "private source", marker)] if private else [])
+                    export = Path(tmp) / ("%d.json" % i)
+                    out, err = io.StringIO(), io.StringIO()
+                    # Audit the public ID in mixed streams: exit 1 must not come from
+                    # an unreviewed public row or a mismatched count in a fake comparator.
+                    flags = ["--audited", "1"] if private else []
+                    with mock.patch.object(check_scripts, "public_edits", return_value=(texts, edits, controls)), \
+                            mock.patch.object(check_scripts.inputs, "archive", side_effect=AssertionError("archive")) as archive, \
+                            mock.patch.object(check_scripts, "_baseline", return_value=baseline) as base, \
+                            mock.patch.object(check_scripts, "load", return_value=current), \
+                            mock.patch.object(check_scripts, "properties", return_value={}), \
+                            mock.patch.object(check_scripts, "_approved_public_rows", return_value=[approved]), \
+                            redirect_stdout(out), mock.patch.object(sys, "stderr", err):
+                        rc = check_scripts.main(["--against", "synthetic", "--rows", str(export), *flags])
+                    archive.assert_not_called()
+                    base.assert_called_once_with("synthetic")
+                    self.assertEqual(err.getvalue(), "")
+                    self.assertEqual(rc, int(private is not None), out.getvalue())
+                    self.assertIn("PUBLIC_SPAN", out.getvalue())
+                    saved = export.read_bytes().decode("utf-8")
+                    self.assertEqual(json.loads(saved), [approved])
+                    if private:
+                        self.assertIn("R-HOLDOUT", out.getvalue())
+                        self.assertIn("скрыто строк: 1.", out.getvalue())
+                        for token in (marker, *private):
+                            if token not in ("public", "acceptance", "1"):
+                                self.assertNotIn(token, out.getvalue() + err.getvalue() + saved)
 
 
 if __name__ == "__main__":
