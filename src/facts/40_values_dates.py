@@ -30,10 +30,13 @@ def _calendar_day(day: int, month: int, year: str = "") -> bool:
 
 
 def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
-    """A scheduled hour can lack a day part. Neither duration nor «на» alone implies a clock."""
+    left = _fold_spaces(text[max(0, start - 48):start])
+    if (not unit and (m := re.search(r"(?i)\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$", left))
+            and not re.search(r"\d\s*$", left[:m.start()])):
+        return _canon_unit(m[1])
     if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
         return unit
-    cue = AT_HOUR_RX.search(text[max(0, start - 48):start])
+    cue = AT_HOUR_RX.search(left)
     if not cue or (not unit and cue.group()[0].lower() == "к"):
         return unit
     tail = text[end:end + 20]
@@ -46,7 +49,7 @@ def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
 
 
 def _canon_num(raw: str, scale: int = 1) -> str:
-    """Shift the decimal point on the matched digits. Long unsigned IDs keep every zero."""
+    """Scale decimals without rounding IDs."""
     s = SEP_STRIP_RX.sub("", raw) if len(raw) >= 5 else raw
     shift = len(str(scale)) - 1
     if len(s) >= 16 and ACCT_RX.fullmatch(s):
@@ -218,7 +221,7 @@ def _quote_scan(text: str) -> str:
 
 
 def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
-    """Use the same spans and speech cues for the plain and stress-preserving passes."""
+    """Share spans across both stress modes."""
     quote_text = _fold_spaces(_quote_scan(text))
     out = []
     for m in QUOTE_RX.finditer(quote_text):

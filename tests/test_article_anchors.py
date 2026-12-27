@@ -17,6 +17,14 @@ process.stdout.write(JSON.stringify(pairs.map(([a,b]) => engine.compare(a,b))));
 
 
 def cases():
+    for unit in ("метрах", "километрах", "вёрстах"):
+        for value in (8, 25):
+            first = f"Мост {unit} в {value} отсюда."
+            second = f"Мост в {value} {unit} отсюда."
+            yield "distance", first, second, "clean"
+            yield "distance-back", second, first, "clean"
+            yield "distance-unit", first, f"Мост в {value} см отсюда.", "единица"
+    yield "scheduled-race", "Старт на 100 метров в 9.", "Старт на 100 метров в 11.", "число"
     for noun in ("Шаг", "Этап"):
         plain = f"{noun} 1. Возьмите ключ.\n{noun} 2. Откройте дверь."
         for style in ("**", "__"):

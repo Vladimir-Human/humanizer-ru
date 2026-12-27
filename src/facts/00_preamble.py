@@ -18,12 +18,9 @@
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 
-    python check_facts.py до.txt после.txt                 # отчёт по-русски
-    python check_facts.py до.txt после.txt --json          # то же в JSON (+ receipt)
-    python check_facts.py - после.txt                      # исходник из stdin
-    python check_facts.py до.txt после.txt --encoding cp1251
+    python check_facts.py до.txt после.txt [--json] [--encoding cp1251]
+    Для stdin укажите - вместо одного пути.
 
-В конце отчёта — строка для заметок «Сверка скриптом: …» или подсказка, что проверить.
 Код выхода: 0 — ошибок нет, 1 — есть ошибки, 2 — файл не читается или неверные аргументы.
 """
 from __future__ import annotations

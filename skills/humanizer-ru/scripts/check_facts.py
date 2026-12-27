@@ -18,12 +18,9 @@
 # END_MODULE_MAP
 """Сверка фактов до и после правки.
 
-    python check_facts.py до.txt после.txt                 # отчёт по-русски
-    python check_facts.py до.txt после.txt --json          # то же в JSON (+ receipt)
-    python check_facts.py - после.txt                      # исходник из stdin
-    python check_facts.py до.txt после.txt --encoding cp1251
+    python check_facts.py до.txt после.txt [--json] [--encoding cp1251]
+    Для stdin укажите - вместо одного пути.
 
-В конце отчёта — строка для заметок «Сверка скриптом: …» или подсказка, что проверить.
 Код выхода: 0 — ошибок нет, 1 — есть ошибки, 2 — файл не читается или неверные аргументы.
 """
 from __future__ import annotations
@@ -66,13 +63,14 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 м/мин|м/мин,метров в минуту,метра в минуту,метр в минуту
 об/мин|об/мин,оборотов в минуту,оборота в минуту,оборот в минуту,rpm
 км²|км²,кв. км,кв.км,квадратных километров,квадратных километра
-км|км,километр,километра,километров
+км|км,километр,километра,километров,километрах
 м²|м²,кв. м,кв.м,кв. м.,кв.м.,квадратных метров,квадратных метра,квадратный метр
 м³|м³,куб. м,куб.м,кубометр,кубометра,кубометров,кубических метров,кубических метра,кубический метр
 см²|см²,кв. см,кв.см,квадратных сантиметров,квадратных сантиметра
 см³|см³,куб. см,куб.см,кубических сантиметров,кубических сантиметра
 мм²|мм²,кв. мм,кв.мм
-м|м,метр,метра,метров
+м|м,метр,метра,метров,метрах
+верста|верста,верст,вёрст,версты,верстах,вёрстах
 см|см,сантиметр,сантиметра,сантиметров
 мм|мм,миллиметр,миллиметра,миллиметров
 га|га,гектар,гектара,гектаров,гектарах
@@ -1055,10 +1053,13 @@ def _calendar_day(day: int, month: int, year: str = "") -> bool:
 
 
 def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
-    """A scheduled hour can lack a day part. Neither duration nor «на» alone implies a clock."""
+    left = _fold_spaces(text[max(0, start - 48):start])
+    if (not unit and (m := re.search(r"(?i)\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$", left))
+            and not re.search(r"\d\s*$", left[:m.start()])):
+        return _canon_unit(m[1])
     if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
         return unit
-    cue = AT_HOUR_RX.search(text[max(0, start - 48):start])
+    cue = AT_HOUR_RX.search(left)
     if not cue or (not unit and cue.group()[0].lower() == "к"):
         return unit
     tail = text[end:end + 20]
@@ -1071,7 +1072,7 @@ def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
 
 
 def _canon_num(raw: str, scale: int = 1) -> str:
-    """Shift the decimal point on the matched digits. Long unsigned IDs keep every zero."""
+    """Scale decimals without rounding IDs."""
     s = SEP_STRIP_RX.sub("", raw) if len(raw) >= 5 else raw
     shift = len(str(scale)) - 1
     if len(s) >= 16 and ACCT_RX.fullmatch(s):
@@ -1243,7 +1244,7 @@ def _quote_scan(text: str) -> str:
 
 
 def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
-    """Use the same spans and speech cues for the plain and stress-preserving passes."""
+    """Share spans across both stress modes."""
     quote_text = _fold_spaces(_quote_scan(text))
     out = []
     for m in QUOTE_RX.finditer(quote_text):
