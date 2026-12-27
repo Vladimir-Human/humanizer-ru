@@ -618,7 +618,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         xp, yp = x.replace("\u0301", ""), y.replace("\u0301", "")
         return (_norm(xp.lower()) == _norm(yp.lower())) if exact else stem_match(xp, yp)
 
-    def _index_word_seq(seq: List[str]) -> Dict[str, List[int]]:
+    def _index_word_seq(seq):
         idx_map = {}
         for pos_i, w_i in enumerate(seq):
             idx_map.setdefault(_qkey(w_i), []).append(pos_i)
@@ -634,7 +634,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 offset, hits = j, other
         return offset, hits
 
-    def contains_indexed(seq: List[str], seq_idx: Dict[str, List[int]], needle: List[str], exact: bool = False) -> bool:
+    def contains_indexed(seq, seq_idx, needle, exact=False):
         n = len(needle)
         if not n or len(seq) < n:
             return False
@@ -729,8 +729,10 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if not w or key in seen:
             continue
         seen.add(key)
-        if not contains_indexed(before_words, before_q_idx, w, f.speech):
-            checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
+        probe = before_words, before_q_idx, w
+        if not contains_indexed(*probe, f.speech):
+            kind = "changed" if f.speech and contains_indexed(*probe) else "added"
+            checks.append({"kind": kind, "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
 
     def punctuation(s: str) -> List[str]:
         return re.findall(r"[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])", _quote_scan(s))

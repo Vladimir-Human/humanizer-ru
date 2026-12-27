@@ -130,7 +130,7 @@ class ArticleAnchorTest(unittest.TestCase):
                     self.assertFalse(report["errors"], report)
                     self.assertFalse([x for x in report["checks"] if x["kind"] == "added"], report)
                 elif expected == "speech-check":
-                    self.assertIn(("added", "цитата"), [(x["kind"], x["what"]) for x in report["checks"]])
+                    self.assertIn(("changed", "цитата"), [(x["kind"], x["what"]) for x in report["checks"]])
                 elif expected == "clock-swap":
                     self.assertIn("привязка времени", [x["what"] for x in report["checks"]])
                 elif expected == "zero":
