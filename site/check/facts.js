@@ -4396,6 +4396,7 @@
 
     // START_CONTRACT: compare
     // PURPOSE: Find lost, invented, rebound or inverted facts, preserving Python report order.
+    //          Independent typed amounts survive a colliding magnitude.
     //          Flag uncertain service boundaries and punctuation shifts in uniquely paired direct speech.
     // INPUTS: before, after: strings.
     // OUTPUTS: {errors: [{kind, what, detail}], checks: [...], service: [...], counts: {...}}.
@@ -4911,6 +4912,15 @@
             return null;
         }
         const money = ["₽", "$", "€", "£", "¥", "JPY", "CNY"];
+        function frames(fs) {
+            const rows = [...fs.sentences];
+            for (const f of fs.of("number")) {
+                const i = f.sent, s = rows[i], j = f.pos - fs.starts[i];
+                rows[i] = typeof s === "string" ? [slice(s, 0, j), f.unit, slice(s, j + len(f.raw))] : null;
+            }
+            return new Counter(rows.map((r, i) => JSON.stringify(r || fs.sentences[i])));
+        }
+        let cover;
         const bare = (facts, group) => JSON.stringify(group.filter(f => !f.unit).map(f =>
             JSON.stringify([strip(facts.sentences[f.sent]), f.pos - facts.starts[f.sent]])).sort());
         for (const [kind, label] of [["number", "число"], ["date", "дата"]]) {
@@ -4918,14 +4928,24 @@
             if (kind === "number") {
                 _align_hours(bb, ba);
                 _align_hours(ba, bb);
-                for (const key of Array.from(counted).sort()) {
+                for (const key of Array.from(typed).sort()) {
                     const b = bb.get(key) || [], a = ba.get(key) || [];
                     const ub = new Set(b.map(f => f.unit)), ua = new Set(a.map(f => f.unit));
-                    if (![...ub].some(u => ua.has(u)) || !money.some(u => ub.has(u) || ua.has(u)) ||
+                    if ((ub.size === ua.size && [...ub].every(u => ua.has(u))) || ![...ub].some(u => ua.has(u)) ||
                         ((ub.has("") || ua.has("")) && bare(fb, b) !== bare(fa, a))) continue;
-                    // An unchanged weight, duration or verbatim bare number cannot pay for a new currency.
+                    // Leave a currency-to-currency substitution to the existing directional unit check.
+                    if (!counted.has(key) && b.length === a.length && [...ub, ...ua].every(u => money.includes(u))) continue;
                     for (const [d, group, own, other] of [[bb, b, ub, ua], [ba, a, ua, ub]]) {
-                        const separate = new Set(money.filter(u => own.has(u) && ![...other].some(v => _units_match(u, v))));
+                        const pool = counted.has(key) ? money.filter(u => own.has(u)) : [...own].filter(Boolean);
+                        const separate = new Set(pool.filter(u => ![...other].some(v => _units_match(u, v))));
+                        if (separate.size && !counted.has(key)) {
+                            if (!cover) {
+                                const x = frames(fb), y = frames(fa);
+                                const sub = (small, big) => [...small].every(([k, n]) => big.get(k) >= n);
+                                cover = [sub(y, x), sub(x, y)];
+                            }
+                            if (!cover[Number(d === ba)]) continue;
+                        }
                         if (separate.size) {
                             d.set(key, []);
                             for (const f of group) append_to(d, separate.has(f.unit) ? f.unit + ":" + key : key, f);

@@ -356,7 +356,6 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Group item-number clauses."""
     nums_by_sent = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)

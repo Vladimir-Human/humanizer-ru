@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <verification project="humanizer-ru" method="independent public deterministic and protected offline gates for the candidate; historical model evaluations below are version-specific">
   <entry id="V-M-CHECK-FACTS" module="M-CHECK-FACTS" file="skills/humanizer-ru/scripts/check_facts.py" requirements="R-FACTS; R-DETECTOR-RISK.cure-not-tamper; R-DETECTOR-RISK.structural-rewrite-keeps-facts">
+    <test file="tests/test_independent_price.py" requirements="R-FACTS.independent-typed-amount" checks="Public bidirectional typed-collision and currency cases, alias controls, direction-specific receipts, clock/currency uncertainty and full Python/JS reports." />
     <test file="tests/test_receipt_quotes.py" requirements="R-FACTS.future-offer-counter" checks="Separate future deliverable, repeated author quantity, retained current-document length and no-body-facts guard." />
     <test file="tests/test_links.py" requirements="R-FACTS.command-label" checks="Strengthening, weakening and mixed direction; signal, evidence, report and rendering parity." />
     <test file="tests/test_rank_counting.py" title="Explicit ordinals with and without по счёту" requirements="R-FACTS.explicit-rank" checks="Compare equivalent and changed ranks in both directions in Python and JavaScript. Keep unrelated uses of счёт distinct." />

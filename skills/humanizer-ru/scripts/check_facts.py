@@ -2863,7 +2863,6 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Group item-number clauses."""
     nums_by_sent = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
@@ -3728,7 +3727,7 @@ def _hedge_detail(hedge: str, old: List[Fact], new: List[Fact]) -> str:
 
 
 # START_CONTRACT: compare
-# PURPOSE: Compare facts, speech and possible editorial notes.
+# PURPOSE: Compare facts, distinct typed amounts, speech and possible editorial notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
@@ -3742,7 +3741,6 @@ def _stage_label(fs, f):
 
 
 def _dated_stage_markers(before, fb, after, fa, skip=()):
-    """Redundant dated-stage labels."""
     empty = (set(), set(), [])
     if "этап" not in before.lower() or not any(f.unit == "номер" for f in fb.of("number")):
         return empty
@@ -3814,7 +3812,6 @@ def _label_prose(text, fences):
 
 def _unquoted_rows(text, fences):
     text = _label_prose(text, fences)
-    # Keep quote offsets.
     text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
     ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
     opens, spans = [], []
@@ -3911,15 +3908,14 @@ def _separate_common_years(fb, fa, before, after):
 
 
 def _compare_calendar_scoped(before: str, after: str) -> Dict:
-    before_st = _strip_tracking(before, keep_stress=True)
-    after_st = _strip_tracking(after, keep_stress=True)
-    before = _strip_prose_stress(before_st)
-    after = _strip_prose_stress(after_st)
-    prose_before = _mask_code_fences(before)
-    prose_after = _mask_code_fences(after)
+    def finding(kind, what, detail):
+        return {"kind": kind, "what": what, "detail": detail}
+
+    before_st, after_st = (_strip_tracking(s, keep_stress=True) for s in (before, after))
+    before, after = map(_strip_prose_stress, (before_st, after_st))
+    prose_before, prose_after = map(_mask_code_fences, (before, after))
     fb = extract(before, stripped=True)
     if before == after:
-        # Independent item lists: comparison replaces Facts, never mutates Fact fields.
         fa = Facts(fb.items[:], fb.sentences[:], fb.starts[:])
         fa.calendar_years, fa.rank_heads, fa.stage_refs = map(dict, (fb.calendar_years, fb.rank_heads, fb.stage_refs))
     else:
@@ -3986,7 +3982,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 promote(1, right, left, True)
             a, b = (left[0], right[0]) if len(left) == 1 else (remainder(left, right), remainder(right, left))
             if a and b and a.value != b.value and (optional(a) and optional(b) or a.value in seen[1] and b.value in seen[0]):
-                changed_heads.append({"kind": "changed", "what": "номер " + noun + "а", "detail": a.raw + " → " + b.raw})
+                changed_heads.append(finding("changed", "номер " + noun + "а", a.raw + " → " + b.raw))
     shared = []
     for i, fs in enumerate(sides):
         used = {f.pos + len(f.raw) for f in fs.of("number") if f.unit == "номер"}
@@ -4011,8 +4007,8 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             for key, value in a.items():
                 if value != b[key]:
                     noun, label = key[:2]
-                    errors.append({"kind": "changed", "what": "количество на " + noun + "е",
-                                   "detail": f"{noun} {label}: {value} → {b[key]}"})
+                    errors.append(finding("changed", "количество на " + noun + "е",
+                                      f"{noun} {label}: {value} → {b[key]}"))
     service: List[Dict] = []
     checks: List[Dict] = _pair_dot_decimals(fb, fa) + _pair_dot_decimals(fa, fb)
 
@@ -4023,11 +4019,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     reviewed = 0
 
     def review(f):
-        checks.append({"kind": "service_boundary", "what": "число",
-                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s" % (uncertain[f.pos], f.raw)})
+        checks.append(finding("service_boundary", "число",
+                          "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s" % (uncertain[f.pos], f.raw)))
 
     if offers:
-        start, end, arg = offers[0]  # tail-first
+        start, end, arg = offers[0]
         prefix = re.sub(r"(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*\Z", "", before[:start].rstrip()).strip()
         if prefix and prefix == after.strip() and re.fullmatch(r"[.!?…]?\s*", before[end:]):
             m = re.fullmatch(r"\s*(?:(?:ещ[её]\s+один\s+)?(?:вариант|текст|пост|письмо|объявление|его|версию)\s+)?(?:в|до|на)\s+([0-9]{1,6})\s+(?:знак(?:а|ов)?|символ(?:а|ов)?|слов(?:о|а)?|строк(?:у|и)?)", before[arg:end], re.I)
@@ -4060,7 +4056,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     review(f)
                     reviewed += 1
                 else:
-                    service.append({"kind": "lost", "what": "число", "detail": f.raw})
+                    service.append(finding("lost", "число", f.raw))
                 counted.add(f.value)
                 missing_counters[f.value] -= 1
             else:
@@ -4070,12 +4066,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     errors.extend(changed)
     if omitted:
         fb.items = [f for f in fb.items if not (f.unit == "номер" and f.pos in omitted)]
-        checks.append({"kind": "fewer", "what": "нумерация этапов",
-                       "detail": "Сквозные номера этапов сняты; годы и числа по годам совпадают. Проверьте, не нужны ли исходные номера как ссылки."})
+        checks.append(finding("fewer", "нумерация этапов",
+                          "Сквозные номера этапов сняты; годы и числа по годам совпадают. Проверьте, не нужны ли исходные номера как ссылки."))
     if supplied:
         fa.items = [f for f in fa.items if not (f.unit == "номер" and f.pos in supplied)]
-        checks.append({"kind": "changed", "what": "нумерация этапов",
-                       "detail": "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."})
+        checks.append(finding("changed", "нумерация этапов",
+                          "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."))
     service_groups, service_items, svc_exact, svc_spelt = {}, {}, {}, {}
 
     def name_key(word: str, exact, spelt) -> str:
@@ -4127,11 +4123,8 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
 
     typed = {f.value for fs in (fb, fa) for f in fs.of("number") if f.unit and f.unit != "номер"}
 
-    def finding(kind, what, detail):
-        return {"kind": kind, "what": what, "detail": detail}
-
     def bag(facts: Facts, kind: str) -> Dict[str, List[Fact]]:
-        d: Dict[str, List[Fact]] = {}
+        d = {}
         shared_refs = shared.copy() if kind == "number" else {}
         for f in facts.of(kind):
             k = f.value
@@ -4151,19 +4144,26 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     def unit_of(f: Fact) -> str:
         return "время" if f.unit == "время?" else f.unit
 
+    def units(group):
+        return {unit_of(f) for f in group if f.unit}
+
     def lost_unit(items: List[Fact], other: List[Fact]) -> Optional[Fact]:
-        have = {unit_of(f) for f in other if f.unit}
-        if not have:
-            return None
-        for f in items:
-            if f.unit and not any(_units_match(unit_of(f), u) for u in have):
-                return f
-        return None
+        have = units(other)
+        return next((f for f in items if have and f.unit
+                     and not any(_units_match(unit_of(f), u) for u in have)), None)
 
     one_rx = r"(?<![а-яё])(?:%s)(?![а-яё])" % "|".join(ONE_FORMS)
-    one_in = {"before": bool(re.search(one_rx, _norm(before.lower()))),
-              "after": bool(re.search(one_rx, _norm(after.lower())))}
+    one_b, one_a = (re.search(one_rx, _norm(s.lower())) for s in (before, after))
     money = {"₽", "$", "€", "£", "¥", "JPY", "CNY"}
+    def frames(fs):
+        rows = fs.sentences[:]
+        for f in fs.of("number"):
+            i, j = f.sent, f.pos - fs.starts[f.sent]
+            s = rows[i]
+            rows[i] = (s[:j], f.unit, s[j+len(f.raw):]) if isinstance(s,str) else None
+        return Counter(r or s for r,s in zip(rows,fs.sentences))
+
+    cover = None
     def bare(fs, group):
         return sorted((fs.sentences[f.sent].strip(), f.pos-fs.starts[f.sent]) for f in group if not f.unit)
 
@@ -4172,48 +4172,55 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if kind == "number":
             _align_hours(bb, ba)
             _align_hours(ba, bb)
-            for k in sorted(counted):
+            for k in sorted(typed):
                 b, a = bb.get(k, ()), ba.get(k, ())
                 ub, ua = {f.unit for f in b}, {f.unit for f in a}
-                if not ub & ua or not (ub | ua) & money or ("" in ub | ua and bare(fb, b) != bare(fa, a)):
+                roles = ub | ua
+                if ub == ua or not ub & ua or ("" in roles and bare(fb,b)!=bare(fa,a)):
+                    continue
+                if k not in counted and len(b)==len(a) and roles <= money:
                     continue
                 for d, group, own, other in ((bb,b,ub,ua),(ba,a,ua,ub)):
-                    new = {u for u in own & money if not any(_units_match(u, v) for v in other)}
-                    if new:
+                    pool = own & money if k in counted else own - {""}
+                    new = {u for u in pool if not any(_units_match(u, v) for v in other)}
+                    if not new: continue
+                    if k not in counted and cover is None:
+                        x,y = frames(fb),frames(fa)
+                        cover = (not y-x, not x-y)
+                    if k in counted or cover[d is ba]:
                         d[k] = []
                         for f in group:
                             d.setdefault(f.unit+":"+k if f.unit in new else k, []).append(f)
         for value, items in bb.items():
-            missing = len(items) - len(ba.get(value, []))
-            if missing > 0 and kind == "number" and uncertain:
+            kept = ba.get(value, [])
+            missing = len(items) - len(kept)
+            if missing <= 0: continue
+            if kind == "number" and uncertain:
                 possible = [f for f in items if not f.unit and f.pos in uncertain]
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
-                        f.unit for f in ba.get(value, [])):
+                        f.unit for f in kept):
                     for f in possible:
                         review(f)
                     continue
-            if missing > 0 and value not in ba:
-                if value == "1" and one_in["after"]:
+            if not kept:
+                if value == "1" and one_a:
                     continue
-                if kind in ("number", "date") and in_service(kind, items[0]):
-                    service.append(finding("lost", label, items[0].raw))
-                    continue
-                errors.append(finding("lost", label, items[0].raw))
-            elif missing > 0:
-                gone = lost_unit(items, ba[value]) if kind == "number" else None
+                target = service if in_service(kind, items[0]) else errors
+                target.append(finding("lost", label, items[0].raw))
+            else:
+                gone = lost_unit(items, kept) if kind == "number" else None
                 if gone is not None:
                     errors.append(finding("lost", label, gone.raw))
                     continue
-                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(ba[value]))))
+                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(kept))))
         for value, items in ba.items():
-            if value not in bb and not (value == "1" and one_in["before"]):
+            if value not in bb and not (value == "1" and one_b):
                 errors.append(finding("added", label, items[0].raw))
         for value, items in bb.items():
             if value not in ba:
                 continue
             if kind == "number":
-                units_b = {unit_of(f) for f in items if f.unit}
-                units_a = {unit_of(f) for f in ba[value] if f.unit}
+                units_b, units_a = units(items), units(ba[value])
                 repeated_money = (len(items) == len(ba[value]) > 1 and all(f.unit in money for f in items)
                                   and all(f.unit in money for f in ba[value]))
                 changed = None
