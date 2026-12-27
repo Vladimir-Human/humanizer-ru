@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Run the executor and a judge as Claude Code subagents on the owner's Claude plan instead
-#          of the API. prepare-* writes self-contained batch folders (instructions, skill files,
+# PURPOSE: Run the executor and judge as isolated subagents instead of calling the API directly.
+#          prepare-* writes self-contained batch folders (instructions, skill files,
 #          requests, blinded judge bundles); the orchestrating session starts one subagent per
 #          instruction file; collect-* checks what the subagents wrote and records it in the run
 #          in the same format as run_systems.py and judge.py.

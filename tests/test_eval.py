@@ -150,7 +150,7 @@ class EvalReportTest(unittest.TestCase):
 
 
 class EvalDshRouteTest(unittest.TestCase):
-    """R-EVAL-DSH: only the owner's free routes, no paid fallback, nothing booked, plain reply."""
+    """R-EVAL-DSH: only allowlisted free routes, no paid fallback, nothing booked, plain reply."""
 
     def test_executor_without_tools_gets_every_skill_file_in_the_prompt(self):
         # 4.1.7: the DSH route refuses tool calls, so run_systems puts the references in the prompt.
@@ -205,7 +205,7 @@ class EvalDshRouteTest(unittest.TestCase):
         ledger.assert_not_called()
 
     def test_plan_quota_closes_the_route_without_retries(self):
-        # 09.11: after the MiniMax Token Plan ended, a run retried 24 calls 3 times each.
+        # A terminal quota response must stop retries and later requests on the same route.
         quota = {"ok": False, "failKind": None, "stderrTail": [
             'dsh: RATE_LIMIT: 429: {"type":"rate_limit_error","message":"已达到 Token Plan 用量上限：请升级"}']}
         reply = mock.Mock(stdout=json.dumps(quota), stderr="", returncode=0)

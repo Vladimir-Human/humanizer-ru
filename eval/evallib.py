@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Shared helpers for the blind comparison: chat API client (fal OpenRouter router, or
-#          an owner-approved free route through the local DSH bridge for "dsh:" models),
-#          spend ledger with a hard budget cap, JSON/IO helpers.
+# PURPOSE: Shared chat client, capped API accounting and UTF-8 I/O for blind comparisons.
+#          Only explicitly allowlisted no-charge models may use the optional executor.
 # SCOPE: eval/ scripts only; never imported by the skill.
-# DEPENDS: Python 3.9+ stdlib; env FAL_KEY (never printed or written); for "dsh:" models node and
-#          ~/.claude/skills/dsh-bridge/dsh-task.mjs.
+# DEPENDS: Python 3.9+ stdlib; FAL_KEY for API calls (never printed or written);
+#          Node.js and the task adapter (DSH_TASK) for "dsh:" models.
 # LINKS: M-EVAL-LIB; DF-EVAL; R-EVAL-DSH.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
@@ -107,10 +106,8 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
-# A plan quota does not come back in minutes (MiniMax Token Plan answers 429 «已达到 Token Plan 用量上限»).
-# The first such answer closes the route for this process: no retries, and every later call fails
-# at once without reaching the provider. 2026-11-09: a run kept retrying 24 calls 3 times each after
-# the MiniMax quota had ended. A per-minute rate limit («token rate limit» on Sol) is not a quota.
+# A quota error closes the route for the rest of the process, including retries.
+# A per-minute rate limit is transient and must not close the route.
 QUOTA_RX = re.compile(r"Token Plan|用量上限|insufficient_quota|exceeded your current quota|usage limit|plan quota", re.I)
 EXHAUSTED: set = set()
 
@@ -178,9 +175,8 @@ def ledger() -> Ledger:
 
 
 # START_BLOCK_DSH
-# Routes the owner approved as free on 2026-10-21 ("Sol and MiniMax are free now"). The bridge
-# still prices them at list rates: that number is kept in usage["listed_cost"], the ledger books 0.
-# Any other bridge route could be paid, so it is refused before anything runs.
+# Reject any model outside DSH_FREE before invoking the adapter. Keep its nominal price
+# in usage["listed_cost"] for reproducibility, separate from billable API usage.
 DSH_PREFIX = "dsh:"
 
 
@@ -202,7 +198,7 @@ DSH_FREE = frozenset({
     "minimax/MiniMax-M3.1-Flash",
     "tokenharbor/deepseek-v4.1-flash:free",
 })
-# The DSH agent is a coding agent with file tools; the eval needs a plain reply.
+# A blind comparison requires a text reply without file or tool access.
 DSH_RULES = ("Answer in your reply only: do not create, read or change files and do not run commands. "
              "Everything you need is below.")
 
@@ -257,10 +253,8 @@ def _dsh_chat(model: str, messages: list, effort, tag: str, retries: int = 3):
     (work / "cwd").mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", dir=work, delete=False) as fh:
         fh.write(dsh_task_text(messages))
-    # --no-fallback: when the free route fails the bridge must not switch to a paid fal model.
-    # --bare (R-BARE-EXECUTOR): no installed skills and no AGENTS.md / CLAUDE.md in the agent's context.
-    # Without it the agent loaded the installed humanizer-ru by itself: 61 of 63 runs of the plain
-    # request on 2026-11-05 were the skill, not the plain request.
+    # --no-fallback prevents switching models; --bare excludes installed skills and
+    # workspace instructions that would contaminate the control prompt (R-BARE-EXECUTOR).
     cmd = ["node", str(DSH_TASK), "--model", ref, "--cwd", str(work / "cwd"), "--confirm", "--no-fallback", "--bare",
            "--max-cost", "1", "--max-chars", "100000", "--json", "--task-file", fh.name]
     if effort:
@@ -276,7 +270,7 @@ def _dsh_chat(model: str, messages: list, effort, tag: str, retries: int = 3):
                     raise RuntimeError("dsh bridge rc=%s: %s" % (proc.returncode, (proc.stderr or proc.stdout)[-300:]))
                 msg, usage = dsh_answer(report)
             except (RuntimeError, subprocess.TimeoutExpired) as exc:
-                # The free routes restart now and then ("Server is restarting; please retry shortly").
+                # Retry transient failures on the same model only.
                 last = exc
                 if QUOTA_RX.search(str(exc)):
                     EXHAUSTED.add(ref)
