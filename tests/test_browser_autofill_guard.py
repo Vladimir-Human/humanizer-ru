@@ -6,7 +6,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 def load_helpers():
@@ -79,6 +79,51 @@ class AutofillGuardTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 gate.new_profile(p)
             self.assertEqual(prefs.read_bytes(), before)
+
+
+class NativeMenuGuardTests(unittest.TestCase):
+    # Boundary contracts only. Native menu activation, exact selection and
+    # clipboard/privacy effects remain mandatory real-browser checks.
+    def test_accessibility_requires_disposable_backend_and_readback(self):
+        with patch.dict(gate.os.environ, {"GSETTINGS_BACKEND": "dconf"}), \
+                patch.object(gate.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "disposable session"):
+                gate.enable_native_accessibility()
+            run.assert_not_called()
+        with patch.dict(gate.os.environ, {"GSETTINGS_BACKEND": "memory"}), \
+                patch.object(gate.subprocess, "run") as run, \
+                patch.object(gate.subprocess, "check_output", return_value=b"(<false>,)"):
+            with self.assertRaisesRegex(RuntimeError, "IsEnabled"):
+                gate.enable_native_accessibility()
+            self.assertEqual(run.call_count, 1)
+
+    def test_accessibility_enables_both_status_properties_before_menu(self):
+        with patch.dict(gate.os.environ, {"GSETTINGS_BACKEND": "memory"}), \
+                patch.object(gate.subprocess, "run") as run, \
+                patch.object(gate.subprocess, "check_output", return_value=b"(<true>,)") as get:
+            gate.enable_native_accessibility()
+        self.assertEqual([c.args[0][-2:] for c in run.call_args_list],
+                         [["IsEnabled", "<true>"], ["ScreenReaderEnabled", "<true>"]])
+        self.assertEqual([c.args[0][-1] for c in get.call_args_list],
+                         ["IsEnabled", "ScreenReaderEnabled"])
+
+    def test_native_focus_rejects_wrong_window_or_stale_selection(self):
+        page = Mock()
+        page.title.return_value = "Local fixture"
+        found = Mock(returncode=0, stdout=b"123\n")
+        with patch.object(gate.subprocess, "run", side_effect=[found, Mock()]) as run, \
+                patch.object(gate.subprocess, "check_output", return_value=b"Wrong window"):
+            with self.assertRaisesRegex(RuntimeError, "did not take X focus"):
+                gate.focus_native_fixture(page, "word")
+            self.assertEqual(run.call_args_list[-1].args[0],
+                             ["xdotool", "windowfocus", "--sync", "123"])
+            page.wait_for_function.assert_not_called()
+        page.wait_for_function.side_effect = RuntimeError("selection changed")
+        with patch.object(gate.subprocess, "run", side_effect=[found, Mock()]), \
+                patch.object(gate.subprocess, "check_output", return_value=b"Local fixture - Chromium"):
+            with self.assertRaisesRegex(RuntimeError, "selection changed"):
+                gate.focus_native_fixture(page, "word")
+            self.assertEqual(page.wait_for_function.call_args.kwargs["arg"], "word")
 
 
 if __name__ == "__main__":

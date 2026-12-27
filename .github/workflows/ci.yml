@@ -151,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-venv python3-pyatspi at-spi2-core xauth xvfb dbus-x11 xdotool
+          sudo apt-get install -y --no-install-recommends python3-venv python3-pyatspi at-spi2-core libglib2.0-bin xauth xvfb dbus-x11 xdotool
           /usr/bin/python3 -m venv --copies --system-site-packages "$RUNNER_TEMP/menu-tools"
           menu_python="$RUNNER_TEMP/menu-tools/bin/python"
           pw_version=$(python -I -c 'from importlib.metadata import version; print(version("playwright"))')

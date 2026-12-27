@@ -578,14 +578,65 @@ def until(page, call, label):
     raise RuntimeError("Timed out: " + label)
 
 
+def enable_native_accessibility():
+    # Starting org.a11y.Bus is not the same as opting into accessibility.
+    # In a fresh XDG session the status properties are false. Activate the
+    # assistive session before Chromium starts and before opening any menu.
+    require(os.environ.get("GSETTINGS_BACKEND") == "memory",
+            "Accessibility changes must stay in the disposable session")
+    prefix = ["gdbus", "call", "--session", "--dest", "org.a11y.Bus",
+              "--object-path", "/org/a11y/bus", "--method"]
+    for name in ("IsEnabled", "ScreenReaderEnabled"):
+        args = ["org.a11y.Status", name]
+        subprocess.run(prefix + ["org.freedesktop.DBus.Properties.Set", *args, "<true>"],
+                       check=True, timeout=5, stdout=subprocess.PIPE)
+        result = subprocess.check_output(prefix + ["org.freedesktop.DBus.Properties.Get", *args],
+                                         timeout=5)
+        require(result.strip() == b"(<true>,)", "Cannot enable isolated AT-SPI " + name)
+
+
+def focus_native_fixture(page, selected):
+    # CDP activation chooses the tab, but is not proof of native X focus.
+    # This runs on the private Xvfb server only (no EWMH/window manager needed).
+    page.bring_to_front()
+    title = page.title()
+    require(title, "Native fixture window has no title")
+    deadline = time.monotonic() + 5
+    windows = []
+    while time.monotonic() < deadline:
+        result = subprocess.run(["xdotool", "search", "--onlyvisible", "--name",
+                                 "^" + re.escape(title)], stdout=subprocess.PIPE, timeout=4)
+        require(result.returncode in (0, 1), "Native fixture window search failed")
+        windows = result.stdout.split()
+        if len(windows) == 1:
+            break
+        page.wait_for_timeout(70)
+    require(len(windows) == 1 and windows[0].isdigit(),
+            "Expected one visible native fixture window")
+    wid = windows[0].decode("ascii")
+    subprocess.run(["xdotool", "windowfocus", "--sync", wid], check=True, timeout=4)
+    name = subprocess.check_output(["xdotool", "getwindowfocus", "getwindowname"], timeout=4)
+    require(name.decode("utf-8").startswith(title), "Native fixture did not take X focus")
+    page.wait_for_function("""word => {
+      if (!document.hasFocus()) return false;
+      const e = document.activeElement;
+      if (e instanceof HTMLTextAreaElement || e instanceof HTMLInputElement)
+        return e.value.slice(e.selectionStart, e.selectionEnd) === word;
+      return e.isContentEditable && getSelection().toString() === word;
+    }""", arg=selected)
+
+
 def native_begin(worker, page, action, selected):
     # Only used inside a new Linux Xvfb AND D-Bus session. AT-SPI activates a
     # browser menu item; no grants, JS injection or simulated onClicked arguments.
     import pyatspi
     require(action == "clean", "Unexpected native gesture")
-    page.bring_to_front()
-    page.keyboard.press("Shift+F10")
+    focus_native_fixture(page, selected)
+    # XTest reaches the browser UI, unlike a renderer-targeted CDP key event.
+    subprocess.run(["xdotool", "key", "--clearmodifiers", "Shift+F10"],
+                   check=True, timeout=4)
     child_labels = {"Очистить выделенный текст (humanizer-ru)", "Clean selection (humanizer-ru)"}
+    visible_menus, known_labels = set(), set()
     def find(labels):
         stack = [pyatspi.Registry.getDesktop(0)]
         while stack:
@@ -595,27 +646,37 @@ def native_begin(worker, page, action, selected):
                 if "document" in role:
                     continue
                 st = obj.getState()
-                if ("menu" in role and (obj.name or "").strip() in labels
-                        and st.contains(pyatspi.STATE_SHOWING) and st.contains(pyatspi.STATE_ENABLED)):
-                    return obj
+                if "menu" in role:
+                    name = (obj.name or "").strip()
+                    showing = st.contains(pyatspi.STATE_SHOWING)
+                    enabled = st.contains(pyatspi.STATE_ENABLED)
+                    if showing:
+                        visible_menus.add(role)
+                    if name in child_labels | {"humanizer-ru"}:
+                        known_labels.add((name, showing, enabled))
+                    if name in labels and showing and enabled:
+                        return obj
                 stack.extend(obj[i] for i in range(obj.childCount))
             except (RuntimeError, AttributeError, IndexError):
                 continue
         return None
     def activate(obj, group):
-        try:
-            actions = obj.queryAction()
-            options = [actions.getName(i).lower() for i in range(actions.nActions)]
-            for name in (("expand","show menu","click","press") if group else
-                         ("click","press","activate","select")):
-                if name in options and actions.doAction(options.index(name)):
-                    return
-        except (NotImplementedError, RuntimeError):
-            pass
-        # XTest fallback runs on our own X server, never on the desktop's DISPLAY.
-        require(obj.queryComponent().grabFocus(), "Native menu item could not take focus")
-        subprocess.run(["xdotool","key","--clearmodifiers","Right" if group else "Return"],
-                       check=True, timeout=4)
+        # A successful AT-SPI doAction is not proof a Views submenu actually
+        # opened. Use the visible, exact accessibility object's desktop bounds
+        # to drive the real XTest pointer on the isolated display.
+        state = obj.getState()
+        require(state.contains(pyatspi.STATE_SHOWING) and state.contains(pyatspi.STATE_ENABLED),
+                "Native menu item vanished before activation")
+        bounds = obj.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+        width, height = map(int, subprocess.check_output(
+            ["xdotool", "getdisplaygeometry"], timeout=4).split())
+        x, y = bounds.x + bounds.width // 2, bounds.y + bounds.height // 2
+        require(bounds.width > 0 and bounds.height > 0 and 0 <= x < width and 0 <= y < height,
+                "Native menu item has no valid desktop bounds")
+        command = ["xdotool", "mousemove", str(x), str(y)]
+        if not group:
+            command += ["click", "1"]
+        subprocess.run(command, check=True, timeout=4)
     deadline = time.monotonic() + 8
     expanded = False
     while time.monotonic() < deadline:
@@ -629,7 +690,10 @@ def native_begin(worker, page, action, selected):
                 activate(parent, True)
                 expanded = True
         page.wait_for_timeout(70)
-    raise RuntimeError("Chromium's real context-menu item not exposed by the isolated AT-SPI bus")
+    raise RuntimeError("Chromium's real context-menu item not exposed by the isolated AT-SPI bus"
+                       + "; applications=%d, visible_menu_roles=%r, expected_labels=%r"
+                       % (pyatspi.Registry.getDesktop(0).childCount,
+                          sorted(visible_menus), sorted(known_labels)))
 
 
 def capture_checks(ctx, page, w, selector, begin=try_begin):
@@ -865,10 +929,13 @@ def main(native=False):
         with tempfile.TemporaryDirectory(prefix="humanizer-xdg-") as tmp:
             env = os.environ.copy()
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "AT_SPI_BUS_ADDRESS",
-                        "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
+                        "DBUS_SESSION_BUS_ADDRESS", "DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE",
+                        "NO_AT_BRIDGE"):
                 env.pop(key, None)
-            env.update(HUMANIZER_HEADED="1", GDK_BACKEND="x11", NO_AT_BRIDGE="0",
-                       GTK_MODULES="gail:atk-bridge", XDG_SESSION_TYPE="x11")
+            # NO_AT_BRIDGE is a disable switch; some bridges test its presence.
+            env.update(HUMANIZER_HEADED="1", GDK_BACKEND="x11",
+                       GTK_MODULES="gail:atk-bridge", XDG_SESSION_TYPE="x11",
+                       GSETTINGS_BACKEND="memory", ACCESSIBILITY_ENABLED="1")
             for key in ("XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_CACHE_HOME","XDG_DATA_HOME"):
                 d = Path(tmp) / key
                 d.mkdir(mode=0o700)
@@ -882,6 +949,11 @@ def main(native=False):
                             "-c", bootstrap, str(Path(__file__).resolve()), *sys.argv[1:]],
                            env=env, check=True, timeout=240)
         return
+    if native:
+        enable_native_accessibility()
+        import pyatspi
+        # Register the AT client before launching browsers, not after opening a menu.
+        require(pyatspi.Registry.getDesktop(0) is not None, "Isolated AT-SPI registry unavailable")
     root = args.site_dir.resolve(strict=True)
     for rel in ("check/index.html", "sverka/index.html"):
         require((root / rel).is_file() and (root / rel).resolve() == root / rel,
