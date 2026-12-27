@@ -4736,6 +4736,7 @@
                 if (m) uncertain.set(arg + m.start(1), strip(m.group()));
             }
         }
+        const counted = new Set();
         function is_counter(text, f) {
             return f.kind === "number" && !f.unit && Boolean(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)));
         }
@@ -4777,6 +4778,7 @@
             const body = [];
             for (const f of fb.items) {
                 if (is_counter(before, f) && missing_counters.get(f.value) > 0 && service_spans.some(([a, b]) => a <= f.pos && f.pos < b)) {
+                    counted.add(f.value);
                     if (search(r`(?i)^ещ[её]\s+один\b`, uncertain.get(f.pos) || "")) {
                         review(f);
                         reviewed++;
@@ -4868,11 +4870,19 @@
         // START_BLOCK_NUMBERS_DIFF
         for (const item of _term_changes(before, after, fb, fa)) checks.push(item);
 
+        const typed = new Set();
+        for (const fs of [fb, fa]) for (const f of fs.of("number")) {
+            if (f.unit && f.unit !== "номер") typed.add(f.value);
+        }
         function bag(facts, kind) {
             const out = new Map();
             const remaining = new Map(shared);
             for (const f of facts.of(kind)) {
                 let key = f.value;
+                if (typed.has(key) && is_counter(facts === fb ? before : after, f)) {
+                    counted.add(key);
+                    key = "count:" + key;
+                }
                 if (f.unit === "номер") {
                     const raw = lower(f.raw);
                     let head = facts.rank_heads.get(f.pos) || (raw.startsWith("шаг") ? "шаг" : "этап");
@@ -4900,11 +4910,28 @@
             }
             return null;
         }
+        const money = ["₽", "$", "€", "£", "¥", "JPY", "CNY"];
+        const bare = (facts, group) => JSON.stringify(group.filter(f => !f.unit).map(f =>
+            JSON.stringify([strip(facts.sentences[f.sent]), f.pos - facts.starts[f.sent]])).sort());
         for (const [kind, label] of [["number", "число"], ["date", "дата"]]) {
             const bb = bag(fb, kind), ba = bag(fa, kind);
             if (kind === "number") {
                 _align_hours(bb, ba);
                 _align_hours(ba, bb);
+                for (const key of Array.from(counted).sort()) {
+                    const b = bb.get(key) || [], a = ba.get(key) || [];
+                    const ub = new Set(b.map(f => f.unit)), ua = new Set(a.map(f => f.unit));
+                    if (![...ub].some(u => ua.has(u)) || !money.some(u => ub.has(u) || ua.has(u)) ||
+                        ((ub.has("") || ua.has("")) && bare(fb, b) !== bare(fa, a))) continue;
+                    // An unchanged weight, duration or verbatim bare number cannot pay for a new currency.
+                    for (const [d, group, own, other] of [[bb, b, ub, ua], [ba, a, ua, ub]]) {
+                        const separate = new Set(money.filter(u => own.has(u) && ![...other].some(v => _units_match(u, v))));
+                        if (separate.size) {
+                            d.set(key, []);
+                            for (const f of group) append_to(d, separate.has(f.unit) ? f.unit + ":" + key : key, f);
+                        }
+                    }
+                }
             }
             for (const [value, items] of bb) {
                 const missing = items.length - (ba.get(value) || []).length;
@@ -4944,7 +4971,6 @@
                 if (kind === "number") {
                     const units_b = Array.from(new Set(items.filter(f => f.unit).map(unit_of)));
                     const units_a = Array.from(new Set(ba.get(value).filter(f => f.unit).map(unit_of)));
-                    const money = ["₽", "$", "€", "£", "¥", "JPY", "CNY"];
                     const other = ba.get(value);
                     const repeated_money = items.length > 1 && items.length === other.length
                         && items.every(f => money.includes(f.unit)) && other.every(f => money.includes(f.unit));

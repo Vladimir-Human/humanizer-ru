@@ -30,12 +30,14 @@ def _calendar_day(day: int, month: int, year: str = "") -> bool:
 
 
 def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
+    if unit not in ("", "ч"):
+        return unit
     left = _fold_spaces(text[max(0, start - 48):start])
     if (not unit and (m := re.search(r"(?i)\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$", left))
             and not ((q := re.search(r"(?i)(\d|[а-яё]+)\s*$", left[:m.start()]))
                      and (q[1].isdigit() or q[1].lower() in WORD_NUM))):
         return _canon_unit(m[1])
-    if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
+    if len(value) > 2 or not value.isdecimal() or int(value) > 23:
         return unit
     cue = AT_HOUR_RX.search(left)
     if not cue or (not unit and cue.group()[0].lower() == "к"):
@@ -51,6 +53,8 @@ def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
 
 def _canon_num(raw: str, scale: int = 1) -> str:
     """Scale decimals without rounding IDs."""
+    if scale == 1 and len(raw) < 16 and raw.isascii() and raw.isdecimal():
+        return raw.lstrip("0") or "0"
     s = SEP_STRIP_RX.sub("", raw) if len(raw) >= 5 else raw
     shift = len(str(scale)) - 1
     if len(s) >= 16 and ACCT_RX.fullmatch(s):

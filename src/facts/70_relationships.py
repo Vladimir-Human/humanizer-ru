@@ -296,13 +296,13 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
     if len(toks) > 2 and toks[-1][1] in ITEM_HEDGE_PREPS and not _ITEM_SEP_RX.search(left_clean[toks[-1][3]:]):
         pre_toks = toks[:-1]
         if pre_toks[-1][1] == "чем" or any(
-            len(pre_toks) > len(hp) and tuple(t[1] for t in pre_toks[-len(hp):]) == hp for hp in HEDGE_TOK_PARTS
+            len(pre_toks) > len(hp) and pre_toks[-1][1] == hp[-1] and tuple(t[1] for t in pre_toks[-len(hp):]) == hp for hp in HEDGE_TOK_PARTS
         ):
             toks = pre_toks
     if len(toks) > 1 and toks[-1][1] == "чем":
         toks = toks[:-1]
     for hp in HEDGE_TOK_PARTS:
-        if len(toks) > len(hp) and tuple(t[1] for t in toks[-len(hp):]) == hp:
+        if len(toks) > len(hp) and toks[-1][1] == hp[-1] and tuple(t[1] for t in toks[-len(hp):]) == hp:
             toks = toks[:-len(hp)]
             break
     last_raw, last_norm, last_s, last_e = toks[-1]
@@ -357,7 +357,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 def _collect_item_data(facts: Facts, full_text: str):
     """Group item-number clauses."""
-    nums_by_sent: Dict[int, List[Fact]] = {}
+    nums_by_sent = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
     for s_list in nums_by_sent.values():
@@ -391,15 +391,15 @@ def _collect_item_data(facts: Facts, full_text: str):
         and_ends = [m_end for m_end, _ in ands]
         k_len = len(ands)
         starts_i = [c_a] + [nxt for _, nxt in ands]
-        dp_head: List[Optional[tuple]] = [None] * (k_len + 1)
-        dp_next: List[int] = [-1] * (k_len + 1)
-        dp_bmap: List[Optional[dict]] = [None] * (k_len + 1)
-        dp_used: List[bool] = [False] * (k_len + 1)
+        dp_head = [None] * (k_len + 1)
+        dp_next = [-1] * (k_len + 1)
+        dp_bmap = [None] * (k_len + 1)
+        dp_used = [False] * (k_len + 1)
 
         one_tail = clause_item(sent, s0, starts_i[k_len], c_b, s_nums, s_rels, False)
         if one_tail is not None:
             dp_head[k_len] = one_tail
-            bmap_t: Dict[Tuple[int, str], List[Tuple[str, ...]]] = {}
+            bmap_t = {}
             _bmap_add_sig(bmap_t, one_tail[0])
             dp_bmap[k_len] = bmap_t
 
@@ -414,7 +414,7 @@ def _collect_item_data(facts: Facts, full_text: str):
                 one_i = clause_item(sent, s0, a_i, c_b, s_nums, s_rels, cur_first)
                 if one_i is not None:
                     dp_head[i] = one_i
-                    bmap_i: Dict[Tuple[int, str], List[Tuple[str, ...]]] = {}
+                    bmap_i = {}
                     _bmap_add_sig(bmap_i, one_i[0])
                     dp_bmap[i] = bmap_i
                 continue
@@ -449,7 +449,7 @@ def _collect_item_data(facts: Facts, full_text: str):
     def make_group(raw_items: list):
         if len(raw_items) < 2:
             return None
-        shared: List[str] = []
+        shared = []
         if all(len(it[0]) >= 2 for it in raw_items):
             for tok in raw_items[0][0]:
                 if all(any(_item_word_match(tok, w) for w in it[0]) for it in raw_items[1:]):
@@ -461,11 +461,11 @@ def _collect_item_data(facts: Facts, full_text: str):
                 if rem:
                     sig, disp = rem, " ".join(rem)
             reduced.append((sig, disp, nf))
-        vals_by_sig: Dict[Tuple[str, ...], set] = {}
+        vals_by_sig = {}
         for sig, _, nf in reduced:
             vals_by_sig.setdefault(sig, set()).add(nf.value)
         uniq_sigs = list(vals_by_sig.keys())
-        red_bmap: dict = {}
+        red_bmap = {}
         for u_i, usig in enumerate(uniq_sigs):
             _bmap_put(red_bmap, usig, u_i)
         bad_sigs = set()
@@ -540,13 +540,16 @@ def _collect_item_data(facts: Facts, full_text: str):
 
 
 def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos: set) -> List[Dict]:
+    if len({f.value for f in fb.of("number")}) < 2:
+        return []
     src_groups, src_all = _collect_item_data(fb, before)
     if not src_groups:
         return []
-    edit_groups, edit_all = _collect_item_data(fa, after)
+    edit_groups, edit_all = ((src_groups, src_all) if before == after and
+                             fb.of("number") == fa.of("number") else _collect_item_data(fa, after))
     if not edit_all:
         return []
-    edit_shared_all: List[str] = []
+    edit_shared_all = []
     for _, sh in edit_groups:
         for w in sh:
             if not any(_item_word_match(w, x) for x in edit_shared_all):
@@ -559,7 +562,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
                 return rem, " ".join(rem)
         return sig, disp
 
-    drop_cache: Dict[Tuple[str, ...], tuple] = {}
+    drop_cache = {}
 
     def get_drop_index(drop: List[str]):
         dkey = tuple(drop)
@@ -568,32 +571,32 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             return got
         red_edit = [(*reduce_sig(sig, disp, drop), nf)
                     for sig, disp, nf in edit_all]
-        edit_idx_by_exact: Dict[Tuple[str, ...], List[int]] = {}
-        edit_vals_by_exact: Dict[Tuple[str, ...], set] = {}
+        edit_idx_by_exact = {}
+        edit_vals_by_exact = {}
         for e_i, (esig, _, enf) in enumerate(red_edit):
             edit_idx_by_exact.setdefault(esig, []).append(e_i)
             edit_vals_by_exact.setdefault(esig, set()).add(enf.value)
         uniq_esigs = list(edit_idx_by_exact.keys())
-        e_bmap: dict = {}
+        e_bmap = {}
         for ue_i, esig in enumerate(uniq_esigs):
             _bmap_put(e_bmap, esig, ue_i)
 
-        src_vals_exact: Dict[Tuple[str, ...], set] = {}
+        src_vals_exact = {}
         for sig, disp, nf in src_all:
             ssig = reduce_sig(sig, disp, drop)[0]
             src_vals_exact.setdefault(ssig, set()).add(nf.value)
         uniq_ssigs = list(src_vals_exact.keys())
-        s_bmap: dict = {}
+        s_bmap = {}
         for us_i, ssig in enumerate(uniq_ssigs):
             _bmap_put(s_bmap, ssig, us_i)
 
-        sig_lookup: Dict[Tuple[str, ...], Tuple[List[int], set, set]] = {}
+        sig_lookup = {}
         got = (red_edit, uniq_esigs, edit_idx_by_exact, edit_vals_by_exact, e_bmap,
                uniq_ssigs, src_vals_exact, s_bmap, sig_lookup)
         drop_cache[dkey] = got
         return got
 
-    out: List[Dict] = []
+    out = []
     for g_items, g_shared in src_groups:
         cand_drop = list(g_shared)
         for w in edit_shared_all:
@@ -602,7 +605,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
         if len(cand_drop) > len(g_shared):
             reduced_g = [(*reduce_sig(sig, disp, cand_drop), nf)
                          for sig, disp, nf in g_items]
-            rg_bmap: dict = {}
+            rg_bmap = {}
             seen_rg_pairs = set()
             clashed_drop = False
             for i, (rsig, _, _) in enumerate(reduced_g):
@@ -621,8 +624,8 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
                 _bmap_put(rg_bmap, rsig, i)
         else:
             reduced_g = [(sig, disp, nf) for sig, disp, nf in g_items]
-        entries: List[Tuple[Tuple[str, ...], str, str]] = []
-        ent_bmap: dict = {}
+        entries = []
+        ent_bmap = {}
         seen_ent_exact = set()
         for sig, disp, nf in reduced_g:
             ekey = (sig, nf.value)
@@ -640,17 +643,17 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
         (red_edit, uniq_esigs, edit_idx_by_exact, edit_vals_by_exact, e_bmap,
          uniq_ssigs, src_vals_exact, s_bmap, sig_lookup) = get_drop_index(cand_drop)
 
-        matched_ues_by_u: List[List[int]] = []
-        edit_vals_by_u: List[set] = []
-        src_vals_by_u: List[set] = []
+        matched_ues_by_u = []
+        edit_vals_by_u = []
+        src_vals_by_u = []
         for sig_u, _, val_u in entries:
             cached = sig_lookup.get(sig_u)
             if cached is None:
                 m_ues = [ue_i for ue_i in _bmap_cands(e_bmap, sig_u) if _item_sig_match(sig_u, uniq_esigs[ue_i])]
-                e_vals: set = set()
+                e_vals = set()
                 for ue_i in m_ues:
                     e_vals.update(edit_vals_by_exact[uniq_esigs[ue_i]])
-                s_base: set = set()
+                s_base = set()
                 for us_i in _bmap_cands(s_bmap, sig_u):
                     if _item_sig_match(sig_u, uniq_ssigs[us_i]):
                         s_base.update(src_vals_exact[uniq_ssigs[us_i]])
@@ -661,18 +664,18 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             edit_vals_by_u.append(e_vals)
             src_vals_by_u.append(s_base if val_u in s_base else (s_base | {val_u}))
 
-        donors_by_val: Dict[str, List[int]] = {}
+        donors_by_val = {}
         for v_idx, (_, _, val_v) in enumerate(entries):
             if val_v not in edit_vals_by_u[v_idx]:
                 donors_by_val.setdefault(val_v, []).append(v_idx)
         if not donors_by_val:
             continue
 
-        rebound: Dict[int, List[Tuple[str, Fact, List[str]]]] = {}
+        rebound = {}
         for u_idx, (sig_u, disp_u, val_u) in enumerate(entries):
             if not edit_vals_by_u[u_idx] or val_u in edit_vals_by_u[u_idx]:
                 continue
-            cand_e_indices: List[int] = []
+            cand_e_indices = []
             for ue_i in matched_ues_by_u[u_idx]:
                 cand_e_indices.extend(edit_idx_by_exact[uniq_esigs[ue_i]])
             if len(matched_ues_by_u[u_idx]) > 1:

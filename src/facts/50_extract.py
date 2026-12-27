@@ -2,7 +2,7 @@
 
 # START_CONTRACT: extract
 # PURPOSE: Extract checkable facts.
-# INPUTS: text (str); edited (bool) ignores emphasis between hedge and number.
+# INPUTS: text (str); edited (legacy, no effect); stripped (bool).
 # OUTPUTS: Facts with numbers (value, unit, hedge), dates, times («время?» without
 # day part), urls, emails, names, quotes, negations; pos/raw locate source spans.
 # SIDE_EFFECTS: none.

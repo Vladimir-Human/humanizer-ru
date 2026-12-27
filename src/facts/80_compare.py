@@ -190,7 +190,13 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     after = _strip_prose_stress(after_st)
     prose_before = _mask_code_fences(before)
     prose_after = _mask_code_fences(after)
-    fb, fa = extract(before, stripped=True), extract(after, edited=True, stripped=True)
+    fb = extract(before, stripped=True)
+    if before == after:
+        # Independent item lists: comparison replaces Facts, never mutates Fact fields.
+        fa = Facts(fb.items[:], fb.sentences[:], fb.starts[:])
+        fa.calendar_years, fa.rank_heads, fa.stage_refs = map(dict, (fb.calendar_years, fb.rank_heads, fb.stage_refs))
+    else:
+        fa = extract(after, stripped=True)
     def heading(fs, f):
         row = fs.sentences[f.sent]
         s = re.sub(r"^(?:(?:__|[>#*+-]|\d{1,2}[.)])\s*)+", "", row.lstrip())
@@ -301,6 +307,8 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             if m:
                 uncertain[arg + m.start(1)] = m[0].strip()
 
+    counted = set()
+
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
@@ -326,6 +334,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     reviewed += 1
                 else:
                     service.append({"kind": "lost", "what": "число", "detail": f.raw})
+                counted.add(f.value)
                 missing_counters[f.value] -= 1
             else:
                 body.append(f)
@@ -389,11 +398,19 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     # START_BLOCK_NUMBERS_DIFF
     checks.extend(_term_changes(before, after, fb, fa))
 
+    typed = {f.value for fs in (fb, fa) for f in fs.of("number") if f.unit and f.unit != "номер"}
+
+    def finding(kind, what, detail):
+        return {"kind": kind, "what": what, "detail": detail}
+
     def bag(facts: Facts, kind: str) -> Dict[str, List[Fact]]:
         d: Dict[str, List[Fact]] = {}
         shared_refs = shared.copy() if kind == "number" else {}
         for f in facts.of(kind):
             k = f.value
+            if k in typed and is_counter(before if facts is fb else after, f):
+                counted.add(k)
+                k = "count:" + k
             if f.unit == "номер":
                 raw = f.raw.lower()
                 head = facts.rank_heads.get(f.pos, "шаг" if raw.startswith("шаг") else "этап")
@@ -419,11 +436,26 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     one_rx = r"(?<![а-яё])(?:%s)(?![а-яё])" % "|".join(ONE_FORMS)
     one_in = {"before": bool(re.search(one_rx, _norm(before.lower()))),
               "after": bool(re.search(one_rx, _norm(after.lower())))}
+    money = {"₽", "$", "€", "£", "¥", "JPY", "CNY"}
+    def bare(fs, group):
+        return sorted((fs.sentences[f.sent].strip(), f.pos-fs.starts[f.sent]) for f in group if not f.unit)
+
     for kind, label in (("number", "число"), ("date", "дата")):
         bb, ba = bag(fb, kind), bag(fa, kind)
         if kind == "number":
             _align_hours(bb, ba)
             _align_hours(ba, bb)
+            for k in sorted(counted):
+                b, a = bb.get(k, ()), ba.get(k, ())
+                ub, ua = {f.unit for f in b}, {f.unit for f in a}
+                if not ub & ua or not (ub | ua) & money or ("" in ub | ua and bare(fb, b) != bare(fa, a)):
+                    continue
+                for d, group, own, other in ((bb,b,ub,ua),(ba,a,ua,ub)):
+                    new = {u for u in own & money if not any(_units_match(u, v) for v in other)}
+                    if new:
+                        d[k] = []
+                        for f in group:
+                            d.setdefault(f.unit+":"+k if f.unit in new else k, []).append(f)
         for value, items in bb.items():
             missing = len(items) - len(ba.get(value, []))
             if missing > 0 and kind == "number" and uncertain:
@@ -437,26 +469,24 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if value == "1" and one_in["after"]:
                     continue
                 if kind in ("number", "date") and in_service(kind, items[0]):
-                    service.append({"kind": "lost", "what": label, "detail": items[0].raw})
+                    service.append(finding("lost", label, items[0].raw))
                     continue
-                errors.append({"kind": "lost", "what": label, "detail": items[0].raw})
+                errors.append(finding("lost", label, items[0].raw))
             elif missing > 0:
                 gone = lost_unit(items, ba[value]) if kind == "number" else None
                 if gone is not None:
-                    errors.append({"kind": "lost", "what": label, "detail": gone.raw})
+                    errors.append(finding("lost", label, gone.raw))
                     continue
-                checks.append({"kind": "fewer", "what": label,
-                               "detail": "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(ba[value]))})
+                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(ba[value]))))
         for value, items in ba.items():
             if value not in bb and not (value == "1" and one_in["before"]):
-                errors.append({"kind": "added", "what": label, "detail": items[0].raw})
+                errors.append(finding("added", label, items[0].raw))
         for value, items in bb.items():
             if value not in ba:
                 continue
             if kind == "number":
                 units_b = {unit_of(f) for f in items if f.unit}
                 units_a = {unit_of(f) for f in ba[value] if f.unit}
-                money = ("₽", "$", "€", "£", "¥", "JPY", "CNY")
                 repeated_money = (len(items) == len(ba[value]) > 1 and all(f.unit in money for f in items)
                                   and all(f.unit in money for f in ba[value]))
                 changed = None
@@ -467,16 +497,13 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 elif changed and (repeated_money or all(f.unit in ("¥", "JPY", "CNY") for f in changed)):
                     b, a = changed
                     if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
-                        checks.append({"kind": "unit", "what": "валюта",
-                                       "detail": "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)})
+                        checks.append(finding("unit", "валюта", "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)))
                     else:
-                        errors.append({"kind": "unit", "what": "единица", "detail": "%s → %s" % (b.raw, a.raw)})
+                        errors.append(finding("unit", "единица", "%s → %s" % (b.raw, a.raw)))
                 elif units_b and units_a and not any(_units_match(ub, ua) for ub in units_b for ua in units_a):
-                    errors.append({"kind": "unit", "what": "единица",
-                                   "detail": "%s → %s" % (items[0].raw, ba[value][0].raw)})
+                    errors.append(finding("unit", "единица", "%s → %s" % (items[0].raw, ba[value][0].raw)))
                 elif units_b and not units_a:
-                    checks.append({"kind": "unit", "what": "единица",
-                                   "detail": "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)})
+                    checks.append(finding("unit", "единица", "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)))
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
             gone = max(0, len(items) - len(ba[value]))
@@ -487,8 +514,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if have < need and not (have and need - have <= gone):
                     lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
             for h in sorted(lost.difference(_RANGE_BOUNDS)):
-                checks.append({"kind": "hedge", "what": "оговорка",
-                               "detail": _hedge_detail(h, items, ba[value])})
+                checks.append(finding("hedge", "оговорка", _hedge_detail(h, items, ba[value])))
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):
@@ -496,8 +522,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     continue
                 src = next(f for f in items if hedge_direction(f.hedge) == d)
                 dst = next(f for f in ba[value] if hedge_direction(f.hedge) == HEDGE_OPPOSITE[d])
-                errors.append({"kind": "inverted", "what": "оговорка",
-                               "detail": "«%s %s» → «%s %s»" % (src.hedge, src.raw, dst.hedge, dst.raw)})
+                errors.append(finding("inverted", "оговорка", "«%s %s» → «%s %s»" % (src.hedge, src.raw, dst.hedge, dst.raw)))
     ratios_b = {f.value for f in fb.of("ratio")}
     ratios_a = {f.value for f in fa.of("ratio")}
     seen_r = set()
@@ -508,9 +533,9 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         a_r, b_r = f.value.split(":", 1)
         rev = "%s:%s" % (b_r, a_r)
         if f.value not in ratios_a and rev in ratios_a and rev not in ratios_b:
-            errors.append({"kind": "lost", "what": "число", "detail": f.raw})
+            errors.append(finding("lost", "число", f.raw))
             target = next(r for r in fa.of("ratio") if r.value == rev)
-            errors.append({"kind": "added", "what": "число", "detail": target.raw})
+            errors.append(finding("added", "число", target.raw))
     # END_BLOCK_NUMBERS_DIFF
 
     # START_BLOCK_MONTHS_DIFF
@@ -523,26 +548,26 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     for f in fb.of("month"):
         if f.value not in ma:
             if f.value not in mb_body and in_service("month", f):
-                service.append({"kind": "lost", "what": "дата", "detail": f.raw})
+                service.append(finding("lost", "дата", f.raw))
                 continue
-            errors.append({"kind": "lost", "what": "дата", "detail": f.raw})
+            errors.append(finding("lost", "дата", f.raw))
     for f in fa.of("month"):
         if f.value not in mb:
-            errors.append({"kind": "added", "what": "дата", "detail": f.raw})
+            errors.append(finding("added", "дата", f.raw))
     # END_BLOCK_MONTHS_DIFF
 
     # START_BLOCK_NAMES_DIFF
-    def _build_name_lookup(word_list: List[str]):
-        exact_set = set()
-        by_key: Dict[str, List[str]] = {}
-        for w in word_list:
+    def name_index(text, names, quotes):
+        words = re.findall(r"\w+(?:-\w+)*", text) if names or quotes else []
+        exact_set, by_key = set(), {}
+        for w in words if names else ():
             wn = _norm(w.lower())
             if wn not in exact_set:
                 exact_set.add(wn)
                 if len(wn) >= 2:
                     for bk in _name_keys(wn):
                         by_key.setdefault(bk, []).append(w)
-        return exact_set, by_key
+        return words, exact_set, by_key
 
     def _has_name_match(val: str, fn: str, exact_set: set, by_key: Dict[str, List[str]]) -> bool:
         if fn in exact_set:
@@ -573,13 +598,13 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     if change and not any(in_service("name", f) for f in change[0].parts):
         src, edit = change
         changed_b, changed_a = {f.pos for f in src.parts}, {f.pos for f in edit.parts}
-        errors.append({"kind": "changed", "what": "имя", "detail": "«%s» → «%s»" % (src.raw, edit.raw)})
-    after_words = re.findall(r"\w+(?:-\w+)*", after)
-    after_exact, after_by2 = _build_name_lookup(after_words)
-    after_init_ngrams: Optional[set] = None
-    seen_exact_n: set = set()
-    seen_names: Dict[str, List[str]] = {}
-    for f in fb.of("name"):
+        errors.append(finding("changed", "имя", "«%s» → «%s»" % (src.raw, edit.raw)))
+    names_b, names_a = fb.of("name"), fa.of("name")
+    source_quotes, edited_quotes = fb.of("quote"), fa.of("quote")
+    after_words, after_exact, after_by2 = name_index(after, names_b, source_quotes)
+    after_init_ngrams = None
+    seen_exact_n, seen_names = set(), {}
+    for f in names_b:
         fn = _norm(f.value.lower())
         if _mark_seen_name(seen_exact_n, seen_names, fn):
             continue
@@ -593,27 +618,24 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             if f.value.lower() in after_init_ngrams:
                 continue
         if in_service("name", f):
-            service.append({"kind": "lost", "what": "имя или название", "detail": f.raw})
+            service.append(finding("lost", "имя или название", f.raw))
             continue
-        errors.append({"kind": "lost", "what": "имя или название",
-                       "detail": _name_with_initials(prose_before, f.pos, f.raw) or f.raw})
-    before_words = re.findall(r"\w+(?:-\w+)*", before)
-    before_exact, before_by2 = _build_name_lookup(before_words)
-    seen_exact_n = set()
-    seen_names = {}
-    for f in fa.of("name"):
+        errors.append(finding("lost", "имя или название", _name_with_initials(prose_before, f.pos, f.raw) or f.raw))
+    before_words, before_exact, before_by2 = name_index(before, names_a, edited_quotes)
+    seen_exact_n, seen_names = set(), {}
+    for f in names_a:
         fn = _norm(f.value.lower())
         if _mark_seen_name(seen_exact_n, seen_names, fn):
             continue
         if f.pos not in changed_a and not _has_name_match(f.value, fn, before_exact, before_by2):
-            checks.append({"kind": "added", "what": "имя или название", "detail": f.raw})
+            checks.append(finding("added", "имя или название", f.raw))
     for kind, label in (("url", "ссылка"), ("email", "почта"), ("phone", "телефон")):
         vb = {f.value for f in fb.of(kind)}
         va = {f.value for f in fa.of(kind)}
         for v in sorted(vb - va):
-            errors.append({"kind": "lost", "what": label, "detail": v})
+            errors.append(finding("lost", label, v))
         for v in sorted(va - vb):
-            errors.append({"kind": "added", "what": label, "detail": v})
+            errors.append(finding("added", label, v))
     # END_BLOCK_NAMES_DIFF
 
     # START_BLOCK_QUOTES_DIFF
@@ -658,7 +680,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         k, hits = _anchor(needle, seq_idx)
         return any(0 <= i - k <= limit and all(_same_qword(seq[i - k + j], needle[j], exact) for j in range(n)) for i in hits)
 
-    source_quotes, edited_quotes = fb.of("quote"), fa.of("quote")
     long_speech = any(f.speech and len(f.raw) > 80 for f in source_quotes)
     both_stressed = "\u0301" in before_st and "\u0301" in after_st
     if both_stressed or long_speech:
@@ -679,7 +700,8 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     for qi, q in enumerate(quotes_a):
         for pi, qw in enumerate(q):
             quotes_a_idx.setdefault(_qkey(qw), []).append((qi, pi))
-    after_q_idx, before_q_idx = _index_word_seq(after_q_words), _index_word_seq(before_words)
+    after_q_idx = _index_word_seq(after_q_words if source_quotes else ())
+    before_q_idx = _index_word_seq(before_words if edited_quotes else ())
 
     def in_quotes_a(needle: List[str], exact: bool) -> bool:
         n = len(needle)
@@ -728,14 +750,14 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 speech_b[plain] = f.raw
             continue
         if contains_indexed(after_q_words, after_q_idx, w, f.speech):
-            checks.append({"kind": "unquoted", "what": "цитата", "detail": "«%s» без кавычек" % raw_q})
+            checks.append(finding("unquoted", "цитата", "«%s» без кавычек" % raw_q))
         elif not f.speech and in_service("quote", f):
-            service.append({"kind": "lost", "what": "цитата", "detail": raw_q})
+            service.append(finding("lost", "цитата", raw_q))
         else:
             if (f.speech and len(raw_q) > (80 if before[f.pos] == '"' else 500)
                     and len(source_quotes) == len(edited_quotes) == 1 and edited_quotes[0].speech):
                 raw_q, added_excerpt = _excerpts(raw_q, edited_quotes[0].raw)
-            (errors if f.speech else checks).append({"kind": "lost", "what": "цитата", "detail": "«%s»" % raw_q})
+            (errors if f.speech else checks).append(finding("lost", "цитата", "«%s»" % raw_q))
     seen = set()
     for f in edited_quotes:
         w = words(f.raw)
@@ -748,7 +770,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         probe = before_words, before_q_idx, w
         if not contains_indexed(*probe, f.speech):
             kind = "changed" if f.speech and contains_indexed(*probe) else "added"
-            checks.append({"kind": kind, "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
+            checks.append(finding(kind, "цитата", "«%s»" % (added_excerpt or f.raw)))
 
     def punctuation(s: str) -> List[str]:
         return re.findall(r"[\w\u0301\x60]+(?:-[\w\u0301\x60]+)*|([,.;:!?…—–()\[\]-])", _quote_scan(s))
@@ -756,8 +778,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     for key, dst in speech_a.items():
         src = speech_b[key]
         if dst and src != dst and punctuation(src) != punctuation(dst):
-            checks.append({"kind": "punctuation", "what": "цитата",
-                           "detail": "изменилась пунктуация в прямой речи: «%s» → «%s»" % (src, dst)})
+            checks.append(finding("punctuation", "цитата", "изменилась пунктуация в прямой речи: «%s» → «%s»" % (src, dst)))
     # END_BLOCK_QUOTES_DIFF
 
     # START_BLOCK_CODE_DIFF
@@ -767,28 +788,28 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if f.value in code_a:
             continue
         if f.value in flat_a:
-            checks.append({"kind": "unquoted", "what": "код", "detail": "%s без оформления кода" % f.raw[:80]})
+            checks.append(finding("unquoted", "код", "%s без оформления кода" % f.raw[:80]))
         else:
-            errors.append({"kind": "lost", "what": "код", "detail": f.raw[:80]})
+            errors.append(finding("lost", "код", f.raw[:80]))
     code_b = {f.value for f in fb.of("code")}
     flat_b = " ".join(before.split())
     for f in fa.of("code"):
         if f.value not in code_b and f.value not in flat_b:
-            checks.append({"kind": "added", "what": "код", "detail": f.raw[:80]})
+            checks.append(finding("added", "код", f.raw[:80]))
     blocks_a = {f.value for f in fa.of("code_block")}
     for f in fb.of("code_block"):
         if f.value not in blocks_a and f.value not in flat_a:
-            checks.append({"kind": "lost", "what": "блок кода", "detail": f.raw[:80]})
+            checks.append(finding("lost", "блок кода", f.raw[:80]))
     # END_BLOCK_CODE_DIFF
 
     # START_BLOCK_NEGATIONS_DIFF
     after_norm = _norm(prose_after.lower())
     before_norm = _norm(prose_before.lower())
-    idx_a, idx_b = _TextIndex(after_norm), _TextIndex(before_norm)
-    gone_cache: Dict[str, bool] = {}
-    can_more_opt: Optional[bool] = None
-    polar_li_ok: Dict[str, bool] = {}
-    for f in fb.of("negation"):
+    neg_b, neg_a = fb.of("negation"), fa.of("negation")
+    if neg_b or neg_a:
+        idx_a, idx_b = _TextIndex(after_norm), _TextIndex(before_norm)
+    gone_cache, can_more_opt, polar_li_ok = {}, None, {}
+    for f in neg_b:
         if f.hedge in ("нет", "нельзя"):
             gone = gone_cache.get(f.hedge)
             if gone is None:
@@ -799,11 +820,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     can = r"(?<![а-яё])можно(?![а-яё])"
                     can_more_opt = len(re.findall(can, after_norm)) > len(re.findall(can, before_norm))
                 if can_more_opt:
-                    item = {"kind": "inverted", "what": "отрицание", "detail": "«нельзя» пропало, а «можно» появилось"}
-                    (errors if len(fa.of("negation")) < len(fb.of("negation")) else checks).append(item)
+                    item = finding("inverted", "отрицание", "«нельзя» пропало, а «можно» появилось")
+                    (errors if len(neg_a) < len(neg_b) else checks).append(item)
                     continue
-            if gone and len(fa.of("negation")) < len(fb.of("negation")):
-                checks.append({"kind": "negation", "what": "отрицание", "detail": "«%s» не найдено" % f.raw})
+            if gone and len(neg_a) < len(neg_b):
+                checks.append(finding("negation", "отрицание", "«%s» не найдено" % f.raw))
             continue
         word = f.value
         if word in ("только", "менее", "более", "свыше", "раньше", "позже", "позднее", "просто", "всегда", "совсем"):
@@ -822,15 +843,13 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                         polar_li_ok[word] = ok_li
                     if ok_li:
                         continue
-                item = {"kind": "inverted", "what": "отрицание",
-                        "detail": "«%s» в правке стоит без отрицания" % f.raw}
+                item = finding("inverted", "отрицание", "«%s» в правке стоит без отрицания" % f.raw)
                 (checks if f.unit == "contrast" or idx_a.all_instead(word) else errors).append(item)
         else:
             if idx_a.ne_prefix_count(word) <= idx_b.ne_prefix_count(word):
-                checks.append({"kind": "negation", "what": "отрицание",
-                               "detail": "«%s» не найдено, проверь, что смысл сохранён" % f.raw})
+                checks.append(finding("negation", "отрицание", "«%s» не найдено, проверь, что смысл сохранён" % f.raw))
     seen = set()
-    for f in fa.of("negation"):
+    for f in neg_a:
         word = f.value
         if f.hedge not in ("не", "ни") or word in seen or word in (
                 "только", "менее", "более", "свыше", "раньше", "позже", "позднее", "просто", "всегда", "совсем"):
@@ -840,14 +859,13 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if src_hits and idx_b.none_negated(word) and idx_a.all_negated(word):
             if f.unit == "polar_li" and idx_b.all_questions(src_hits):
                 continue
-            checks.append({"kind": "inverted", "what": "отрицание",
-                           "detail": "«%s» в правке стоит с отрицанием" % f.raw})
+            checks.append(finding("inverted", "отрицание", "«%s» в правке стоит с отрицанием" % f.raw))
     # END_BLOCK_NEGATIONS_DIFF
 
     # START_BLOCK_MODALITY_DIFF
     modal_before = _mask_spans(prose_before, sorted((a, lead) for a, _, lead in offers))
     prose_before_norm = _fold_spaces(before_norm if modal_before == before else _norm(modal_before.lower()))
-    prose_after_norm = _fold_spaces(after_norm if prose_after == after else _norm(prose_after.lower()))
+    prose_after_norm = _fold_spaces(after_norm)
     local, used_b, used_a = _local_checks(modal_before, prose_after, fb, fa)
     checks.extend(local)
     for label, rx in MODALITY:
@@ -864,21 +882,18 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             condition = re.search(pat + r"[^,;.!?\n]{1,160}", _fold_spaces(modal_before), re.I)
             if condition:
                 raw = modal_before[condition.start():condition.end()].strip()
-                checks.append({"kind": "modality", "what": "условие", "detail": "не найдено «%s»" % raw})
+                checks.append(finding("modality", "условие", "не найдено «%s»" % raw))
                 continue
         if label in ("может", "только") and len(set(cues_b + cues_a)) == 1:
             label = (cues_b or cues_a)[0]
         if nb > na:
-            checks.append({"kind": "modality", "what": "уверенность и охват",
-                           "detail": "«%s» встречается реже (%d → %d): не стало ли утверждение сильнее?" % (label, nb, na)})
+            checks.append(finding("modality", "уверенность и охват", "«%s» встречается реже (%d → %d): не стало ли утверждение сильнее?" % (label, nb, na)))
         elif na > nb == 0:
-            checks.append({"kind": "modality", "what": "уверенность и охват",
-                           "detail": "появилось «%s», которого не было" % label})
+            checks.append(finding("modality", "уверенность и охват", "появилось «%s», которого не было" % label))
     pat = r"(?<![а-яё])(?:%s)(?![а-яё])" % INTENSIFIERS
     nb, na = len(re.findall(pat, prose_before_norm)), len(re.findall(pat, prose_after_norm))
     if na > nb:
-        checks.append({"kind": "modality", "what": "уверенность и охват",
-                       "detail": "слов вроде «самый», «главный», «лучший» стало больше (%d → %d): не усилено ли утверждение?" % (nb, na)})
+        checks.append(finding("modality", "уверенность и охват", "слов вроде «самый», «главный», «лучший» стало больше (%d → %d): не усилено ли утверждение?" % (nb, na)))
     # END_BLOCK_MODALITY_DIFF
 
     # START_BLOCK_MARKUP_DIFF
@@ -890,9 +905,9 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             nb, na = tags_b[tag], tags_a[tag]
             if na < nb:
                 (checks if tag in emphasis else errors).append(
-                    {"kind": "lost", "what": "разметка", "detail": "<%s> %d → %d" % (tag, nb, na)})
+                    finding("lost", "разметка", "<%s> %d → %d" % (tag, nb, na)))
         for tag in sorted(set(tags_a) - set(tags_b)):
-            checks.append({"kind": "added", "what": "разметка", "detail": "появился тег <%s>" % tag})
+            checks.append(finding("added", "разметка", "появился тег <%s>" % tag))
     # END_BLOCK_MARKUP_DIFF
 
     # START_BLOCK_BINDINGS
@@ -908,9 +923,10 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             return False
         sent, rel = facts.sentences[n.sent], n.pos - facts.starts[n.sent]
         left = _norm(sent[max(0, rel - 80):rel])
-        right = _norm(sent[rel + len(n.raw):rel + len(n.raw) + 64])
-        return bool((COMP_DELTA_BEFORE_NA_RX.search(left) and COMP_DELTA_AFTER_RX.match(right))
-                    or COMP_DELTA_BEFORE_REV_RX.search(left))
+        if not COMP_DELTA_BEFORE_NA_RX.search(left):
+            return False
+        end = rel + len(n.raw)
+        return bool(COMP_DELTA_AFTER_RX.match(_norm(sent[end:end + 64])) or COMP_DELTA_BEFORE_REV_RX.search(left))
 
     def after_source(f: Fact) -> bool:
         if f.sent >= len(fb.starts):
@@ -970,7 +986,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if unit:
             units_by_value.setdefault(n.value, set()).add(unit)
     mixed_units = {v for v, units in units_by_value.items() if len(units) > 1}
-    names_b = fb.of("name")
     if mixed_units:
         typed_sents = {n.sent for n in non_delta_b if n.unit and n.value in mixed_units}
         edit_names = {_norm(f.value.lower()) for f in fa.of("name")}
@@ -1274,9 +1289,8 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 unowned_b[n.value][unit] -= 1
                 continue
             swapped_after_pos.add(n.pos)
-            errors.append({"kind": "swap", "what": "привязка",
-                           "detail": "%s в исходнике относится к «%s», в правке стоит рядом с «%s»" % (
-                               n.raw, "/".join(sorted(want)), "/".join(sorted(here)))})
+            errors.append(finding("swap", "привязка", "%s в исходнике относится к «%s», в правке стоит рядом с «%s»" % (
+                               n.raw, "/".join(sorted(want)), "/".join(sorted(here)))))
     errors.extend(_item_swap_errors(fb, fa, before, after, swapped_after_pos))
     if prose_before != prose_after:
         checks.extend(_binding_checks(fb, fa, prose_before, prose_after, people_b, people_a))
