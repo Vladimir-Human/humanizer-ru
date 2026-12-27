@@ -4058,7 +4058,7 @@
                 // FIRST_NAME_FORMS also contains surnames: «Петрова Ивана» is not «Петра Иванова».
                 key.reverse();
             } else if (!FIRST_NAME_FORMS.has(key[0]) || (group.length > 1 && FIRST_NAMES.has(last.raw))
-                    || (group.length === 3 && !search(r`(?:ич|вна|ична)$`, key[1]))) {
+                    || (group.length === 3 && !search(r`(?:ич(?:а|у|ем|е)?|(?:вн|ичн)(?:а|ы|е|у|ой|ою))$`, key[1]))) {
                 key = [];
             }
             people.push({key, raw, parts: group});

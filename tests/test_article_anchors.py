@@ -17,6 +17,13 @@ process.stdout.write(JSON.stringify(pairs.map(([a,b]) => engine.compare(a,b))));
 
 
 def cases():
+    for intro, full, other in (
+        ("Ждём Ивана Петровича Смирнова", "Иван Петрович Смирнов", "Иван Петрович Орлов"),
+        ("Передали письмо Светлане Ивановне Петровой", "Светлана Ивановна Петрова", "Светлана Ивановна Крылова"),
+    ):
+        repeated = f"{intro}. {full.rsplit(' ', 1)[0]} ждёт решения."
+        yield "same-person", repeated, full + " ждёт решения.", "clean"
+        yield "surname-replaced", repeated, other + " ждёт решения.", "имя или название"
     for unit in ("метрах", "километрах", "вёрстах"):
         for value in (8, 25):
             first = f"Мост {unit} в {value} отсюда."

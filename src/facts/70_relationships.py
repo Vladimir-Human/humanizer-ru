@@ -947,7 +947,7 @@ def _person_groups(facts: Facts, text: str) -> List[_PersonGroup]:
         elif len(group) == 2 and key[1] in FIRST_NAME_FORMS and re.fullmatch(r"[а-я]{3,}[ое]в(?:[ау]|ым|ой)?", key[0]):
             key = key[::-1]
         elif (key[0] not in FIRST_NAME_FORMS or (len(group) > 1 and last.raw in FIRST_NAMES)
-              or (len(group) == 3 and not re.search(r"(?:ич|вна|ична)$", key[1]))):
+              or (len(group) == 3 and not re.search(r"(?:ич(?:а|у|ем|е)?|(?:вн|ичн)(?:а|ы|е|у|ой|ою))$", key[1]))):
             key = ()
         people.append(_PersonGroup(key, raw, group))
     return people
