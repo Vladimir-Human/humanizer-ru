@@ -86,9 +86,18 @@ vacancies, theses and papers, or the [full bakery example](docs/editor.md#пос
 
 ## Install
 
-**For rewriting in an agent**, use `npx skills add Vladimir-Human/humanizer-ru` as above or choose
-one of the options below. **For local file checks**, use the [separate CLI](#scripts). It does not
-install the skill or rewrite prose.
+To edit drafts in a chat, run `npx skills add Vladimir-Human/humanizer-ru`. To update installed skills, run `npx skills update`.
+
+To check text without rewriting it, choose a tool:
+
+| Where you work | What to install |
+|---|---|
+| Chrome, Edge or Firefox | [Browser extension](extension/README.md) to check selected text |
+| Terminal | [Command-line tools](#scripts) to check files |
+| Editor with MCP support | [Local server](mcp/README.md) to check style, clean pasted text and compare drafts |
+| Documentation project | [GitHub Action or pre-commit hooks](docs/ci-usage.md) |
+
+These tools are optional. [Download version 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.0). The website updates independently of the extensions.
 
 ### Version 3
 
@@ -98,11 +107,8 @@ and tagged `v3.36.4`.
 
 ### Claude.ai and manual installation
 
-Upload `humanizer-ru-skill.zip` from the [latest release](https://github.com/Vladimir-Human/humanizer-ru/releases/latest)
+Upload [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
 under Settings → Capabilities → Skills. Do not unpack it or upload the source-code ZIP.
-The [skill ZIP](scripts/build_zip.py) contains the instructions, references, scripts and `rules.json`
-from `skills/humanizer-ru/`. A repository clone also includes material for reproducing historical
-comparisons. Neither the ZIP nor local checks need those files.
 
 To install manually, copy `skills/humanizer-ru` into `~/.claude/skills/` for Claude Code or
 `~/.agents/skills/` for Codex. You should end up with `humanizer-ru/SKILL.md` inside the skills folder.
@@ -157,16 +163,14 @@ access runs the skill scripts itself. For manual checks, choose one of the two r
 
 ### CLI from a local wheel
 
-If you have the `humanizer-ru-tools` **4.6.0** wheel, activate your Python environment and run this
-from the folder containing the file. This uses the local `.whl` without querying PyPI. After installation, `humanizer-ru-tools --version` should print `4.6.0`. The self-test checks the local installation, not [release acceptance](docs/releasing.md).
+Download [humanizer-ru-tools 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl), activate your Python environment and run the following commands in the download folder. The installer uses the local file without contacting PyPI.
 
 ```sh
 python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.0-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-The self-test needs neither a network connection nor a repository. If it exits with `0`, run
-these commands in the folder containing your drafts:
+`humanizer-ru-tools --version` should print `4.6.0`. Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
 
 ```sh
 humanizer-ru-tools lint text.txt --max-score 5.0

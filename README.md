@@ -66,8 +66,19 @@ npx skills add Vladimir-Human/humanizer-ru
 
 ## Установка
 
-Для правки в агенте установите навык через `npx skills add Vladimir-Human/humanizer-ru`
-или выберите вариант ниже. [Команды проверки файлов](#скрипты) не устанавливают навык и не переписывают прозу.
+Для правки в чате установите навык командой `npx skills add Vladimir-Human/humanizer-ru`.
+Чтобы обновить установленные навыки, выполните `npx skills update`.
+
+Для проверки текста без переписывания выберите инструмент:
+
+| Где работаете | Что установить |
+|---|---|
+| В Chrome, Edge или Firefox | [Расширение](extension/README.md) для проверки выделенного фрагмента |
+| В терминале | [Команду для работы с файлами](#скрипты) |
+| В редакторе с поддержкой MCP | [Локальный сервер](mcp/README.md) для проверки стиля, очистки и сверки |
+| В проекте с документацией | [GitHub Action или хуки pre-commit](docs/ci-usage.md) |
+
+[Скачать инструменты версии 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.0). В состав навыка они не входят. Сайт обновляется отдельно.
 
 ### Версия 3
 
@@ -77,10 +88,8 @@ npx skills add Vladimir-Human/humanizer-ru
 
 ### Claude.ai и ручная установка
 
-В Claude.ai загрузите `humanizer-ru-skill.zip` из [последнего релиза](https://github.com/Vladimir-Human/humanizer-ru/releases/latest)
+В Claude.ai загрузите [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
 целиком в Settings → Capabilities → Skills. Не распаковывайте его и не подменяйте архивом исходного кода.
-[В ZIP](scripts/build_zip.py) входят инструкция, справочники, скрипты и `rules.json` из `skills/humanizer-ru/`.
-В клоне есть ещё и материалы прежних сравнений. Для работы навыка и локальных проверок они не нужны.
 
 Вручную скопируйте папку `skills/humanizer-ru` в `~/.claude/skills/` для Claude Code или
 `~/.agents/skills/` для Codex. Проверьте, что внутри есть `humanizer-ru/SKILL.md`.
@@ -136,16 +145,15 @@ gemini extensions install https://github.com/Vladimir-Human/humanizer-ru
 
 ### Команда из локального wheel
 
-Если у вас есть `humanizer-ru-tools` версии 4.6.0 в формате `.whl`, активируйте окружение
-Python и выполните команды в папке с файлом. Установка не обращается к PyPI. После неё `humanizer-ru-tools --version` должен вывести `4.6.0`. Самопроверка проверяет локальную установку, а не [готовность кандидата к выпуску](docs/releasing.md).
+Скачайте [humanizer-ru-tools 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl), активируйте окружение Python и выполните команды в папке с файлом. Установка не обращается к PyPI.
 
 ```sh
 python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.0-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-`--self-test` проверяет установку без сети и репозитория. Если код выхода `0`, перейдите
-в папку с вашими текстами:
+Команда `humanizer-ru-tools --version` должна вывести `4.6.0`. После успешной самопроверки
+перейдите в папку с текстами и подставьте имена своих файлов:
 
 ```sh
 humanizer-ru-tools lint текст.txt --max-score 5.0

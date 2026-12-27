@@ -7,6 +7,17 @@ Python SDK MCP v1. Он не слушает сетевой порт, не выз
 в отдельном Python-процессе; текст поступает на stdin, а не в аргументы
 команды. Проверка фактов и очистка вызывают функции установленного пакета.
 
+## Установка из готовых пакетов
+
+Нужен Python 3.10 или новее. Скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools_mcp-4.6.0-py3-none-any.whl). Активируйте виртуальное окружение и выполните в этой папке:
+
+```sh
+python -m pip install ./humanizer_ru_tools-4.6.0-py3-none-any.whl ./humanizer_ru_tools_mcp-4.6.0-py3-none-any.whl
+humanizer-ru-tools-mcp --version
+```
+
+Для загрузки зависимостей может понадобиться интернет. Если команда вывела `4.6.0`, [подключите клиент](#подключение-клиента).
+
 ## Установка без сети
 
 Нужны Python 3.10+ и каталог `wheelhouse` с обоими wheel версии 4.6.0 и
