@@ -1,4 +1,15 @@
 """Read-only batch checker, shared by the action, console script and hooks."""
+# START_MODULE_CONTRACT
+# PURPOSE: Report style and paste findings without rewriting the checked files.
+# SCOPE: Working tree or Git index; blocking reasons precede tips in summaries.
+# DEPENDS: Python stdlib, Git for staged input, bundled lint and cleanup engines.
+# LINKS: M-RC-ACTION; M-RC-PRECOMMIT; R-RC-DISTRIBUTION.summary.
+# END_MODULE_CONTRACT
+# START_MODULE_MAP
+# expand / staged_rows: select working files or indexed versions.
+# inspect / render: record findings, emit annotations and a bounded summary.
+# options / main: CLI and Action inputs, exit status 0/1/2.
+# END_MODULE_MAP
 import argparse
 import fnmatch
 import importlib
@@ -207,13 +218,14 @@ def inspect(item, text, engines, limit):
 
 
 def render(items, report, summary_file):
-    summary = ["| Файл | Балл | Уровень | Первые три замечания |",
+    summary = ["| Файл | Балл | Уровень | Замечания (сначала ошибки) |",
                "| --- | ---: | --- | --- |"]
     if not items:
         summary.append("| Нет подходящих файлов | | | |")
     for item in items:
-        findings = []
+        errors, tips = [], []
         for kind, line, text in item["messages"]:
+            findings = errors if kind == "error" else tips
             if len(findings) < 3:
                 findings.append(cell("стр. %d: %s" % (line, text)))
             if report in ("annotations", "both"):
@@ -221,7 +233,7 @@ def render(items, report, summary_file):
                                                     max(1, line), gh(text)))
         summary.append("| %s | %s | %s | %s |" %
                        (cell(item["path"]), cell(item["score"]), cell(item["level"]),
-                        "<br>".join(findings)))
+                        "<br>".join((errors + tips)[:3])))
     if report in ("summary", "both"):
         output = "\n".join(summary) + "\n"
         if summary_file:

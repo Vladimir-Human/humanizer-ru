@@ -26,7 +26,7 @@ from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "4.6.1"
+VERSION = "4.6.2"
 TAG = "v" + VERSION
 SKILL = "humanizer-ru-skill.zip"
 DIRECTORY = "humanizer-ru-directory.zip"
@@ -265,7 +265,7 @@ def installed(p, manifest_sha=None, source_commit=None):
                        cwd=t,check=True)
         subprocess.run([str(python),"-I","-c",
                         "from importlib.metadata import version; import sys; "
-                        "sys.exit(any(version(n) != '4.6.1' for n in ('humanizer-ru-tools','humanizer-ru-tools-mcp')))"],
+                        "sys.exit(any(version(n) != '4.6.2' for n in ('humanizer-ru-tools','humanizer-ru-tools-mcp')))"],
                        cwd=t,check=True)
 
 def check_run(run, jobs, repo, identity):
@@ -433,7 +433,7 @@ def admit(p, phase):
     if e.get("ARCHIVE_ROUTE") == "external-v2":
         need(proof[1] == meta["digest"], "Подменён архив между проверкой и загрузкой")
     wr = meta["workflow_run"]
-    need(meta["id"] == int(aid) and meta["name"] == f"humanizer-461-{run}-1-{identity['commit']}"
+    need(meta["id"] == int(aid) and meta["name"] == f"humanizer-462-{run}-1-{identity['commit']}"
          and meta["expired"] is False and wr["id"] == int(run) and wr["head_sha"] == identity["commit"]
          and wr["head_branch"] == "main" and 0 < meta["size_in_bytes"] <= LIMIT,
          "Чужой или просроченный артефакт")

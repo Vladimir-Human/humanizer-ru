@@ -24,6 +24,29 @@ spec.loader.exec_module(cf)
 
 
 def directions():
+    # R-FACTS.same-price-service: count prices within a currency, not all occurrences of a number.
+    weight = "Вес посылки — 25 кг."
+    delivery = "Доставка стоит 25 евро."
+    parcel = weight + " " + delivery
+    packed = parcel + " Упаковка стоит 25 €."
+    for before, after, changes in [
+        (parcel, packed, ["25 €"]),
+        (delivery, packed, ["25 кг", "25 €"]),
+        ("Сбор 32 €. Доступ стоит 32 рубля.",
+         "Парковка — 32 ₽. Сбор 32 €. Доступ стоит 32 рубля.", ["32 ₽"]),
+        ("Масса 15 килограммов. Хранение: 15 рублей.",
+         "Уборка стоит 15 ₽. Хранение — 15 ₽. Масса 15 кг.", ["15 ₽"]),
+    ]:
+        yield before, after, [("added", value) for value in changes], False
+        yield after, before, [("lost", value) for value in changes], False
+
+    for prefix in (weight, "Счёт № 25.", "Сбор 25 $."):
+        base = prefix + " " + delivery
+        rub = base + " Упаковка стоит 25 ₽."
+        eur = base + " Упаковка стоит 25 €."
+        yield rub, eur, [("unit", "25 ₽ → 25 €")], False
+        yield eur, rub, [("unit", "25 € → 25 ₽")], False
+
     # The edited anchor may move or change its surface; no heading or price-cue word is required.
     for older, newer, amount in [
         ("Масса 240 кг.", "Масса 240 кг.", "240 рублей"),
@@ -45,6 +68,8 @@ def directions():
             yield older, dst, [("added", amount)], False
             yield dst, older, [("lost", amount)], False
     for a, b in [
+        (parcel, "Пересылка стоит 25 €. Вес посылки — 25 килограммов."),
+        (delivery + " Упаковка стоит 25.", delivery + " Упаковка стоит 25 €."),
         ("Масса 37 кг. Сбор 37 рублей.", "Сбор 37 ₽. Масса 37 килограммов."),
         ("Масса 12,50 кг. Цена 12,50 рубля.", "Масса 12.5 кг. Цена 12.5 ₽."),
         ("Масса 9000 кг. Сбор 9000 рублей.", "Сбор 9 тыс. рублей. Масса 9000 кг."),
@@ -54,6 +79,12 @@ def directions():
         for b0, a0 in [(a, b), (b, a)]:
             yield b0, a0, [], True
     for old, new, expected in [
+        (delivery + " Упаковка стоит 25 ₽.", delivery + " Упаковка стоит 25 €.",
+         [("unit", "25 ₽ → 25 €")]),
+        (delivery + " Упаковка стоит 25 €.", "Фасовка стоит 25 ₽. " + delivery,
+         [("unit", "25 € → 25 ₽")]),
+        ("Доставка стоит 25 €. Упаковка стоит 25 ₽.", delivery + " Упаковка стоит 25 €.",
+         [("unit", "25 ₽ → 25 €")]),
         ("Груз 49 кг.", "Груз 49 кг. Тариф 49 €. Задержка 49 секунд.",
          [("added", "49 €"), ("added", "49 секунд")]),
         ("Груз 49 кг. Тариф 49 €. Задержка 49 секунд.", "Груз 49 кг.",
@@ -90,6 +121,9 @@ class TypedPriceTest(unittest.TestCase):
             (access, access + " Парковка стоит 21 рубль?", None),
             (access, access + " Парковка стоит 21 рубль в час.", None),
             ("Доступ и парковка стоят по 21 рублю.", both, None),
+            ("Вес 21 кг. " + access, "Вес 21 кг. " + access + " Парковка стоит 21 ₽?", None),
+            ("Вес 21 кг. " + access, "Вес 21 кг. " + access + " Вход стоит 21 ₽.", None),
+            ("Вес 21 кг. Доступ и парковка стоят по 21 рублю.", "Вес 21 кг. " + both, None),
         ]:
             rows.append((before, after, "added", amount))
             rows.append((after, before, "lost", amount))
@@ -130,6 +164,7 @@ class TypedPriceTest(unittest.TestCase):
             ("Цена 5 рублей. Встреча в 5 часов.", "Цена 5 рублей. Встреча в 5:00.", "время"),
             ("Цена 5 рублей. Встреча через 5 часов.", "Цена 5 рублей. Встреча в 5 часов.", "время"),
             ("Цена 17 рублей. Комиссия 17 ¥.", "Цена 17 рублей. Комиссия 17 JPY.", "валюта"),
+            ("Вес 17 кг. Доставка стоит 17 ¥.", "Вес 17 кг. Доставка стоит 17 JPY.", "валюта"),
         ]:
             for left, right in ((b, a), (a, b)):
                 with self.subTest(left=left, right=right):

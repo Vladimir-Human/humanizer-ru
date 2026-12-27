@@ -23,8 +23,8 @@ BUNDLE_ENV = "HUMANIZER_ACCEPTED_BUNDLE"
 PIN_ENV = "HUMANIZER_ACCEPTED_MANIFEST_SHA"
 STRICT_ENV = "HUMANIZER_REQUIRE_CONSUMERS"
 MAX_ARCHIVE = 128 * 1024 * 1024
-CORE = "humanizer_ru_tools-4.6.1-py3-none-any.whl"
-MCP = "humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl"
+CORE = "humanizer_ru_tools-4.6.2-py3-none-any.whl"
+MCP = "humanizer_ru_tools_mcp-4.6.2-py3-none-any.whl"
 CHROME = "humanizer-ru-extension-chrome.zip"
 FIREFOX = "humanizer-ru-extension-firefox.zip"
 CASES = (
@@ -299,7 +299,7 @@ class Consumer(unittest.TestCase):
         for browser, members in (("chrome", chrome), ("firefox", firefox)):
             with self.subTest(browser=browser):
                 m = json.loads(members["manifest.json"])
-                self.assertEqual(m["version"], "4.6.1")
+                self.assertEqual(m["version"], "4.6.2")
                 self.assertFalse(m.get("host_permissions"))
                 self.assertFalse(m.get("optional_host_permissions"))
                 self.assertEqual(set(m["permissions"]),
@@ -343,9 +343,9 @@ class Consumer(unittest.TestCase):
             (MCP, "humanizer_ru_tools_mcp", {"humanizer-ru-tools-mcp": "humanizer_ru_mcp.server:main"})):
             with self.subTest(wheel=name):
                 members = wheels[name]
-                info = dist + "-4.6.1.dist-info/"
+                info = dist + "-4.6.2.dist-info/"
                 m = BytesParser().parsebytes(members[info + "METADATA"])
-                self.assertEqual(m["Version"], "4.6.1")
+                self.assertEqual(m["Version"], "4.6.2")
                 req = m.get_all("Requires-Dist", [])
                 if name == CORE:
                     self.assertEqual(req, [])
@@ -353,7 +353,7 @@ class Consumer(unittest.TestCase):
                               "scripts/check_facts.py", "scripts/clean_paste.py", "scripts/lint_style.py"):
                         self.assertTrue(members["humanizer_ru_tools/" + f])
                 else:
-                    self.assertIn("humanizer-ru-tools==4.6.1", req)
+                    self.assertIn("humanizer-ru-tools==4.6.2", req)
                     sdk = [r for r in req if r.startswith("mcp")]
                     self.assertEqual(len(sdk), 1)
                     self.assertEqual(set(sdk[0][3:].split(",")), {"<2", ">=1.12"})
@@ -399,7 +399,7 @@ for name, files in expected.items():
         dist = md.distribution(name)
     except md.PackageNotFoundError:
         skip("Missing preinstalled " + name + "; installed consumer not exercised")
-    if dist.version != "4.6.1":
+    if dist.version != "4.6.2":
         skip("Installed " + name + " is not the rehearsal version")
     pkg = next(iter(files)).partition("/")[0]
     spec = iu.find_spec(pkg)
@@ -417,7 +417,7 @@ cmd = [sys.executable,"-I","-B","-X","utf8","-m","humanizer_ru_tools"]
 def call(args, data=b""):
     return subprocess.run(cmd + args, input=data, capture_output=True, timeout=10)
 version = call(["version"])
-if version.returncode != 0 or version.stdout.decode().strip() != "4.6.1":
+if version.returncode != 0 or version.stdout.decode().strip() != "4.6.2":
     raise AssertionError((version.returncode, version.stdout, version.stderr))
 p = call(["clean", "-", "--json"], "ш\u200bаг\r\n".encode())
 if p.returncode != 1:
@@ -454,7 +454,7 @@ async def run():
     try:
         init = await req(1,"initialize",dict(protocolVersion="2025-06-18",capabilities={},
                                                 clientInfo=dict(name="synthetic-consumer",version="1")))
-        if init["result"]["serverInfo"]["version"] != "4.6.1":
+        if init["result"]["serverInfo"]["version"] != "4.6.2":
             raise AssertionError("wrong server version")
         await send(dict(method="notifications/initialized"))
         malformed = await req(2,"tools/call",dict(name="clean_paste", arguments={"path":"literal.txt"}))

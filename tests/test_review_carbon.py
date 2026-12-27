@@ -257,7 +257,7 @@ class CarbonReviewRegressions(unittest.TestCase):
                     return json.dumps({"total_count": 1, "jobs": [pjob]}).encode("utf-8")
                 if route.endswith("/actions/artifacts/77"):
                     return json.dumps({
-                        "id": 77, "name": f"humanizer-461-35-1-{commit_a}", "expired": False,
+                        "id": 77, "name": f"humanizer-462-35-1-{commit_a}", "expired": False,
                         "size_in_bytes": len(cbytes), "digest": cdigest,
                         "workflow_run": {"id": 35, "head_sha": commit_a, "head_branch": "main"},
                     }).encode("utf-8")

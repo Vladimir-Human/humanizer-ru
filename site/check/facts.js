@@ -28,7 +28,7 @@
  * _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
  * _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
  * _service_regions / _service_spans: removed wrappers, tail notes and offer spans shared by both modality passes.
- * compare: (before, after) -> {errors, checks, service, counts}, including service prices and name-number bindings.
+ * compare: (before, after) -> {errors, checks, service, counts}, including service prices by currency and name-number bindings.
  * render: result -> the Python checker's human-readable Russian report.
  * receipt / receipt_hint: source counts, losses and manual review in Russian.
  * END_MODULE_MAP
@@ -4448,6 +4448,39 @@
         return keys;
     }
 
+    function extraFees(fs, items, other, kept, currencies) {
+        // A shrinking unit could mean a substitution, not another charge.
+        const delta = new Counter(items.map(f => f.unit)), extra = new Map();
+        for (const f of kept) delta.set(f.unit, delta.get(f.unit) - 1);
+        if ([...delta.values()].some(n => n < 0)) return extra;
+        for (const unit of currencies) {
+            if (!delta.get(unit)) continue;
+            const prices = items.filter(f => f.unit === unit);
+            const keys = feeKeys(fs, prices), own = new Set(keys);
+            const keep = new Set(feeKeys(other, kept.filter(f => f.unit === unit)));
+            if (keep.size && keep.size < own.size && subset(keep, own)) {
+                prices.forEach((f, i) => {
+                    if (!keep.has(keys[i])) extra.set(f.pos, keys[i] + unit + ":" + f.value);
+                });
+            }
+        }
+        return extra;
+    }
+
+    function changedFee(fb, b, fa, a, change) {
+        // Quote the changed service, not the first use of its currency.
+        const units = new Set(change.map(f => f.unit));
+        b = b.filter(f => units.has(f.unit));
+        a = a.filter(f => units.has(f.unit));
+        const old = new Map(feeKeys(fb, b).map((k, i) => [k, b[i]]));
+        const fresh = new Map(feeKeys(fa, a).map((k, i) => [k, a[i]]));
+        if (old.size === b.length && b.length === a.length && [...old.keys()].every(k => fresh.has(k))) {
+            const pairs = [...old].map(([k, f]) => [f, fresh.get(k)]).filter(([x, y]) => x.unit !== y.unit);
+            if (pairs.length === 1) return pairs[0];
+        }
+        return change;
+    }
+
     function stageLabel(fs, f) {
         return f.unit === "номер" && [undefined, "этап", "шаг"].includes(fs.rank_heads.get(f.pos));
     }
@@ -4971,16 +5004,17 @@
                 _align_hours(bb, ba);
                 _align_hours(ba, bb);
                 for (const key of Array.from(typed).sort()) {
-                    const b = bb.get(key) || [], a = ba.get(key) || [];
+                    let b = bb.get(key) || [], a = ba.get(key) || [];
                     const ub = new Set(b.map(f => f.unit)), ua = new Set(a.map(f => f.unit));
-                    if (b.length !== a.length && ub.size === 1 && ua.size === 1 && ua.has(b[0].unit) && money.includes(b[0].unit)) {
-                        const [d, group, keys, other] = b.length > a.length
-                            ? [bb, b, feeKeys(fb, b), feeKeys(fa, a)]
-                            : [ba, a, feeKeys(fa, a), feeKeys(fb, b)];
-                        const own = new Set(keys), keep = new Set(other);
-                        if (keep.size && own.size > keep.size && [...keep].every(k => own.has(k))) {
+                    const currencies = money.filter(u => ub.has(u) && ua.has(u));
+                    if (b.length !== a.length && currencies.length) {
+                        const [d, group, fs, kept, other] = b.length > a.length ? [bb, b, fb, a, fa] : [ba, a, fa, b, fb];
+                        const extra = extraFees(fs, group, other, kept, currencies);
+                        if (extra.size) {
                             d.set(key, []);
-                            group.forEach((f, i) => append_to(d, keep.has(keys[i]) ? key : keys[i] + ":" + key, f));
+                            for (const f of group) append_to(d, extra.get(f.pos) ?? key, f);
+                            b = bb.get(key);
+                            a = ba.get(key);
                         }
                     }
                     if ((ub.size === ua.size && [...ub].every(u => ua.has(u))) || ![...ub].some(u => ua.has(u)) ||
@@ -5044,16 +5078,15 @@
                     const units_b = Array.from(new Set(items.filter(f => f.unit).map(unit_of)));
                     const units_a = Array.from(new Set(ba.get(value).filter(f => f.unit).map(unit_of)));
                     const other = ba.get(value);
-                    const repeated_money = items.length > 1 && items.length === other.length
-                        && items.every(f => money.includes(f.unit)) && other.every(f => money.includes(f.unit));
+                    const currencies = items.length === other.length && items.length > 1 ? money : ["¥", "JPY", "CNY"];
                     let changed = null;
-                    if (repeated_money || ["время", "¥", "JPY", "CNY"].some(u => units_b.includes(u) || units_a.includes(u))) {
-                        changed = _one_change(items, ba.get(value), f => f.unit);
+                    if (["время", ...currencies].some(u => units_b.includes(u) || units_a.includes(u))) {
+                        changed = _one_change(items, other, f => f.unit);
                     }
                     if (changed && changed.every(f => ["время", "ч"].includes(unit_of(f)))) {
                         checks.push(..._time_change(before, after, ...changed, items.length === other.length && items.length === 1));
-                    } else if (changed && (repeated_money || changed.every(f => ["¥", "JPY", "CNY"].includes(f.unit)))) {
-                        const [b, a] = changed;
+                    } else if (changed && changed.every(f => currencies.includes(f.unit))) {
+                        const [b, a] = changedFee(fb, items, fa, other, changed);
                         if ([b.unit, a.unit].includes("¥") && _units_match(b.unit, a.unit)) {
                             checks.push({kind: "unit", what: "валюта", detail: `«${b.raw}» → «${a.raw}»: по знаку ¥ неясно, иены это или юани`});
                         } else {

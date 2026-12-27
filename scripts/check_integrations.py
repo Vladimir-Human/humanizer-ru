@@ -533,8 +533,9 @@ def verify(bundle, native_menu_python=None, manifest_sha=None, source_commit=Non
         suite(python, work, env, "mcp/tests", "test_server.py", 11,
               ".test_exact_version_and_stdio_only", ".test_wire_stdout_has_only_protocol",
               ".test_schema_errors_are_protocol_errors_and_session_recovers")
-        suite(python, work, env, "tests", "test_action.py", 8,
+        suite(python, work, env, "tests", "test_action.py", 9,
               ".test_action_metadata_single_fixed_command", ".test_action_consumer_added_deleted_empty_and_cli_parity",
+              ".test_summary_shows_blocking_paste_after_many_style_warnings",
               ".test_real_installed_hooks_separate_from_action", ".test_action_bad_utf8_in_both_orders_and_precedence")
         suite(python, work, env, "tests", "test_extension.py", 8,
               ".ExtensionTests.test_packages_match_accepted_inputs",

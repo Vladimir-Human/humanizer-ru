@@ -17,7 +17,7 @@ Russian academic and enterprise systems such as «Антиплагиат.ВУЗ�
 3. **«Сгенерированный текст» (generated text).** A probabilistic flag on passages. The
    [skill reference](../skills/humanizer-ru/references/detectors.md#механизмы-в-антиплагиате-и-других-проверках)
    describes checks on DOCX and text-based PDF documents of at least two pages, without scan OCR.
-   Since 25 September 2026, reports have listed the [detector model version](https://antiplagiat.ru/blog/kakaja-model-ii-detektora-proverjala-tekst-teper-eto-vidno-v-otchete/).
+   If the same text received different scores, compare the detector model versions in the two reports.
 4. **«Подозрительный документ» (suspicious document).** A technical flag. Look for paste artifacts,
    encoding problems, hidden text and letters from other alphabets. Check the exported file itself.
 

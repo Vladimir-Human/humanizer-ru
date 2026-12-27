@@ -3673,7 +3673,7 @@ def _hedge_detail(hedge: str, old: List[Fact], new: List[Fact]) -> str:
 
 
 # START_CONTRACT: compare
-# PURPOSE: Compare facts, typed amounts, service prices, speech and editorial notes.
+# PURPOSE: Compare facts, typed amounts, service prices by currency, speech and editorial notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
@@ -3682,8 +3682,7 @@ def compare(before: str, after: str) -> Dict:
     return _compare_calendar_scoped(before, after)
 
 
-# R-FACTS.same-price-service: a repeated price alone proves nothing. Only
-# separate named services when every original service is still priced.
+# R-FACTS.same-price-service: require named services, not just repeated prices.
 _FEE_KIND = {word: group[0] for group in (
     ("доступ", "вход", "пропуск", "билет", "посещение"),
     ("парковка", "стоянка", "паркинг", "автостоянка"),
@@ -3707,6 +3706,38 @@ def _fee_keys(fs, items):
             return []
         keys.append(_FEE_KIND[m[1]])
     return keys
+
+
+def _extra_fees(fs, items, other, kept, currencies):
+    # A missing unit may indicate a substitution.
+    delta = Counter(f.unit for f in items)
+    delta.subtract(f.unit for f in kept)
+    extra = {}
+    if min(delta.values()) < 0:
+        return extra
+    for unit in currencies:
+        if not delta[unit]:
+            continue
+        prices = [f for f in items if f.unit == unit]
+        keys = _fee_keys(fs, prices)
+        keep = set(_fee_keys(other, (f for f in kept if f.unit == unit)))
+        if keep and keep < set(keys):
+            extra.update((f.pos, key + unit + ":" + f.value)
+                         for f, key in zip(prices, keys) if key not in keep)
+    return extra
+
+
+def _changed_fee(fb, b, fa, a, change):
+    # Quote the changed service, not the first use of its currency.
+    units = {f.unit for f in change}
+    b, a = ([f for f in group if f.unit in units] for group in (b, a))
+    old = dict(zip(_fee_keys(fb, b), b))
+    new = dict(zip(_fee_keys(fa, a), a))
+    if len(old) == len(b) == len(a) and old.keys() == new.keys():
+        pairs = [(f, new[k]) for k, f in old.items() if f.unit != new[k].unit]
+        if len(pairs) == 1:
+            return pairs[0]
+    return change
 
 
 def _stage_label(fs, f):
@@ -4149,15 +4180,15 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 b, a = bb.get(k, ()), ba.get(k, ())
                 ub, ua = {f.unit for f in b}, {f.unit for f in a}
                 roles = ub | ua
-                if len(b) != len(a) and ub == ua and len(roles) == 1 and roles <= money:
-                    if len(b) > len(a):
-                        d, group, keys, keep = bb, b, _fee_keys(fb, b), set(_fee_keys(fa, a))
-                    else:
-                        d, group, keys, keep = ba, a, _fee_keys(fa, a), set(_fee_keys(fb, b))
-                    if keep and keep < set(keys):
+                currencies = ub & ua & money
+                if len(b) != len(a) and currencies:
+                    d, group, fs, kept, other = (bb, b, fb, a, fa) if len(b) > len(a) else (ba, a, fa, b, fb)
+                    extra = _extra_fees(fs, group, other, kept, currencies)
+                    if extra:
                         d[k] = []
-                        for f, key in zip(group, keys):
-                            d.setdefault(k if key in keep else key + ":" + k, []).append(f)
+                        for f in group:
+                            d.setdefault(extra.get(f.pos, k), []).append(f)
+                        b, a = bb[k], ba[k]
                 if ub == ua or not ub & ua or ("" in roles and bare(fb,b)!=bare(fa,a)):
                     continue
                 if k not in counted and len(b)==len(a) and roles <= money:
@@ -4203,15 +4234,14 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 continue
             if kind == "number":
                 units_b, units_a = units(items), units(ba[value])
-                repeated_money = (len(items) == len(ba[value]) > 1 and all(f.unit in money for f in items)
-                                  and all(f.unit in money for f in ba[value]))
+                currencies = money if len(items) == len(ba[value]) > 1 else {"¥", "JPY", "CNY"}
                 changed = None
-                if repeated_money or (units_b | units_a) & {"время", "¥", "JPY", "CNY"}:
+                if (units_b | units_a) & (currencies | {"время"}):
                     changed = _one_change(items, ba[value], lambda f: f.unit)
                 if changed and all(unit_of(f) in ("время", "ч") for f in changed):
                     checks.extend(_time_change(before, after, *changed, len(items)==len(ba[value])==1))
-                elif changed and (repeated_money or all(f.unit in ("¥", "JPY", "CNY") for f in changed)):
-                    b, a = changed
+                elif changed and all(f.unit in currencies for f in changed):
+                    b, a = _changed_fee(fb, items, fa, ba[value], changed)
                     if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
                         checks.append(finding("unit", "валюта", "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)))
                     else:

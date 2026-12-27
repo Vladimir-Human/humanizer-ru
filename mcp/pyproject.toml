@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "humanizer-ru-tools-mcp"
-version = "4.6.1"
+version = "4.6.2"
 description = "Local stdio adapter for the Humanizer RU tools"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "humanizer-ru-tools==4.6.1",
+    "humanizer-ru-tools==4.6.2",
     "mcp>=1.12,<2",
 ]
 

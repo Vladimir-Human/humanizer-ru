@@ -60,7 +60,7 @@ python scripts/build_extension.py --out dist/extension
 python -m unittest discover -s tests -p test_extension.py -v
 ```
 
-В dist/extension находится распакованное расширение Chromium. Рядом лежат humanizer-ru-extension-chrome.zip и humanizer-ru-extension-firefox.zip. Исходники движков и JSON копируются как байты из site/check. Если там есть facts_data.json, он также входит в оба архива. Версия берётся из metadata.version в skills/humanizer-ru/SKILL.md. Не правьте её в шаблоне манифеста. Перед выпуском 4.6.1 сверьте версию и SHA-256 обоих **готовых** архивов с принятым деревом. Не выдавайте сборку с версией 4.5.0 за 4.6.1.
+В dist/extension находится распакованное расширение Chromium. Рядом лежат humanizer-ru-extension-chrome.zip и humanizer-ru-extension-firefox.zip. Исходники движков и JSON копируются как байты из site/check. Если там есть facts_data.json, он также входит в оба архива. Версия берётся из metadata.version в skills/humanizer-ru/SKILL.md. Не правьте её в шаблоне манифеста. Перед выпуском сверьте версию и SHA-256 обоих **готовых** архивов с принятым деревом. Имена ZIP не содержат номера версии.
 
 ## Приёмка неизменного ZIP
 
