@@ -28,7 +28,7 @@
  * _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
  * _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
  * _service_regions / _service_spans: removed wrappers, tail notes and offer spans shared by both modality passes.
- * compare: (before, after) -> {errors, checks, service, counts}, including name-number bindings.
+ * compare: (before, after) -> {errors, checks, service, counts}, including service prices and name-number bindings.
  * render: result -> the Python checker's human-readable Russian report.
  * receipt / receipt_hint: source counts, losses and manual review in Russian.
  * END_MODULE_MAP
@@ -4423,6 +4423,31 @@
         return report;
     }
 
+    // R-FACTS.same-price-service: require positive evidence for distinct
+    // services, not just another mention or a different spelling of a price.
+    const FEE_KIND = new Map();
+    for (const group of [
+        ["доступ", "вход", "пропуск", "билет", "посещение"],
+        ["парковка", "стоянка", "паркинг", "автостоянка"],
+        ["доставка", "пересылка", "отправка", "перевозка"],
+        ["упаковка", "фасовка"], ["прокат", "аренда"],
+        ["хранение", "сохранность"], ["установка", "монтаж"],
+        ["ремонт", "починка"], ["страховка", "страхование"],
+        ["завтрак"], ["обед"], ["ужин"], ["уборка", "клининг"],
+    ]) for (const word of group) FEE_KIND.set(word, group[0]);
+
+    function feeKeys(fs, items) {
+        const keys = [];
+        for (const f of items) {
+            const row = fs.sentences[f.sent], j = f.pos - fs.starts[f.sent];
+            if (!["", ".", "!"].includes(strip(slice(row, j + len(f.raw))))) return [];
+            const m = fullmatch(r`\s*([а-яё]+)(?:\s+(?:стоит|обойд[её]тся\s+в)\s+|\s*[—–:-]\s*)`, lower(slice(row, 0, j)));
+            if (!m || !FEE_KIND.has(m.group(1))) return [];
+            keys.push(FEE_KIND.get(m.group(1)));
+        }
+        return keys;
+    }
+
     function stageLabel(fs, f) {
         return f.unit === "номер" && [undefined, "этап", "шаг"].includes(fs.rank_heads.get(f.pos));
     }
@@ -4948,6 +4973,16 @@
                 for (const key of Array.from(typed).sort()) {
                     const b = bb.get(key) || [], a = ba.get(key) || [];
                     const ub = new Set(b.map(f => f.unit)), ua = new Set(a.map(f => f.unit));
+                    if (b.length !== a.length && ub.size === 1 && ua.size === 1 && ua.has(b[0].unit) && money.includes(b[0].unit)) {
+                        const [d, group, keys, other] = b.length > a.length
+                            ? [bb, b, feeKeys(fb, b), feeKeys(fa, a)]
+                            : [ba, a, feeKeys(fa, a), feeKeys(fb, b)];
+                        const own = new Set(keys), keep = new Set(other);
+                        if (keep.size && own.size > keep.size && [...keep].every(k => own.has(k))) {
+                            d.set(key, []);
+                            group.forEach((f, i) => append_to(d, keep.has(keys[i]) ? key : keys[i] + ":" + key, f));
+                        }
+                    }
                     if ((ub.size === ua.size && [...ub].every(u => ua.has(u))) || ![...ub].some(u => ua.has(u)) ||
                         ((ub.has("") || ua.has("")) && bare(fb, b) !== bare(fa, a))) continue;
                     // Leave a currency-to-currency substitution to the existing directional unit check.

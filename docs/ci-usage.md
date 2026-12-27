@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: Vladimir-Human/humanizer-ru@v4.6.0
+      - uses: Vladimir-Human/humanizer-ru@v4.6.1
         with:
           paths: 'README.md docs/**/*.md "О проекте/*.md"'
           max-score: '6.0'
@@ -41,7 +41,7 @@ Action проверяет файлы вашего проекта. Устанав
 ```yaml
 repos:
   - repo: https://github.com/Vladimir-Human/humanizer-ru
-    rev: v4.6.0
+    rev: v4.6.1
     hooks:
       - id: humanizer-ru-lint
       - id: humanizer-ru-clean-paste-check

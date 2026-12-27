@@ -1,13 +1,40 @@
 
 
 # START_CONTRACT: compare
-# PURPOSE: Compare facts, distinct typed amounts, speech and possible editorial notes.
+# PURPOSE: Compare facts, typed amounts, service prices, speech and editorial notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
 # END_CONTRACT: compare
 def compare(before: str, after: str) -> Dict:
     return _compare_calendar_scoped(before, after)
+
+
+# R-FACTS.same-price-service: a repeated price alone proves nothing. Only
+# separate named services when every original service is still priced.
+_FEE_KIND = {word: group[0] for group in (
+    ("доступ", "вход", "пропуск", "билет", "посещение"),
+    ("парковка", "стоянка", "паркинг", "автостоянка"),
+    ("доставка", "пересылка", "отправка", "перевозка"),
+    ("упаковка", "фасовка"), ("прокат", "аренда"),
+    ("хранение", "сохранность"), ("установка", "монтаж"),
+    ("ремонт", "починка"), ("страховка", "страхование"),
+    ("завтрак",), ("обед",), ("ужин",), ("уборка", "клининг"),
+) for word in group}
+
+
+def _fee_keys(fs, items):
+    keys = []
+    for f in items:
+        row = fs.sentences[f.sent]
+        j = f.pos - fs.starts[f.sent]
+        if row[j + len(f.raw):].strip() not in ("", ".", "!"):
+            return []
+        m = re.fullmatch(r"\s*([а-яё]+)(?:\s+(?:стоит|обойд[её]тся\s+в)\s+|\s*[—–:-]\s*)", row[:j].lower())
+        if not m or m[1] not in _FEE_KIND:
+            return []
+        keys.append(_FEE_KIND[m[1]])
+    return keys
 
 
 def _stage_label(fs, f):
@@ -450,6 +477,15 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 b, a = bb.get(k, ()), ba.get(k, ())
                 ub, ua = {f.unit for f in b}, {f.unit for f in a}
                 roles = ub | ua
+                if len(b) != len(a) and ub == ua and len(roles) == 1 and roles <= money:
+                    if len(b) > len(a):
+                        d, group, keys, keep = bb, b, _fee_keys(fb, b), set(_fee_keys(fa, a))
+                    else:
+                        d, group, keys, keep = ba, a, _fee_keys(fa, a), set(_fee_keys(fb, b))
+                    if keep and keep < set(keys):
+                        d[k] = []
+                        for f, key in zip(group, keys):
+                            d.setdefault(k if key in keep else key + ":" + k, []).append(f)
                 if ub == ua or not ub & ua or ("" in roles and bare(fb,b)!=bare(fa,a)):
                     continue
                 if k not in counted and len(b)==len(a) and roles <= money:

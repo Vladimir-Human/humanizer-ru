@@ -355,6 +355,31 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
     return sig, " ".join(sig)
 
 
+def _reduced_items(items, drop):
+    reduced = []
+    for sig, label, fact in items:
+        if drop and len(sig) >= 2:
+            kept = tuple(w for w in sig if not any(_item_word_match(w, d) for d in drop))
+            if kept:
+                sig, label = kept, " ".join(kept)
+        reduced.append((sig, label, fact))
+    return reduced
+
+
+def _item_values(items):
+    values, index = {}, {}
+    for sig, _, fact in items:
+        if sig not in values:
+            _bmap_add_sig(index, sig)
+            values[sig] = set()
+        values[sig].add(fact.value)
+    return values, index
+
+
+def _matching_sigs(index, sig):
+    return (other for other in _bmap_cands(index, sig) if _item_sig_match(sig, other))
+
+
 def _collect_item_data(facts: Facts, full_text: str):
     nums_by_sent = {}
     for n in facts.of("number"):
@@ -363,27 +388,24 @@ def _collect_item_data(facts: Facts, full_text: str):
         if len(s_list) > 1:
             s_list.sort(key=lambda x: x.pos)
 
-    def clause_item(sent: str, s0: int, a: int, b: int, s_nums: List[Fact], s_rels: List[int], is_first: bool):
-        lo = bisect.bisect_left(s_rels, a)
-        hi = bisect.bisect_left(s_rels, b)
-        if hi - lo != 1:
-            return None
-        nf = s_nums[lo]
-        ns = s_rels[lo]
-        ne = ns + len(nf.raw)
-        got = _extract_item_label(sent[a:ns], sent[ne:b], is_first)
-        if got is None:
-            return None
-        return (got[0], got[1], nf)
+    def number_count(a, b):
+        return bisect.bisect_left(s_rels, b) - bisect.bisect_left(s_rels, a)
 
-    def split_item_and(sent: str, s0: int, c_a: int, c_b: int, s_nums: List[Fact], s_rels: List[int], is_first: bool):
-        lo_all = bisect.bisect_left(s_rels, c_a)
-        hi_all = bisect.bisect_left(s_rels, c_b)
-        if hi_all - lo_all == 0:
+    def clause_item(a, b, first):
+        lo = bisect.bisect_left(s_rels, a)
+        if bisect.bisect_left(s_rels, b) != lo + 1:
+            return None
+        fact, pos = s_nums[lo], s_rels[lo]
+        label = _extract_item_label(sent[a:pos], sent[pos + len(fact.raw):b], first)
+        return (*label, fact) if label else None
+
+    def split_item_and(c_a, c_b, is_first):
+        count = number_count(c_a, c_b)
+        if not count:
             return []
-        if hi_all - lo_all == 1:
-            one = clause_item(sent, s0, c_a, c_b, s_nums, s_rels, is_first)
-            return [one] if one is not None else []
+        if count == 1:
+            one = clause_item(c_a, c_b, is_first)
+            return [one] if one else []
         ands = [(c_a + m.start(), c_a + m.end()) for m in AND_SPLIT_RX.finditer(sent[c_a:c_b])]
         if not ands:
             return []
@@ -395,34 +417,27 @@ def _collect_item_data(facts: Facts, full_text: str):
         dp_bmap = [None] * (k_len + 1)
         dp_used = [False] * (k_len + 1)
 
-        one_tail = clause_item(sent, s0, starts_i[k_len], c_b, s_nums, s_rels, False)
-        if one_tail is not None:
-            dp_head[k_len] = one_tail
-            bmap_t = {}
-            _bmap_add_sig(bmap_t, one_tail[0])
-            dp_bmap[k_len] = bmap_t
-
-        for i in range(k_len - 1, -1, -1):
+        # Each valid suffix starts with one number and a distinct label.
+        hi_all = bisect.bisect_left(s_rels, c_b)
+        for i in range(k_len, -1, -1):
             a_i = starts_i[i]
-            cur_first = is_first if i == 0 else False
+            cur_first = i == 0 and is_first
             lo_i = bisect.bisect_left(s_rels, a_i)
             cnt_rem = hi_all - lo_i
             if cnt_rem <= 0:
                 continue
             if cnt_rem == 1:
-                one_i = clause_item(sent, s0, a_i, c_b, s_nums, s_rels, cur_first)
-                if one_i is not None:
-                    dp_head[i] = one_i
-                    bmap_i = {}
-                    _bmap_add_sig(bmap_i, one_i[0])
-                    dp_bmap[i] = bmap_i
+                dp_head[i] = clause_item(a_i, c_b, cur_first)
+                if dp_head[i]:
+                    dp_bmap[i] = {}
+                    _bmap_add_sig(dp_bmap[i], dp_head[i][0])
                 continue
             first_num_pos = s_rels[lo_i]
             second_num_pos = s_rels[lo_i + 1]
             j = max(i, bisect.bisect_right(and_ends, first_num_pos))
             while j < k_len and and_ends[j] <= second_num_pos:
                 if dp_head[j + 1] is not None:
-                    left_it = clause_item(sent, s0, a_i, and_ends[j], s_nums, s_rels, cur_first)
+                    left_it = clause_item(a_i, and_ends[j], cur_first)
                     if left_it is not None and not _bmap_has_sig(dp_bmap[j + 1], left_it[0]):
                         dp_head[i] = left_it
                         dp_next[i] = j + 1
@@ -436,8 +451,6 @@ def _collect_item_data(facts: Facts, full_text: str):
                         break
                 j += 1
 
-        if dp_head[0] is None:
-            return []
         res = []
         cur = 0
         while cur >= 0 and dp_head[cur] is not None:
@@ -453,28 +466,10 @@ def _collect_item_data(facts: Facts, full_text: str):
             for tok in raw_items[0][0]:
                 if all(any(_item_word_match(tok, w) for w in it[0]) for it in raw_items[1:]):
                     shared.append(tok)
-        reduced = []
-        for sig, disp, nf in raw_items:
-            if shared:
-                rem = tuple(w for w in sig if not any(_item_word_match(w, sh) for sh in shared))
-                if rem:
-                    sig, disp = rem, " ".join(rem)
-            reduced.append((sig, disp, nf))
-        vals_by_sig = {}
-        for sig, _, nf in reduced:
-            vals_by_sig.setdefault(sig, set()).add(nf.value)
-        uniq_sigs = list(vals_by_sig.keys())
-        red_bmap = {}
-        for u_i, usig in enumerate(uniq_sigs):
-            _bmap_put(red_bmap, usig, u_i)
-        bad_sigs = set()
-        for u_i, usig in enumerate(uniq_sigs):
-            uvals = vals_by_sig[usig]
-            if len(uvals) > 1 or any(
-                u_j != u_i and vals_by_sig[uniq_sigs[u_j]] != uvals and _item_sig_match(usig, uniq_sigs[u_j])
-                for u_j in _bmap_cands(red_bmap, usig)
-            ):
-                bad_sigs.add(usig)
+        reduced = _reduced_items(raw_items, shared)
+        values, index = _item_values(reduced)
+        bad_sigs = {sig for sig, vals in values.items()
+                    if len(vals) > 1 or any(values[other] != vals for other in _matching_sigs(index, sig))}
         clean = [it for it in reduced if it[0] not in bad_sigs]
         if len(clean) < 2:
             return None
@@ -503,19 +498,17 @@ def _collect_item_data(facts: Facts, full_text: str):
                 flush_run()
             continue
         s_rels = [n.pos - s0 for n in s_nums]
-        c_spans = clause_spans(sent)
         sent_items = []
         all_valid = True
-        for c_idx, (a, b) in enumerate(c_spans):
-            got_list = split_item_and(sent, s0, a, b, s_nums, s_rels, c_idx == 0)
+        for c_idx, (a, b) in enumerate(clause_spans(sent)):
+            got_list = split_item_and(a, b, c_idx == 0)
             if not got_list and c_idx == 0 and ":" in sent[a:b]:
                 col = sent.find(":", a, b)
-                if bisect.bisect_left(s_rels, col) > bisect.bisect_left(s_rels, a) and \
-                        bisect.bisect_left(s_rels, b) > bisect.bisect_left(s_rels, col + 1):
-                    got_list = split_item_and(sent, s0, col + 1, b, s_nums, s_rels, False)
+                if number_count(a, col) and number_count(col + 1, b):
+                    got_list = split_item_and(col + 1, b, False)
             if got_list:
                 sent_items.extend(got_list)
-            elif bisect.bisect_left(s_rels, b) > bisect.bisect_left(s_rels, a):
+            elif number_count(a, b):
                 all_valid = False
         all_items.extend(sent_items)
         if len(sent_items) >= 2 and all_valid:
@@ -554,46 +547,30 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             if not any(_item_word_match(w, x) for x in edit_shared_all):
                 edit_shared_all.append(w)
 
-    def reduce_sig(sig: Tuple[str, ...], disp: str, drop: List[str]) -> Tuple[Tuple[str, ...], str]:
-        if drop and len(sig) >= 2:
-            rem = tuple(w for w in sig if not any(_item_word_match(w, d) for d in drop))
-            if rem:
-                return rem, " ".join(rem)
-        return sig, disp
-
     drop_cache = {}
 
-    def get_drop_index(drop: List[str]):
-        dkey = tuple(drop)
-        got = drop_cache.get(dkey)
-        if got is not None:
-            return got
-        red_edit = [(*reduce_sig(sig, disp, drop), nf)
-                    for sig, disp, nf in edit_all]
-        edit_idx_by_exact = {}
-        edit_vals_by_exact = {}
-        for e_i, (esig, _, enf) in enumerate(red_edit):
-            edit_idx_by_exact.setdefault(esig, []).append(e_i)
-            edit_vals_by_exact.setdefault(esig, set()).add(enf.value)
-        uniq_esigs = list(edit_idx_by_exact.keys())
-        e_bmap = {}
-        for ue_i, esig in enumerate(uniq_esigs):
-            _bmap_put(e_bmap, esig, ue_i)
+    def get_drop_index(drop):
+        key = tuple(drop)
+        if key in drop_cache:
+            return drop_cache[key]
+        edited = _reduced_items(edit_all, drop)
+        positions = {}
+        for i, (sig, _, _) in enumerate(edited):
+            positions.setdefault(sig, []).append(i)
+        old, old_index = _item_values(_reduced_items(src_all, drop))
+        new, new_index = _item_values(edited)
+        cache = {}
 
-        src_vals_exact = {}
-        for sig, disp, nf in src_all:
-            ssig = reduce_sig(sig, disp, drop)[0]
-            src_vals_exact.setdefault(ssig, set()).add(nf.value)
-        uniq_ssigs = list(src_vals_exact.keys())
-        s_bmap = {}
-        for us_i, ssig in enumerate(uniq_ssigs):
-            _bmap_put(s_bmap, ssig, us_i)
+        def lookup(sig):
+            if sig not in cache:
+                matches = list(_matching_sigs(new_index, sig))
+                new_vals = {v for match in matches for v in new[match]}
+                old_vals = {v for match in _matching_sigs(old_index, sig) for v in old[match]}
+                cache[sig] = matches, new_vals, old_vals
+            return cache[sig]
 
-        sig_lookup = {}
-        got = (red_edit, uniq_esigs, edit_idx_by_exact, edit_vals_by_exact, e_bmap,
-               uniq_ssigs, src_vals_exact, s_bmap, sig_lookup)
-        drop_cache[dkey] = got
-        return got
+        drop_cache[key] = edited, positions, lookup
+        return drop_cache[key]
 
     out = []
     for g_items, g_shared in src_groups:
@@ -602,8 +579,7 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             if not any(_item_word_match(w, x) for x in cand_drop):
                 cand_drop.append(w)
         if len(cand_drop) > len(g_shared):
-            reduced_g = [(*reduce_sig(sig, disp, cand_drop), nf)
-                         for sig, disp, nf in g_items]
+            reduced_g = _reduced_items(g_items, cand_drop)
             rg_bmap = {}
             seen_rg_pairs = set()
             clashed_drop = False
@@ -617,12 +593,12 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
                         break
                 if clashed_drop:
                     cand_drop = list(g_shared)
-                    reduced_g = [(sig, disp, nf) for sig, disp, nf in g_items]
+                    reduced_g = g_items
                     break
                 seen_rg_pairs.add(pair_key)
                 _bmap_put(rg_bmap, rsig, i)
         else:
-            reduced_g = [(sig, disp, nf) for sig, disp, nf in g_items]
+            reduced_g = g_items
         entries = []
         ent_bmap = {}
         seen_ent_exact = set()
@@ -639,62 +615,32 @@ def _item_swap_errors(fb: Facts, fa: Facts, before: str, after: str, swapped_pos
             _bmap_put(ent_bmap, sig, e_new)
         if len(entries) < 2:
             continue
-        (red_edit, uniq_esigs, edit_idx_by_exact, edit_vals_by_exact, e_bmap,
-         uniq_ssigs, src_vals_exact, s_bmap, sig_lookup) = get_drop_index(cand_drop)
-
-        matched_ues_by_u = []
-        edit_vals_by_u = []
-        src_vals_by_u = []
-        for sig_u, _, val_u in entries:
-            cached = sig_lookup.get(sig_u)
-            if cached is None:
-                m_ues = [ue_i for ue_i in _bmap_cands(e_bmap, sig_u) if _item_sig_match(sig_u, uniq_esigs[ue_i])]
-                e_vals = set()
-                for ue_i in m_ues:
-                    e_vals.update(edit_vals_by_exact[uniq_esigs[ue_i]])
-                s_base = set()
-                for us_i in _bmap_cands(s_bmap, sig_u):
-                    if _item_sig_match(sig_u, uniq_ssigs[us_i]):
-                        s_base.update(src_vals_exact[uniq_ssigs[us_i]])
-                cached = (m_ues, e_vals, s_base)
-                sig_lookup[sig_u] = cached
-            m_ues, e_vals, s_base = cached
-            matched_ues_by_u.append(m_ues)
-            edit_vals_by_u.append(e_vals)
-            src_vals_by_u.append(s_base if val_u in s_base else (s_base | {val_u}))
-
+        edited, positions, lookup = get_drop_index(cand_drop)
         donors_by_val = {}
-        for v_idx, (_, _, val_v) in enumerate(entries):
-            if val_v not in edit_vals_by_u[v_idx]:
-                donors_by_val.setdefault(val_v, []).append(v_idx)
-        if not donors_by_val:
-            continue
+        changed = []
+        for sig, label, value in entries:
+            matches, new_vals, old_vals = lookup(sig)
+            if value not in new_vals:
+                donors_by_val.setdefault(value, []).append(label)
+                if new_vals:
+                    changed.append((matches, old_vals, value))
 
-        rebound = {}
-        for u_idx, (sig_u, disp_u, val_u) in enumerate(entries):
-            if not edit_vals_by_u[u_idx] or val_u in edit_vals_by_u[u_idx]:
-                continue
-            cand_e_indices = []
-            for ue_i in matched_ues_by_u[u_idx]:
-                cand_e_indices.extend(edit_idx_by_exact[uniq_esigs[ue_i]])
-            if len(matched_ues_by_u[u_idx]) > 1:
-                cand_e_indices.sort()
-            hits_u = []
-            for e_i in cand_e_indices:
-                _, edisp, enf = red_edit[e_i]
-                if enf.value in src_vals_by_u[u_idx]:
-                    continue
-                donors = [entries[v_idx][1] for v_idx in donors_by_val.get(enf.value, ()) if v_idx != u_idx]
-                if donors:
-                    hits_u.append((edisp, enf, donors))
-            if hits_u:
-                rebound[u_idx] = hits_u
-        if len(rebound) < 2:
-            continue
         ordered_hits = []
-        for hits_u in rebound.values():
-            for edisp, enf, donors in hits_u:
-                ordered_hits.append((enf.pos, edisp, enf, donors))
+        rebound = 0
+        for matches, old_vals, value in changed:
+            indices = [i for match in matches for i in positions[match]]
+            if len(matches) > 1:
+                indices.sort()
+            start = len(ordered_hits)
+            for i in indices:
+                _, label, fact = edited[i]
+                donors = donors_by_val.get(fact.value)
+                if donors and fact.value != value and fact.value not in old_vals:
+                    ordered_hits.append((fact.pos, label, fact, donors))
+            if len(ordered_hits) > start:
+                rebound += 1
+        if rebound < 2:
+            continue
         ordered_hits.sort(key=lambda x: x[0])
         for pos, edisp, enf, donors in ordered_hits:
             if pos in swapped_pos:

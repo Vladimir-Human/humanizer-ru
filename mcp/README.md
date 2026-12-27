@@ -1,7 +1,7 @@
 # Humanizer RU по stdio
 
-`humanizer-ru-tools-mcp` 4.6.0 подключает три инструмента из пакета
-`humanizer-ru-tools==4.6.0`. Сервер работает локально через официальный
+`humanizer-ru-tools-mcp` 4.6.1 подключает три инструмента из пакета
+`humanizer-ru-tools==4.6.1`. Сервер работает локально через официальный
 Python SDK MCP v1. Он не слушает сетевой порт, не вызывает модель и не
 применяет правки к файлам. Линтер запускается как установленный модуль
 в отдельном Python-процессе; текст поступает на stdin, а не в аргументы
@@ -9,27 +9,27 @@ Python SDK MCP v1. Он не слушает сетевой порт, не выз
 
 ## Установка из готовых пакетов
 
-Нужен Python 3.10 или новее. Скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools_mcp-4.6.0-py3-none-any.whl). Активируйте виртуальное окружение и выполните в этой папке:
+Нужен Python 3.10 или новее. Скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl). Активируйте виртуальное окружение и выполните в этой папке:
 
 ```sh
-python -m pip install ./humanizer_ru_tools-4.6.0-py3-none-any.whl ./humanizer_ru_tools_mcp-4.6.0-py3-none-any.whl
+python -m pip install ./humanizer_ru_tools-4.6.1-py3-none-any.whl ./humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl
 humanizer-ru-tools-mcp --version
 ```
 
-Для загрузки зависимостей может понадобиться интернет. Если команда вывела `4.6.0`, [подключите клиент](#подключение-клиента).
+Для загрузки зависимостей может понадобиться интернет. Если команда вывела `4.6.1`, [подключите клиент](#подключение-клиента).
 
 ## Установка без сети
 
-Нужны Python 3.10+ и каталог `wheelhouse` с обоими wheel версии 4.6.0 и
+Нужны Python 3.10+ и каталог `wheelhouse` с обоими wheel версии 4.6.1 и
 совместимыми зависимостями для вашей платформы (включая `mcp>=1.12,<2`).
 В новом виртуальном окружении:
 
 ```console
-python -m pip install --no-index --find-links ./wheelhouse humanizer-ru-tools-mcp==4.6.0
+python -m pip install --no-index --find-links ./wheelhouse humanizer-ru-tools-mcp==4.6.1
 humanizer-ru-tools-mcp --version
 ```
 
-Ожидаемый вывод второй команды: `4.6.0`. Если зависимостей не хватает,
+Ожидаемый вывод второй команды: `4.6.1`. Если зависимостей не хватает,
 дополните локальный каталог. Запускать сервер можно командой
 `humanizer-ru-tools-mcp` или через `python -m humanizer_ru_mcp` из того же
 окружения. Сам по себе запуск без аргументов ждёт инициализации от клиента:

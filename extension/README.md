@@ -4,7 +4,7 @@
 
 ## Установка
 
-1. Скачайте ZIP для [Chrome и Edge](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer-ru-extension-chrome.zip) или [Firefox](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer-ru-extension-firefox.zip). Распакуйте его в отдельную папку.
+1. Скачайте ZIP для [Chrome и Edge](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer-ru-extension-chrome.zip) или [Firefox](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer-ru-extension-firefox.zip). Распакуйте его в отдельную папку.
 2. В Chrome откройте `chrome://extensions`, в Edge — `edge://extensions`. Включите режим разработчика, выберите «Загрузить распакованное» и укажите папку с `manifest.json`. Не удаляйте её, пока пользуетесь расширением.
 3. Если у вас Firefox, вместо шага 2 откройте `about:debugging`, выберите «Этот Firefox» и загрузите `manifest.json` как временное дополнение. После перезапуска браузера повторите этот шаг.
 

@@ -11,7 +11,7 @@
 - [Готовый промпт для чата (TXT)](https://vladimir-human.github.io/humanizer-ru/sverka/prompt.txt): сжатая инструкция (до 4000 знаков) для GigaChat, Алисы, DeepSeek, ChatGPT и Claude (текст, вставленный в выбранный вами веб-чат, обрабатывается провайдером этого чата как обычное сообщение).
 - [Промпт для чата в репозитории (Markdown)](https://github.com/Vladimir-Human/humanizer-ru/blob/main/prompt/chat.md): поддерживаемый исходник `prompt/chat.md`.
 
-## Установка в ИИ-агенты (Agent Skills & Plugins, v4.6.0)
+## Установка в ИИ-агенты (Agent Skills & Plugins, v4.6.1)
 
 - Универсальная установка ([Agent Skills](https://agentskills.io) — Claude Code, Codex, Cursor, Gemini CLI): `npx skills add Vladimir-Human/humanizer-ru`
 - Claude Code (плагин с автообновлением): в один шаг `/plugin install humanizer-ru --marketplace Vladimir-Human/humanizer-ru` (или в два шага: `/plugin marketplace add Vladimir-Human/humanizer-ru` и `/plugin install humanizer-ru@humanizer-ru`; в официальном каталоге плагинов Claude пакет носит имя `humanizer-russian`, сам навык везде `humanizer-ru`).

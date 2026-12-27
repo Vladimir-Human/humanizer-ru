@@ -7,7 +7,7 @@ on:
       base: {description: 'Полный SHA базы сравнения', type: string, required: true}
       artifact: {description: 'ID неизменяемого CI-артефакта', type: string, required: true}
       manifest: {description: 'SHA-256 принятого manifest.json', type: string, required: true}
-      release: {description: 'ID опубликованного релиза v4.6.0', type: string, required: true}
+      release: {description: 'ID опубликованного релиза v4.6.1', type: string, required: true}
 permissions: {}
 concurrency:
   group: pages

@@ -78,7 +78,7 @@ npx skills add Vladimir-Human/humanizer-ru
 | В редакторе с поддержкой MCP | [Локальный сервер](mcp/README.md) для проверки стиля, очистки и сверки |
 | В проекте с документацией | [GitHub Action или хуки pre-commit](docs/ci-usage.md) |
 
-[Скачать инструменты версии 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.0). В состав навыка они не входят. Сайт обновляется отдельно.
+[Скачать инструменты версии 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.1). В состав навыка они не входят. Сайт обновляется отдельно.
 
 ### Версия 3
 
@@ -145,14 +145,14 @@ gemini extensions install https://github.com/Vladimir-Human/humanizer-ru
 
 ### Команда из локального wheel
 
-Скачайте [humanizer-ru-tools 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl), активируйте окружение Python и выполните команды в папке с файлом. Установка не обращается к PyPI.
+Скачайте [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl), активируйте окружение Python и выполните команды в папке с файлом. Установка не обращается к PyPI.
 
 ```sh
-python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.0-py3-none-any.whl
+python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.1-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-Команда `humanizer-ru-tools --version` должна вывести `4.6.0`. После успешной самопроверки
+Команда `humanizer-ru-tools --version` должна вывести `4.6.1`. После успешной самопроверки
 перейдите в папку с текстами и подставьте имена своих файлов:
 
 ```sh
@@ -173,7 +173,7 @@ python skills/humanizer-ru/scripts/check_facts.py до.txt после.txt --json
 
 - `lint` ищет штампы вне цитат и кода. Код `1` возвращает только при превышении порога `--max-score N`.
 - `clean --check` даёт код `1`, если нашёл следы вставки. Для записи нужен `--in-place`.
-  В 4.6.0 первая копия сохраняется в `.bak`, следующие получают свободные имена `.bak.1`, `.bak.2` и т. д.
+  В 4.6.1 первая копия сохраняется в `.bak`, следующие получают свободные имена `.bak.1`, `.bak.2` и т. д.
 - `check` даёт код `1` при ошибках (`errors`) и `0`, если есть только предупреждения (`checks`).
   В сводке «Сверка скриптом: …» счётчики относятся к исходнику.
 

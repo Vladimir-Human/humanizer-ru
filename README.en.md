@@ -97,7 +97,7 @@ To check text without rewriting it, choose a tool:
 | Editor with MCP support | [Local server](mcp/README.md) to check style, clean pasted text and compare drafts |
 | Documentation project | [GitHub Action or pre-commit hooks](docs/ci-usage.md) |
 
-These tools are optional. [Download version 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.0). The website updates independently of the extensions.
+These tools are optional. [Download version 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.1). The website updates independently of the extensions.
 
 ### Version 3
 
@@ -163,14 +163,14 @@ access runs the skill scripts itself. For manual checks, choose one of the two r
 
 ### CLI from a local wheel
 
-Download [humanizer-ru-tools 4.6.0](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.0/humanizer_ru_tools-4.6.0-py3-none-any.whl), activate your Python environment and run the following commands in the download folder. The installer uses the local file without contacting PyPI.
+Download [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl), activate your Python environment and run the following commands in the download folder. The installer uses the local file without contacting PyPI.
 
 ```sh
-python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.0-py3-none-any.whl
+python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.1-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-`humanizer-ru-tools --version` should print `4.6.0`. Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
+`humanizer-ru-tools --version` should print `4.6.1`. Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
 
 ```sh
 humanizer-ru-tools lint text.txt --max-score 5.0
@@ -190,7 +190,7 @@ Both routes use the same rules. None of the examples above change your files.
 
 - `lint` finds stock phrases outside quotes and code. It exits `1` only above an explicit `--max-score N` threshold.
 - `clean --check` exits `1` if it finds paste artifacts. Use `--in-place` to write changes.
-  In 4.6.0 backups use `.bak`, then the next free name such as `.bak.1`, `.bak.2` and so on.
+  In 4.6.1 backups use `.bak`, then the next free name such as `.bak.1`, `.bak.2` and so on.
 - `check` exits `1` for errors (`errors`), `0` for warnings alone (`checks`). Counts in the
   «Сверка скриптом: …» summary refer to the original, not the edit.
 

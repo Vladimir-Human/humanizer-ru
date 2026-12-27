@@ -1,4 +1,14 @@
 """No heading: an unchanged typed fact is not evidence for an independent new amount."""
+# START_MODULE_CONTRACT
+# PURPOSE: Distinguish independent amounts from repetitions and rewrites.
+# SCOPE: Public comparison reports in both directions, including JS parity.
+# DEPENDS: check_facts.py, scripts/facts_adapter.js, Node.
+# LINKS: M-CHECK-FACTS; M-SITE-FACTS; R-FACTS.independent-typed-amount; R-FACTS.same-price-service.
+# END_MODULE_CONTRACT
+# START_MODULE_MAP
+# directions: typed collisions and controls.
+# TypedPriceTest: independent amounts, ambiguous units and equivalent rewrites.
+# END_MODULE_MAP
 import importlib.util
 import json
 from pathlib import Path
@@ -58,6 +68,46 @@ def directions():
 
 
 class TypedPriceTest(unittest.TestCase):
+    def test_same_price_service(self):
+        access = "Доступ стоит 21 рубль."
+        parking = "Парковка стоит 21 рубль."
+        both = access + " " + parking
+        rows = []
+        for before, after, amount in [
+            (access, both, "21 рубль"),
+            (access, parking + " " + access, "21 рубль"),
+            ("Доставка стоит 150 ₽.", "Упаковка стоит 150 рублей. Доставка стоит 150 ₽.", "150 рублей"),
+            ("Прокат стоит 150 рублей.", "Прокат стоит 150 рублей. Хранение стоит 150 ₽.", "150 ₽"),
+            ("Установка — 15 €.", "Монтаж — 15 евро. Уборка: 15 €.", "15 €"),
+            ("Страхование стоит 100 рублей.", "Страховка стоит 100 ₽. Ремонт обойдётся в 100 рублей.", "100 рублей"),
+            (access, access + " Парковка стоит 22 рубля.", "22 рубля"),
+            (both, parking + " " + access, None),
+            (access, access + " Доступ стоит 21 ₽.", None),
+            (access, access + " Он стоит 21 рубль.", None),
+            (access, access + " Цена доступа — 21 рубль.", None),
+            (parking, parking + " Стоянка стоит 21 ₽.", None),
+            (access, access + " Парковкастоит 21 рубль.", None),
+            (access, access + " Парковка стоит 21 рубль?", None),
+            (access, access + " Парковка стоит 21 рубль в час.", None),
+            ("Доступ и парковка стоят по 21 рублю.", both, None),
+        ]:
+            rows.append((before, after, "added", amount))
+            rows.append((after, before, "lost", amount))
+
+        reports = json.loads(subprocess.run(
+            ["node", str(ROOT / "scripts/facts_adapter.js")],
+            input=json.dumps([row[:2] for row in rows]).encode(), capture_output=True, check=True,
+        ).stdout)
+        self.assertEqual(len(reports), len(rows))
+        for (before, after, kind, amount), js in zip(rows, reports):
+            with self.subTest(before=before, after=after):
+                result = cf.compare(before, after)
+                self.assertEqual(js, {"result": result, **{k: getattr(cf, k)(result)
+                                      for k in ("render", "receipt", "receipt_hint")}})
+                # A shorter restatement can still trigger the existing «fewer» advisory.
+                expected = [] if amount is None else [{"kind": kind, "what": "число", "detail": amount}]
+                self.assertEqual(result["errors"], expected)
+
     def test_directions_and_full_reports(self):
         rows = list(directions())
         reports = json.loads(subprocess.run(["node", str(ROOT / "scripts/facts_adapter.js")],
