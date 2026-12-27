@@ -280,7 +280,29 @@ def repeated_pair():
             head + "Нужно вернуть пропуск, можно вернуть билет.\n" * 1400 + "Нужно вернуть билет, можно вернуть пропуск.")
 
 
+COMMAND_DIRECTIONS = (
+    ("Сверните схему.", "Обязательно сверните схему.", "усиление"),
+    ("Обязательно сверните схему.", "Сверните схему.", "ослабление"),
+    ("Обязательно сверните схему. Закройте шкаф.", "Сверните схему. Обязательно закройте шкаф.", "изменение"),
+    ("Сверните схему. Обязательно закройте шкаф.", "Обязательно сверните схему. Закройте шкаф.", "изменение"),
+)
+
+
+def literal_next_to_instruction():
+    literal = "Прочитайте слово «обязательно» на доске."
+    plain = "Прочитайте слово на доске."
+    command = "Обязательно прочитайте слово на доске."
+    for before, after in ((literal + "\n" + command, literal + "\n" + plain),
+                          (command + "\n" + literal, plain + "\n" + literal)):
+        yield before, after, "ослабление"
+        yield after, before, "усиление"
+
+
 def link_pairs():
+    for before, after, _ in literal_next_to_instruction():
+        yield before, after
+    for before, after, _ in COMMAND_DIRECTIONS:
+        yield before, after
     for _, before, after, *_ in WARNINGS + ERRORS + CLEAN:
         yield before, after
     yield from CONTRASTS + CONTROLS
@@ -334,6 +356,22 @@ class LinkTest(unittest.TestCase):
             with self.subTest(key=key):
                 r = cf.compare(before, after)
                 self.assertEqual((r["errors"], r["checks"], r["service"]), ([], [], []))
+
+    def test_command_direction(self):
+        for before, after, label in COMMAND_DIRECTIONS:
+            with self.subTest(label=label, before=before):
+                item = self.one_check(before, after)
+                self.assertEqual(item["what"], label + " повелительной формы")
+                src, dst = (s.rstrip(".").split(". ") for s in (before, after))
+                self.assertEqual(item["kind"], "modality")
+                self.assertEqual(item["detail"], "; ".join("«%s» → «%s»" % p for p in zip(src, dst)))
+
+    def test_quoted_mention_does_not_hide_actual_command_change(self):
+        for before, after, direction in literal_next_to_instruction():
+            with self.subTest(before=before, after=after):
+                signal = self.one_check(before, after)
+                self.assertEqual((signal["kind"], signal["what"]),
+                                 ("modality", direction + " повелительной формы"))
 
     def test_safe_contrasts(self):
         self.assertGreaterEqual(len(set(CONTRASTS)), 30)

@@ -77,7 +77,7 @@ def _match_unit(text: str, pos: int):
     raw_u = um.group(1)
     if raw_u.lower() == "с":
         if raw_u != "с":
-            return None  # Uppercase "С".
+            return None
         if (CLOCK_AFTER_FROM_RX.match(text, um.end()) and
                 re.search(r"(?<![\w.,])\d{1,2}\.\d{2}$", text[max(0, pos - 7):pos])):
             return None

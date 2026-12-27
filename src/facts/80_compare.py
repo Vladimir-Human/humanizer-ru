@@ -15,7 +15,7 @@ def _stage_label(fs, f):
 
 
 def _dated_stage_markers(before, fb, after, fa, skip=()):
-    """Find redundant dated stage labels."""
+    """Redundant dated-stage labels."""
     empty = (set(), set(), [])
     if "этап" not in before.lower() or not any(f.unit == "номер" for f in fb.of("number")):
         return empty
@@ -87,7 +87,7 @@ def _label_prose(text, fences):
 
 def _unquoted_rows(text, fences):
     text = _label_prose(text, fences)
-    # Mask multiline/nested quotes; keep offsets.
+    # Keep quote offsets.
     text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
     ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
     opens, spans = [], []
@@ -287,6 +287,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     service_spans, tail_spans, offers = _service_regions(before, _norm(after.lower()))
 
     uncertain = {}
+    reviewed = 0
+
+    def review(f):
+        checks.append({"kind": "service_boundary", "what": "число",
+                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s" % (uncertain[f.pos], f.raw)})
+
     if offers:
         start, end, arg = offers[0]  # tail-first
         prefix = re.sub(r"(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*\Z", "", before[:start].rstrip()).strip()
@@ -315,7 +321,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         body = []
         for f in fb.items:
             if is_counter(before, f) and missing_counters[f.value] > 0 and any(a <= f.pos < b for a, b in service_spans):
-                service.append({"kind": "lost", "what": "число", "detail": f.raw})
+                if re.match(r"ещ[её]\s+один\b", uncertain.get(f.pos, ""), re.I):
+                    review(f)
+                    reviewed += 1
+                else:
+                    service.append({"kind": "lost", "what": "число", "detail": f.raw})
                 missing_counters[f.value] -= 1
             else:
                 body.append(f)
@@ -421,9 +431,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
                         f.unit for f in ba.get(value, [])):
                     for f in possible:
-                        checks.append({"kind": "service_boundary", "what": label,
-                                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s"
-                                       % (uncertain[f.pos], f.raw)})
+                        review(f)
                     continue
             if missing > 0 and value not in ba:
                 if value == "1" and one_in["after"]:
@@ -1277,7 +1285,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)
-        counts[k] = len(items) + ((len(omitted) + paired_years) if k == "number" else 0)
+        counts[k] = len(items) + ((len(omitted) + paired_years + reviewed) if k == "number" else 0)
         if k in ("number", "date", "name", "quote"):
             for key, group in service_items[k].items():
                 if in_service(k, group[0]):

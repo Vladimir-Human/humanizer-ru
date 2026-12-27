@@ -15,6 +15,18 @@ Quote paths with spaces: `humanizer-ru-tools lint "Глава 2.txt"`. Use `-` f
 (`stdin`), for example `humanizer-ru-tools check before.txt -` with the edit on stdin in UTF-8.
 The other input to `check` must be a file. Both texts cannot share one input stream.
 
+## When an editorial note follows the article on the same line
+
+If you have an **independently supplied article**, pass it as a separate file:
+
+```sh
+humanizer-ru-tools article before.txt after.txt --answer-body-file article.txt
+```
+
+The `raw` report always compares the full texts. The `article` report compares the source against the confirmed article. Use `--source-body-file` on the source side; you can provide one file per side. The file must match the whole text or its prefix immediately before ` --- ` or ` *** ` on the same line. A separator alone never authorizes removal. Do not create a reference by guessing where the answer ends.
+
+If you do not have an independent copy, keep the full text. Use `--answer-note N:M` or `--source-note N:M` for confirmed notes that occupy whole lines. Do not combine note ranges and a body file on the same side. Exit `2` means the comparison did not run; `0` and `1` refer to article errors, not release admission.
+
 ## Exit codes
 
 | Command | `0` | `1` |

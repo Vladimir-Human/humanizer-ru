@@ -34,7 +34,7 @@
     <module id="M-RC-ACCEPT" file="tests/test_acceptance.py" purpose="Independent public expected levels, error, check and clean controls" depends="M-CHECK-FACTS, M-SITE-FACTS" />
     <module id="M-RC-MONTHS" file="scripts/check_months.py" purpose="Check calendar fixtures against their expected outcomes independently of engine agreement" depends="M-CHECK-FACTS, M-SITE-FACTS" />
     <module id="M-RC-GENERATOR" file="scripts/build_facts.py" purpose="Ordered src/facts/ fragments to standalone skill script; --split seeds once after stage one, --check is read-only" depends="Python stdlib" />
-    <module id="M-RC-CLI" file="packaging/humanizer_ru_tools/cli.py" purpose="Standalone CLI installed from its own wheel outside the plugin" depends="M-CHECK-FACTS, M-CLEAN-PASTE, M-LINT-STYLE" />
+    <module id="M-RC-CLI" file="packaging/humanizer_ru_tools/cli.py" purpose="Standalone CLI installed from its own wheel outside the plugin; article compares full texts and optional independently supplied body files or confirmed line ranges" depends="M-CHECK-FACTS, M-CLEAN-PASTE, M-LINT-STYLE" />
     <module id="M-RC-MCP" file="mcp/humanizer_ru_mcp/server.py" purpose="Opt-in local stdio adapter with literal text inputs and bundled prompt resources" depends="M-RC-CLI, M-PROMPT-CHAT" />
     <module id="M-RC-ACTION" file="action.yml" purpose="Read-only repository checks through the packaged path checker" depends="M-RC-CLI" />
     <module id="M-RC-PRECOMMIT" file=".pre-commit-hooks.yaml" purpose="Pre-commit integration; check staged content without rewriting it" depends="M-RC-CLI" />

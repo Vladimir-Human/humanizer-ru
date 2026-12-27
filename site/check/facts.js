@@ -3871,7 +3871,7 @@
     const _LINK_SPLIT = compile(r`[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b`, "i");
     const _LINK_WORDS = compile(r`(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]`);
     const _LINK_LABELS = {mode: "степень обязательности", scope: "ограничение", doubt: "уверенность", polarity: "отрицание",
-                          command: "усиление повелительной формы", trend: "направление изменения",
+                          command: "{} повелительной формы", trend: "направление изменения",
                           venue: "открытие или закрытие"};
     const _LINK_KINDS = {trend: "direction", venue: "direction", polarity: "inverted"};
 
@@ -3997,7 +3997,7 @@
                 && fullmatch(r`[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?`, f.value)).map(f => f.value));
         }
         // Only consume cues explained by a local pairing, not unrelated lost «может».
-        const used_b = new Counter(), used_a = new Counter(), changes = new Map();
+        const used_b = new Counter(), used_a = new Counter(), changes = new Map(), dirs = new Set();
         if (before !== after) {
             const flags = new Set();
             for (const [topic, rx] of [["scope", "только|лишь"], ["doubt", "вряд"], ["command", "обязательно"]]) {
@@ -4011,11 +4011,15 @@
                 if (topic === "mode" && ((old[0] === "can" && next[0] === "allow") || (old[0] === "allow" && next[0] === "can"))) continue;
                 used_b.set(old[1], used_b.get(old[1]) + n);
                 used_a.set(next[1], used_a.get(next[1]) + n);
-                if (old[0] !== next[0]) append_to(changes, topic, `«${src}» → «${edit}»`);
+                if (old[0] !== next[0]) {
+                    if (topic === "command") dirs.add(next[0]);
+                    append_to(changes, topic, `«${src}» → «${edit}»`);
+                }
             }
         }
+        const prefix = dirs.size > 1 ? "изменение" : dirs.has(false) ? "ослабление" : "усиление";
         const items = Array.from(changes, ([k, parts]) => ({kind: _LINK_KINDS[k] || "modality",
-            what: _LINK_LABELS[k], detail: parts.join("; ")}));
+            what: _LINK_LABELS[k].replace("{}", prefix), detail: parts.join("; ")}));
         return [items, used_b, used_a];
     }
 
@@ -4719,6 +4723,11 @@
         let [service_spans, tail_spans, offers] = _service_regions(before, _norm(lower(after)));
 
         const uncertain = new Map();
+        let reviewed = 0;
+        function review(f) {
+            checks.push({kind: "service_boundary", what: "число",
+                detail: `Неясна граница служебной реплики: «${uncertain.get(f.pos)}». Возможно, потеряно число ${f.raw}`});
+        }
         if (offers.length) {
             const [start, end, arg] = offers[0]; // tail-first
             const prefix = strip(rstrip(slice(before, 0, start)).replace(/(?:^|\n)[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*$/u, ""));
@@ -4768,7 +4777,10 @@
             const body = [];
             for (const f of fb.items) {
                 if (is_counter(before, f) && missing_counters.get(f.value) > 0 && service_spans.some(([a, b]) => a <= f.pos && f.pos < b)) {
-                    service.push({kind: "lost", what: "число", detail: f.raw});
+                    if (search(r`(?i)^ещ[её]\s+один\b`, uncertain.get(f.pos) || "")) {
+                        review(f);
+                        reviewed++;
+                    } else service.push({kind: "lost", what: "число", detail: f.raw});
                     missing_counters.set(f.value, missing_counters.get(f.value) - 1);
                 } else body.push(f);
             }
@@ -4902,10 +4914,7 @@
                     const units = items.filter(f => !uncertain.has(f.pos)).map(f => f.unit).sort();
                     const kept = (ba.get(value) || []).map(f => f.unit).sort();
                     if (possible.length === missing && units.length === kept.length && units.every((u, i) => u === kept[i])) {
-                        for (const f of possible) {
-                            checks.push({kind: "service_boundary", what: label,
-                                detail: `Неясна граница служебной реплики: «${uncertain.get(f.pos)}». Возможно, потеряно число ${f.raw}`});
-                        }
+                        for (const f of possible) review(f);
                         continue;
                     }
                 }
@@ -5980,7 +5989,7 @@
         const counts = {};
         for (const k of ["number", "date", "name", "url", "phone", "quote", "negation"]) {
             const items = fb.of(k);
-            counts[k] = items.length + (k === "number" ? omitted.size : 0);
+            counts[k] = items.length + (k === "number" ? omitted.size + reviewed : 0);
             if (["number", "date", "name", "quote"].includes(k)) {
                 for (const [key, group] of service_items[k]) {
                     if (in_service(k, group[0])) counts[k] -= group.length;

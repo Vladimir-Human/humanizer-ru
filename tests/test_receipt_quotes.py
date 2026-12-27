@@ -136,6 +136,21 @@ class ServiceTest(unittest.TestCase):
             self.assertIn("потер", check["detail"])
             self.assertNotIn("Сверка скриптом:", cf.receipt_hint(r))
 
+    def test_counter_in_separate_future_deliverable_needs_a_human(self):
+        tail = "Если нужно, могу подготовить ещё один вариант на 240 знаков."
+        for body in ("Цена 85 рублей.", "Цена 240 рублей."):
+            with self.subTest(body=body):
+                result = cf.compare(body + "\n\n" + tail, body)
+                self.assertEqual((result["errors"], result["service"]), ([], []))
+                self.assertEqual(result["counts"]["number"], 2)
+                self.assertEqual([c["kind"] for c in result["checks"]], ["service_boundary"])
+                self.assertIn("вариант на 240 знаков", result["checks"][0]["detail"])
+        # With no author facts, stock already retains other uncertainty checks; do not suppress them.
+        result = cf.compare("Текст.\n\n" + tail, "Текст.")
+        self.assertEqual((result["errors"], result["service"]), ([], []))
+        self.assertEqual([c["kind"] for c in result["checks"]], ["service_boundary", "modality", "modality"])
+        self.assertEqual(result["counts"]["number"], 1)
+
     def test_length_does_not_compete_with_the_authors_number(self):
         body = "Цена 100 рублей. Приходите 5 марта."
         src = body + "\n\nЕсли нужно, могу сократить его до 100 слов."

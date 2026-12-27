@@ -11,7 +11,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     if not stripped:
         text = _strip_tracking(text)
     facts = Facts()
-    facts.calendar_years = {}  # digit offset -> (start, year)
+    facts.calendar_years = {}  # offset: (start, year)
     sents = split_sentences(text)
     facts.sentences = [t for _, t in sents]
     facts.starts = [s for s, _ in sents]

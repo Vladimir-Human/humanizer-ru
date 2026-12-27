@@ -138,6 +138,22 @@ def _note_hint(text):
     return []
 
 
+def _confirmed_prefix(raw, supplied):
+    """Caller owns provenance. Accept a complete matching body, not a substring or fuzzy match."""
+    if not supplied.strip():
+        raise ValueError("Подтверждённая статья пуста.")
+    for body in ([supplied, supplied[:-1]] if supplied.endswith("\n") else [supplied]):
+        if body == raw:
+            return body
+        if not body or not raw.startswith(body) or body.endswith(("\n", "\r")):
+            continue
+        # The separator is only a check on a supplied boundary. Never search for it to infer scope.
+        m = re.match(r"[ \t]+(?:---|\*\*\*)[ \t]+", raw[len(body):])
+        if m and raw[len(body) + m.end():].strip():
+            return body
+    raise ValueError("Статья должна совпадать с полным текстом или его началом перед разделителем в той же строке.")
+
+
 def _article(args):
     """Operational second look only; neither editor-selected ranges nor this exit code admit a release."""
     from .scripts import check_facts
@@ -151,6 +167,9 @@ def _article(args):
     for option in ("source", "answer"):
         parser.add_argument("--" + option + "-note", action="append", default=[], metavar="N:M",
                             help="Подтверждённые строки заметки, от N до M включительно; можно повторить.")
+        parser.add_argument("--" + option + "-body-file", action="append", metavar="ФАЙЛ",
+                            help="Независимый полный текст статьи до разделителя в той же строке; "
+                                 "должен точно совпадать с началом проверяемого текста.")
     opts = parser.parse_args(args)
     if opts.before == opts.after == "-":
         parser.error("stdin допустим только для одного текста.")
@@ -164,19 +183,34 @@ def _article(args):
             return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
 
         raw_source, raw_answer = read(opts.before), read(opts.after)
-        source, left = _note_ranges(raw_source, opts.source_note)
-        answer, right = _note_ranges(raw_answer, opts.answer_note)
+        prefix_chars = {}
+
+        def scope(raw, side):
+            specs = getattr(opts, side + "_note")
+            path = getattr(opts, side + "_body_file")
+            if path is None:
+                return _note_ranges(raw, specs)
+            if len(path) != 1 or path[0] == "-" or specs:
+                raise ValueError("Для этой стороны нужен отдельный файл статьи без диапазонов строк.")
+            body = _confirmed_prefix(raw, read(path[0]))
+            prefix_chars[side] = len(body)
+            return body, []
+
+        source, left = scope(raw_source, "source")
+        answer, right = scope(raw_answer, "answer")
     except (OSError, ValueError) as exc:
         print("Не удалось сверить статьи: %s" % exc, file=sys.stderr)
         return 2
     raw = check_facts.compare(raw_source, raw_answer)
-    article = check_facts.compare(source, answer) if left or right else raw
+    article = check_facts.compare(source, answer) if left or right or prefix_chars else raw
     decision = "article_errors" if article["errors"] else "manual_checks" if article["checks"] else "no_signals"
     result = {"raw": raw, "article": article, "scope": {"source": left, "answer": right},
               "decision": decision}
+    if prefix_chars:
+        result["scope"]["confirmed_prefix_chars"] = prefix_chars
     if opts.suggest_notes:
-        result["suggested_notes"] = {"source": _note_hint(raw_source) if not left else [],
-                                     "answer": _note_hint(raw_answer) if not right else []}
+        result["suggested_notes"] = {"source": _note_hint(raw_source) if not left and "source" not in prefix_chars else [],
+                                     "answer": _note_hint(raw_answer) if not right and "answer" not in prefix_chars else []}
     print(json.dumps(result, ensure_ascii=False))
     return int(bool(article["errors"]))
 

@@ -97,7 +97,7 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
 
 
 def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]], ...]:
-    """Return removed spans, service dates and offer bounds."""
+    """Removed spans, dates, offer bounds."""
     before = _fold_spaces(before)
     seps = list(SERVICE_SEP_RX.finditer(before))
     parts, prev = [], 0
@@ -356,7 +356,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Extract grouped and individual item-number clauses."""
+    """Group item-number clauses."""
     nums_by_sent: Dict[int, List[Fact]] = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
@@ -756,7 +756,7 @@ _INFINITIVE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
 _LINK_SPLIT = re.compile(r"[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
 _LINK_WORDS = re.compile(r"(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]")
 _LINK_LABELS = {"mode": "степень обязательности", "scope": "ограничение", "doubt": "уверенность", "polarity": "отрицание",
-                "command": "усиление повелительной формы", "trend": "направление изменения",
+                "command": "{} повелительной формы", "trend": "направление изменения",
                 "venue": "открытие или закрытие"}
 _LINK_KINDS = {"trend": "direction", "venue": "direction", "polarity": "inverted"}
 
@@ -863,7 +863,7 @@ def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
         return {f.value for f in facts.of("negation") if f.hedge == "не" and f.unit != "polar_li"
                 and re.fullmatch(r"[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?", f.value)}
 
-    used_b, used_a, changes = Counter(), Counter(), {}
+    used_b, used_a, changes, dirs = Counter(), Counter(), {}, set()
     if before != after:
         flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
                  if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
@@ -877,9 +877,12 @@ def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
             used_b[old[1]] += n
             used_a[new[1]] += n
             if old[0] != new[0]:
+                if topic == "command":
+                    dirs.add(new[0])
                 changes.setdefault(topic, []).append("«%s» → «%s»" % (src, edit))
+    prefix = "изменение" if len(dirs) > 1 else "ослабление" if False in dirs else "усиление"
     items = [{"kind": _LINK_KINDS.get(k, "modality"),
-              "what": _LINK_LABELS[k], "detail": "; ".join(parts)} for k, parts in changes.items()]
+              "what": _LINK_LABELS[k].format(prefix), "detail": "; ".join(parts)} for k, parts in changes.items()]
     return items, used_b, used_a
 
 
@@ -1087,7 +1090,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
 
 
 def _align_hours(src: dict, dst: dict) -> None:
-    """Pair surplus keys, no new day part."""
+    """Pair surplus; preserve day part."""
     def surplus(group, other, unit):
         return min(len(group) - len(other),
                    sum(f.unit == unit for f in group) - sum(f.unit == unit for f in other))
@@ -1109,7 +1112,6 @@ def _align_hours(src: dict, dst: dict) -> None:
 
 
 def _one_change(old, new, key):
-    """Cancel intact occurrences; pair one unique change."""
     was, now = Counter(map(key, old)), Counter(map(key, new))
     lost, added = was - now, now - was
     if len(lost) == len(added) == 1:

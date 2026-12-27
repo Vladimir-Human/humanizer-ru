@@ -1100,7 +1100,7 @@ def _match_unit(text: str, pos: int):
     raw_u = um.group(1)
     if raw_u.lower() == "с":
         if raw_u != "с":
-            return None  # Uppercase "С".
+            return None
         if (CLOCK_AFTER_FROM_RX.match(text, um.end()) and
                 re.search(r"(?<![\w.,])\d{1,2}\.\d{2}$", text[max(0, pos - 7):pos])):
             return None
@@ -1281,7 +1281,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     if not stripped:
         text = _strip_tracking(text)
     facts = Facts()
-    facts.calendar_years = {}  # digit offset -> (start, year)
+    facts.calendar_years = {}  # offset: (start, year)
     sents = split_sentences(text)
     facts.sentences = [t for _, t in sents]
     facts.starts = [s for s, _ in sents]
@@ -2600,7 +2600,7 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
 
 
 def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]], ...]:
-    """Return removed spans, service dates and offer bounds."""
+    """Removed spans, dates, offer bounds."""
     before = _fold_spaces(before)
     seps = list(SERVICE_SEP_RX.finditer(before))
     parts, prev = [], 0
@@ -2859,7 +2859,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Extract grouped and individual item-number clauses."""
+    """Group item-number clauses."""
     nums_by_sent: Dict[int, List[Fact]] = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
@@ -3259,7 +3259,7 @@ _INFINITIVE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
 _LINK_SPLIT = re.compile(r"[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
 _LINK_WORDS = re.compile(r"(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]")
 _LINK_LABELS = {"mode": "степень обязательности", "scope": "ограничение", "doubt": "уверенность", "polarity": "отрицание",
-                "command": "усиление повелительной формы", "trend": "направление изменения",
+                "command": "{} повелительной формы", "trend": "направление изменения",
                 "venue": "открытие или закрытие"}
 _LINK_KINDS = {"trend": "direction", "venue": "direction", "polarity": "inverted"}
 
@@ -3366,7 +3366,7 @@ def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
         return {f.value for f in facts.of("negation") if f.hedge == "не" and f.unit != "polar_li"
                 and re.fullmatch(r"[а-я]+(?:л[аои]?|[еиуюая]т|[еи]м)(?:ся|сь)?", f.value)}
 
-    used_b, used_a, changes = Counter(), Counter(), {}
+    used_b, used_a, changes, dirs = Counter(), Counter(), {}, set()
     if before != after:
         flags = {topic for topic, rx in (("scope", r"только|лишь"), ("doubt", "вряд"), ("command", "обязательно"))
                  if re.search(rx, before, re.I) or re.search(rx, after, re.I)}
@@ -3380,9 +3380,12 @@ def _local_checks(before: str, after: str, fb: Facts, fa: Facts):
             used_b[old[1]] += n
             used_a[new[1]] += n
             if old[0] != new[0]:
+                if topic == "command":
+                    dirs.add(new[0])
                 changes.setdefault(topic, []).append("«%s» → «%s»" % (src, edit))
+    prefix = "изменение" if len(dirs) > 1 else "ослабление" if False in dirs else "усиление"
     items = [{"kind": _LINK_KINDS.get(k, "modality"),
-              "what": _LINK_LABELS[k], "detail": "; ".join(parts)} for k, parts in changes.items()]
+              "what": _LINK_LABELS[k].format(prefix), "detail": "; ".join(parts)} for k, parts in changes.items()]
     return items, used_b, used_a
 
 
@@ -3590,7 +3593,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
 
 
 def _align_hours(src: dict, dst: dict) -> None:
-    """Pair surplus keys, no new day part."""
+    """Pair surplus; preserve day part."""
     def surplus(group, other, unit):
         return min(len(group) - len(other),
                    sum(f.unit == unit for f in group) - sum(f.unit == unit for f in other))
@@ -3612,7 +3615,6 @@ def _align_hours(src: dict, dst: dict) -> None:
 
 
 def _one_change(old, new, key):
-    """Cancel intact occurrences; pair one unique change."""
     was, now = Counter(map(key, old)), Counter(map(key, new))
     lost, added = was - now, now - was
     if len(lost) == len(added) == 1:
@@ -3733,7 +3735,7 @@ def _stage_label(fs, f):
 
 
 def _dated_stage_markers(before, fb, after, fa, skip=()):
-    """Find redundant dated stage labels."""
+    """Redundant dated-stage labels."""
     empty = (set(), set(), [])
     if "этап" not in before.lower() or not any(f.unit == "номер" for f in fb.of("number")):
         return empty
@@ -3805,7 +3807,7 @@ def _label_prose(text, fences):
 
 def _unquoted_rows(text, fences):
     text = _label_prose(text, fences)
-    # Mask multiline/nested quotes; keep offsets.
+    # Keep quote offsets.
     text = re.sub(rf"(?m)^[{SEP}\t]*>[^\r\n]*", lambda m: " " * len(m[0]), text)
     ends = {"«": "»", "„": "“”", "“": "”", '"': '"'}
     opens, spans = [], []
@@ -4005,6 +4007,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     service_spans, tail_spans, offers = _service_regions(before, _norm(after.lower()))
 
     uncertain = {}
+    reviewed = 0
+
+    def review(f):
+        checks.append({"kind": "service_boundary", "what": "число",
+                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s" % (uncertain[f.pos], f.raw)})
+
     if offers:
         start, end, arg = offers[0]  # tail-first
         prefix = re.sub(r"(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*\Z", "", before[:start].rstrip()).strip()
@@ -4033,7 +4041,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         body = []
         for f in fb.items:
             if is_counter(before, f) and missing_counters[f.value] > 0 and any(a <= f.pos < b for a, b in service_spans):
-                service.append({"kind": "lost", "what": "число", "detail": f.raw})
+                if re.match(r"ещ[её]\s+один\b", uncertain.get(f.pos, ""), re.I):
+                    review(f)
+                    reviewed += 1
+                else:
+                    service.append({"kind": "lost", "what": "число", "detail": f.raw})
                 missing_counters[f.value] -= 1
             else:
                 body.append(f)
@@ -4139,9 +4151,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if len(possible) == missing and sorted(f.unit for f in items if f.pos not in uncertain) == sorted(
                         f.unit for f in ba.get(value, [])):
                     for f in possible:
-                        checks.append({"kind": "service_boundary", "what": label,
-                                       "detail": "Неясна граница служебной реплики: «%s». Возможно, потеряно число %s"
-                                       % (uncertain[f.pos], f.raw)})
+                        review(f)
                     continue
             if missing > 0 and value not in ba:
                 if value == "1" and one_in["after"]:
@@ -4995,7 +5005,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     counts: Dict[str, int] = {}
     for k in ("number", "date", "name", "url", "phone", "quote", "negation"):
         items = fb.of(k)
-        counts[k] = len(items) + ((len(omitted) + paired_years) if k == "number" else 0)
+        counts[k] = len(items) + ((len(omitted) + paired_years + reviewed) if k == "number" else 0)
         if k in ("number", "date", "name", "quote"):
             for key, group in service_items[k].items():
                 if in_service(k, group[0]):
@@ -5054,7 +5064,7 @@ def render(result: Dict) -> str:
 
 
 # START_BLOCK_RECEIPT
-# Copy script-owned counts verbatim (SKILL.md step 6; R-RECEIPT).
+# Verbatim counts: SKILL.md step 6; R-RECEIPT.
 RECEIPT_FORMS = (
     ("number", ("число", "числа", "чисел")),
     ("date", ("дата", "даты", "дат")),

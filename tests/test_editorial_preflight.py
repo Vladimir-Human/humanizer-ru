@@ -99,5 +99,51 @@ class EditorialPreflightTest(unittest.TestCase):
                 self.compare("Основная строка.\nПоследняя строка.\n", "Текст.", *args, rc=2)
 
 
+    def test_trusted_body_is_optional_and_never_changes_raw(self):
+        body = "Пётр сверил 42 листа."
+        tail = "Проверка: внесены 37 правок."
+        raw = body + " --- " + tail
+        default = self.compare(body, raw, "--suggest-notes", rc=1)
+        self.assertEqual(default["article"], default["raw"])
+        self.assertIn(("added", "число", "37"), self.findings(default["raw"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp, "статья.txt")
+            ref.write_bytes((body + "\r\n").encode("utf-8-sig"))
+            for before, after, side in [(body, raw, "answer"), (raw, body, "source")]:
+                with self.subTest(side=side):
+                    whole = self.compare(before, after, rc=1)["raw"]
+                    scoped = self.compare(before, after, "--" + side + "-body-file", str(ref), rc=0)
+                    self.assertEqual(scoped["raw"], whole)
+                    self.assertEqual(scoped["article"], self.compare(body, body, rc=0)["raw"])
+                    self.assertEqual(scoped["scope"], {"answer": [], "source": [],
+                                     "confirmed_prefix_chars": {side: len(body)}})
+            # The missing name and number in the article still count even if the note repeats them.
+            changed = "Сведения подтверждены."
+            ref.write_text(changed, encoding="utf-8")
+            note = changed + " *** " + body
+            report = self.compare(body, note, "--answer-body-file", str(ref), rc=1)
+            self.assertEqual(report["raw"]["errors"], [])
+            self.assertEqual(report["article"], self.compare(body, changed, rc=1)["raw"])
+            self.assertTrue({("lost", "число", "42"), ("lost", "имя или название", "Пётр")} <=
+                            self.findings(report["article"]))
+
+    def test_body_file_rejects_wrong_scope_instead_of_guessing(self):
+        body = "Отправляем форму."
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = Path(tmp, "статья.txt")
+            for supplied, raw, extra in (
+                (" ", body + " --- подпись", []),
+                ("Отправляем", body + " --- подпись", []),
+                (body, "Редколлегия: " + body + " --- подпись", []),
+                (body, body + "\n---\nподпись", []),
+                (body, body + " --- ", []),
+                (body, body + " --- подпись", ["--answer-note", "1:1"]),
+                (body, body + " --- подпись", ["--answer-body-file", str(ref)]),
+            ):
+                with self.subTest(supplied=supplied, raw=raw, extra=extra):
+                    ref.write_text(supplied, encoding="utf-8")
+                    self.compare(body, raw, "--answer-body-file", str(ref), *extra, rc=2)
+
+
 if __name__ == "__main__":
     unittest.main()

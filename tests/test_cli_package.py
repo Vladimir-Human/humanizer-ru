@@ -190,6 +190,29 @@ class CliPackageTest(unittest.TestCase):
             self.assertTrue(result.stderr)
             self.assertNotIn(b"Traceback", result.stderr)
 
+    def test_article_keeps_raw_and_direction_in_wheel(self):
+        src, edit, ref = [self.cwd / name for name in ("до.txt", "после.txt", "статья.txt")]
+        src.write_text("Обязательно проверьте журнал.", encoding="utf-8")
+        ref.write_text("Проверьте журнал.", encoding="utf-8")
+        edit.write_text("Проверьте журнал. --- Редактору: осталось 37 листов.", encoding="utf-8")
+        default = self._cli("article", src, edit)
+        self.assertEqual(default.returncode, 1, default.stderr)
+        whole = json.loads(default.stdout)
+        self.assertEqual(whole["raw"], whole["article"])
+        self.assertIn(("added", "число", "37"), {(e["kind"], e["what"], e["detail"]) for e in whole["raw"]["errors"]})
+        local = self._cli("article", src, edit, "--answer-body-file", ref)
+        self.assertEqual(local.returncode, 0, local.stderr)
+        scoped = json.loads(local.stdout)
+        self.assertEqual(scoped["raw"], whole["raw"])
+        self.assertEqual(scoped["article"]["errors"], [])
+        self.assertEqual(scoped["decision"], "manual_checks")
+        self.assertEqual([(c["kind"], c["what"]) for c in scoped["article"]["checks"]],
+                         [("modality", "ослабление повелительной формы")])
+        refused = self._cli("article", src, edit, "--answer-body-file", src)
+        self.assertEqual(refused.returncode, 2)
+        self.assertFalse(refused.stdout)
+        self.assertTrue(refused.stderr)
+
     def test_check_reports_and_two_stdin(self):
         path = self.cwd / "после правки.txt"
         path.write_bytes("Нужно оплатить картой.\r\n".encode())
