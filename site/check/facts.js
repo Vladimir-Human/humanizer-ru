@@ -20,7 +20,7 @@
  * _term_groups / _term_changes: compare explicit zones, duration qualifiers and per-object rate limits.
  * Lexicon: the units/currencies, number words, months, weekdays, hedges, names and modality tables.
  * strip_utm / _strip_tracking: urllib.parse behavior, chat paste cleanup and homoglyph folding.
- * extract: text -> Facts (numbers with units/currencies, dates, URLs, names, quotes, negations, code and sentences).
+ * extract: normalized text -> Facts. Facts.fork gives each side independent mutable records.
  * _quotes: same-line quotations outside code, including long direct speech. Unique word matches retain punctuation.
  * clause_spans / list_clauses / clause_span / is_list: comma/semicolon and unambiguous «и»-joined clauses.
  * _pair_dot_decimals: pair a dot time with the other text's decimal, by count and context.
@@ -1252,12 +1252,26 @@
     }
     class Fact {
         constructor(kind, value, raw, sent, pos, hedge = "", unit = "", speech = false) {
-            Object.assign(this, {kind, value, raw, sent, pos, hedge, unit, speech});
+            this.kind = kind;
+            this.value = value;
+            this.raw = raw;
+            this.sent = sent;
+            this.pos = pos;
+            this.hedge = hedge;
+            this.unit = unit;
+            this.speech = speech;
         }
     }
     class Facts {
         constructor() { this.items = []; this.sentences = []; this.starts = []; }
         of(kind) { return this.items.filter(f => f.kind === kind); }
+        fork() {
+            // Sentence and span indexes are read-only after extraction. Pairing short
+            // dates mutates individual records, and service filtering replaces items.
+            const copy = Object.assign(new Facts(), this);
+            copy.items = this.items.map(f => new Fact(f.kind, f.value, f.raw, f.sent, f.pos, f.hedge, f.unit, f.speech));
+            return copy;
+        }
     }
     function clause_spans(sentence) {
         const spans = [];
@@ -1717,12 +1731,11 @@
     // START_BLOCK_EXTRACT
     // START_CONTRACT: extract
     // PURPOSE: Pull the same checkable facts out of one text as check_facts.extract.
-    // INPUTS: text; edited: emphasis between a hedge and a number does not hide the hedge.
+    // INPUTS: text after tracking and prose stress normalization, identical rules on both sides.
     // OUTPUTS: Facts («время?» lacks a day part); pos and raw locate the original span in code points.
     // SIDE_EFFECTS: none outside internal regex/index caches.
     // END_CONTRACT: extract
-    function extract(text, edited = false, stripped = false) {
-        if (!stripped) text = _strip_tracking(text);
+    function extract(text) {
         const facts = new Facts();
         facts.calendar_years = new Map();
         const sents = split_sentences(text);
@@ -3432,6 +3445,7 @@
             if (hi - lo !== 1) return null;
             const nf = s_nums[lo];
             const ns = s_rels[lo], ne = ns + len(nf.raw);
+            if (ns === a) return null; // No text before the number to supply an item label.
             const got = _extract_item_label(slice(sent, a, ns), slice(sent, ne, b), is_first);
             return got === null ? null : [got[0], got[1], nf];
         }
@@ -4596,14 +4610,17 @@
         clear_text_views();
         hasAstral = ASTRAL_RX.test(before) || ASTRAL_RX.test(after);
         const before_st = _strip_tracking(before, true);
-        const after_st = _strip_tracking(after, true);
+        const after_st = before === after ? before_st : _strip_tracking(after, true);
         before = _strip_prose_stress(before_st);
-        after = _strip_prose_stress(after_st);
+        after = before_st === after_st ? before : _strip_prose_stress(after_st);
+        // Reuse parsing only within this call. Keep both stress-bearing originals
+        // for quotation checks and run the entire comparison even on equal prose.
+        const sameText = before === after;
         const prose_before = _mask_code_fences(before);
-        const prose_after = _mask_code_fences(after);
-        const fb = extract(before, false, true);
+        const prose_after = sameText ? prose_before : _mask_code_fences(after);
+        const fb = extract(before);
         flush_view_cache();
-        const fa = extract(after, true, true);
+        const fa = sameText ? fb.fork() : extract(after);
         flush_view_cache();
         function heading(fs, f) {
             const row = fs.sentences[f.sent];

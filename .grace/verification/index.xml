@@ -96,6 +96,8 @@
     <test file="tests/test_repo.py" title="test_site_rules_copy_and_chat_prompt_length" checks="the prompt has its markers, at most 4000 characters and no invisible characters (check_repo.py)" />
   </entry>
   <entry id="V-M-SITE-FACTS" module="M-SITE-FACTS" file="site/check/facts.js, facts-cli.js, scripts/check_site_facts.py" requirements="R-SITE-FACTS; R-HOLDOUT">
+    <test file="tests/test_site.py" title="test_facts_js_wave3_item_swaps_and_100kb_bounds" requirements="R-SITE-FACTS" coverage="partial: full comparison under 2 s for the public 100 KB suite, including repeated inputs, swaps and reorder controls" />
+    <test file="scripts/check_site_facts.py" title="Public Python and JS parity" requirements="R-RC-FACT-TOOLS.oracle" coverage="partial: structured reports and rendering on public pairs; engine agreement is not an independent oracle" />
     <test file="tests/test_site.py" title="test_facts_js_gives_the_same_report_as_check_facts and test_facts_js_wave3_item_swaps_and_100kb_bounds (4.4.0)" checks="every compare call of test_scripts.py and sampled saved eval answers give identical render output from check_facts.py and site/check/facts.js (2541 pairs in test_site.py, 0 mismatches; 100KB bounds and item-swap parity); check_site_facts.py redacts holdout5 prose in stdout by default" />
     <test file="scripts/check_site_facts.py" title="full parity run 2026-11-17 (4.3.0)" checks="4745 pairs (2275 from the tests), 0 mismatches" />
   </entry>
