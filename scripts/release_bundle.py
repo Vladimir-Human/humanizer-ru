@@ -39,7 +39,9 @@ FILES = ASSETS | {"manifest.json"}
 RUNNER_LABELS = {"freeze": "ubuntu-24.04", "linux-3.12": "ubuntu-24.04", "windows-3.12": "windows-latest",
                  "skill-3.8": "ubuntu-22.04", "skill-3.14": "ubuntu-24.04"}
 JOBS = set(RUNNER_LABELS)
-_NATIVE_STEPS = ("Сверить принятые байты и подготовить зависимости проверок", "Публичные проверки и паритет",
+_NATIVE_STEPS = ("Сверить принятые байты и подготовить зависимости проверок",
+                 "Подготовить локальные зависимости и Chromium для этого раннера",
+                 "Публичные проверки и паритет",
                  "Установка принятых wheel и проверка интеграций")
 _SKILL_STEP = ("Автономный навык без зависимостей в пустой папке",)
 REQUIRED_STEPS = {"freeze": ("Собрать комплект один раз",), "windows-3.12": _NATIVE_STEPS,
@@ -68,6 +70,7 @@ def ident(commit, run, attempt, base):
     for name in (commit, base):
         valid(name, r"[0-9a-f]{40}", "git SHA")
         need(name != "0" * 40, "Нулевой git SHA")
+    need(commit != base, "База сравнения совпадает с кандидатом")
     valid(run, r"[1-9][0-9]*", "run")
     valid(attempt, r"[1-9][0-9]*", "attempt")
     return dict(commit=commit, base=base, run=run, attempt=attempt)
@@ -295,12 +298,14 @@ def check_run(run, jobs, repo, identity):
 def check_archive_status(result, actor, run, digest):
     valid(actor, r"[1-9][0-9]*", "ID службы закрытой сверки")
     need(isinstance(result, list), "Неверный ответ статусов коммита")
-    statuses = [r for r in result if isinstance(r, dict) and r.get("context") == "humanizer/isolated-archive-v2"]
-    need(statuses and statuses[0].get("state") == "success" and
-         isinstance(statuses[0].get("creator"), dict) and statuses[0]["creator"].get("id") == int(actor),
+    context = "humanizer/isolated-archive-v2"
+    row = next((r for r in result if isinstance(r, dict) and
+                str(r.get("context")).casefold() == context), None)
+    need(row and row.get("context") == context and row.get("state") == "success" and
+         isinstance(row.get("creator"), dict) and row["creator"].get("id") == int(actor),
          "Нет действующей независимой отметки для этих байтов")
     match = re.fullmatch(re.escape(f"run={run} manifest={digest} proof=") + r"([1-9][0-9]{0,19})",
-                         statuses[0].get("description") or "")
+                         row.get("description") or "")
     need(match is not None, "Нет ссылки на закрытый CI этих байтов")
     return match.group(1)
 

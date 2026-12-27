@@ -54,6 +54,25 @@ def fake_bundle(p):
 
 
 class Admission(unittest.TestCase):
+    def test_distinct_push_base(self):
+        with self.assertRaises(ValueError):
+            r.ident(C, "35", "1", C)
+
+    def test_native_dependency_setup_required(self):
+        setup = "Подготовить локальные зависимости и Chromium для этого раннера"
+        for name in ("windows-3.12", "linux-3.12"):
+            for state in ("missing", "skipped", "failure", "duplicate"):
+                with self.subTest(name=name, state=state):
+                    run, jobs = fake_run()
+                    steps = next(job["steps"] for job in jobs["jobs"] if job["name"] == name)
+                    steps[:] = [s for s in steps if s["name"] != setup]
+                    if state == "duplicate":
+                        steps.extend([dict(name=setup, status="completed", conclusion="success")] * 2)
+                    elif state != "missing":
+                        steps.append(dict(name=setup, status="completed", conclusion=state))
+                    with self.assertRaises(ValueError):
+                        r.check_run(run, jobs, REPO, r.ident(C, "35", "1", B))
+
     def test_push_vs_pr_or_successor(self):
         run,jobs = fake_run()
         i = r.ident(C,"35","1",B)
@@ -131,6 +150,10 @@ class Admission(unittest.TestCase):
         rec = dict(context="humanizer/isolated-archive-v2",creator={"id":101},state="success",
                    description="run=35 manifest="+"e"*64+" proof=88")
         self.assertEqual(r.check_archive_status([rec],"101","35","e"*64), "88")
+        for state in ("failure", "success"):
+            newer = dict(rec, context=rec["context"].upper(), state=state)
+            with self.assertRaises(ValueError):
+                r.check_archive_status([newer, rec], "101", "35", "e"*64)
         with self.assertRaises(ValueError):
             r.check_archive_status([dict(rec, description="run=35 manifest="+"e"*64)], "101", "35", "e"*64)
         for rows,actor,run,digest in [([rec],"102","35","e"*64),([rec],"101","36","e"*64),
