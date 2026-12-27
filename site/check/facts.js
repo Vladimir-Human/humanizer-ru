@@ -5231,7 +5231,7 @@
             if (speech_b.get(key)) speech_a.set(key, f.speech && !speech_a.has(key) ? f.raw : null);
             if (!w.length || seen.has(key)) continue;
             seen.add(key);
-            if (!contains_indexed(before_words, before_q_idx, w)) checks.push({kind: "added", what: "цитата", detail: `«${added_excerpt || f.raw}»`});
+            if (!contains_indexed(before_words, before_q_idx, w, f.speech)) checks.push({kind: "added", what: "цитата", detail: `«${added_excerpt || f.raw}»`});
         }
         function punctuation(s) {
             // One empty entry per word: identical commas in different gaps are not equal.

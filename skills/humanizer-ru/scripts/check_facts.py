@@ -4448,7 +4448,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         if not w or key in seen:
             continue
         seen.add(key)
-        if not contains_indexed(before_words, before_q_idx, w):
+        if not contains_indexed(before_words, before_q_idx, w, f.speech):
             checks.append({"kind": "added", "what": "цитата", "detail": "«%s»" % (added_excerpt or f.raw)})
 
     def punctuation(s: str) -> List[str]:

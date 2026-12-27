@@ -43,6 +43,11 @@ def cases():
     for decorated in (start.replace(".", "!"), start.replace("кабель", "*кабель*").replace("крышку", "*крышку*")):
         yield "styling", start, decorated, "clean"
         yield "swap-styling", start, decorated.translate(str.maketrans("59", "95")), "номер шага"
+    direct = '«Проект "Ветер" руководит рабочим на объекте», — сказала Ирина.'
+    nested = direct.replace("«", '"').replace("»", '"').replace("—", "-")
+    yield "nested-quote", nested, direct, "clean"
+    yield "speech-inflection", nested, direct.replace("рабочим", "рабочими"), "speech-check"
+    yield "plain-to-speech", "Инженер руководит рабочим на объекте.", "«Инженер руководит рабочими на объекте», — сказала Ирина.", "speech-check"
     races = "Забег на 60 метров в 09:15. Забег на 80 метров в 12:45."
     altered = races.replace("09:15", "X").replace("12:45", "09:15").replace("X", "12:45")
     yield "race-time", races, altered, "clock-swap"
@@ -124,6 +129,8 @@ class ArticleAnchorTest(unittest.TestCase):
                 if expected == "clean":
                     self.assertFalse(report["errors"], report)
                     self.assertFalse([x for x in report["checks"] if x["kind"] == "added"], report)
+                elif expected == "speech-check":
+                    self.assertIn(("added", "цитата"), [(x["kind"], x["what"]) for x in report["checks"]])
                 elif expected == "clock-swap":
                     self.assertIn("привязка времени", [x["what"] for x in report["checks"]])
                 elif expected == "zero":
