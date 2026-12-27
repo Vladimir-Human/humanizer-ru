@@ -19,9 +19,9 @@
 """Сверка фактов до и после правки.
 
     python check_facts.py до.txt после.txt [--json] [--encoding cp1251]
-    Для stdin укажите - вместо одного пути.
+    stdin: -
 
-Код выхода: 0 — ошибок нет, 1 — есть ошибки, 2 — файл не читается или неверные аргументы.
+0: OK, 1: ошибки, 2: сбой ввода.
 """
 from __future__ import annotations
 
@@ -2133,8 +2133,7 @@ def _is_assistant_utm(param: str) -> bool:
 
 
 def strip_utm(url: str) -> Tuple[str, int]:
-    """Drop the assistant's utm_source tail, keep the author's utm tags, other parameters,
-    the '?' (when something is left) and the fragment."""
+    """Remove only assistant tracking."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -3531,6 +3530,11 @@ _INN = re.compile(
     r'([0-9]{10}(?:[0-9]{2})?)[ \t\u00a0\u202f]*[.;]?\r?$', re.M)
 
 
+def _distance_times(text):
+    for a, b in re.findall(r"(?i)(?<![\w.,])(\d{1,6} (?:кило)?метр(?:а|ов)?) в ((?:[01]?\d|2[0-3]):[0-5]\d)(?![\d:])", _fold_spaces(text.lower())):
+        yield (a,), b, (a, b)
+
+
 def _tax_links(text):
     for m in _INN.finditer(text):
         owner, digits = m.groups()
@@ -3555,6 +3559,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
     checks = []
     for kind, label, left, right in (
             ("date_binding", "дат", _date_links(fb, people_b), _date_links(fa, people_a)),
+            ("swap", "времени", _distance_times(before), _distance_times(after)),
             ("tax_binding", "ИНН", _tax_links(before), _tax_links(after))):
         if kind == "date_binding":
             left, right = list(left), list(right)
@@ -3564,7 +3569,7 @@ def _binding_checks(fb, fa, before, after, people_b, people_a):
             original = {tuple(raw): value for _, value, raw in left}
             edited = {tuple(raw): value for _, value, raw in right}
         delta = list(_link_changes(left, right))
-        if kind == "tax_binding":
+        if kind != "date_binding":
             mates = {row[1]: (row[2], row[5]) for row in delta}
             if not delta or len(mates) != len(delta) or any(
                     mates.get(row[2]) != (row[1], row[5]) for row in delta):
@@ -5074,7 +5079,7 @@ def plural(n: int, forms: Tuple[str, str, str]) -> str:
 
 
 def receipt(result: Dict) -> str:
-    """Summarise the deduplicated report; only lost errors can be listed in a receipt."""
+    """List only lost errors."""
     errors = result["errors"]
     if any(e["kind"] != "lost" for e in errors):
         return ""

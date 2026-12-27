@@ -43,6 +43,12 @@ def cases():
     for decorated in (start.replace(".", "!"), start.replace("кабель", "*кабель*").replace("крышку", "*крышку*")):
         yield "styling", start, decorated, "clean"
         yield "swap-styling", start, decorated.translate(str.maketrans("59", "95")), "номер шага"
+    races = "Забег на 60 метров в 09:15. Забег на 80 метров в 12:45."
+    altered = races.replace("09:15", "X").replace("12:45", "09:15").replace("X", "12:45")
+    yield "race-time", races, altered, "clock-swap"
+    yield "race-time-back", altered, races, "clock-swap"
+    yield "race-order", races, ". ".join(reversed(races[:-1].split(". "))) + ".", "clean"
+    yield "race-repeat", races + " " + races, altered + " " + races, "clock-swap"
     for amount in ("сто", "двести", "100"):
         yield "time-not-distance", f"Заплыв на {amount} метров в 16.", f"Заплыв на {amount} метров. До старта 16 метров.", "единица"
     for noun in ("Шаг", "Этап"):
@@ -118,6 +124,8 @@ class ArticleAnchorTest(unittest.TestCase):
                 if expected == "clean":
                     self.assertFalse(report["errors"], report)
                     self.assertFalse([x for x in report["checks"] if x["kind"] == "added"], report)
+                elif expected == "clock-swap":
+                    self.assertIn("привязка времени", [x["what"] for x in report["checks"]])
                 elif expected == "zero":
                     self.assertEqual(report["counts"]["number"], 0)
                 elif expected == "no-number":

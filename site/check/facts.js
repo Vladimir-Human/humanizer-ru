@@ -4142,6 +4142,13 @@
         r`[ \t\u00a0\u202f]*(?:(?:\r?\n|[,;:—–-])[ \t\u00a0\u202f]*)?ИНН[ \t\u00a0\u202f]*(?:[:№][ \t\u00a0\u202f]*)?` +
         r`([0-9]{10}(?:[0-9]{2})?)[ \t\u00a0\u202f]*[.;]?\r?$`, "m");
 
+    function* _distance_times(text) {
+        for (const m of finditer(r`(?<![\w.,])(\d{1,6} (?:кило)?метр(?:а|ов)?) в ((?:[01]?\d|2[0-3]):[0-5]\d)(?![\d:])`, _fold_spaces(lower(text)))) {
+            const [a, b] = m.groups();
+            yield [[a], b, [a, b]];
+        }
+    }
+
     function* _tax_links(text) {
         for (const m of _INN.finditer(text)) {
             const [owner, digits] = m.groups();
@@ -4181,6 +4188,7 @@
         const checks = [];
         for (const [kind, label, left, right] of [
             ["date_binding", "дат", _date_links(fb, people_b), _date_links(fa, people_a)],
+            ["swap", "времени", _distance_times(before), _distance_times(after)],
             ["tax_binding", "ИНН", _tax_links(before), _tax_links(after)]
         ]) {
             const ls = kind === "date_binding" ? Array.from(left) : left;
@@ -4193,7 +4201,7 @@
                 });
             }
             const delta = Array.from(_link_changes(ls, rs));
-            if (kind === "tax_binding") {
+            if (kind !== "date_binding") {
                 // Several disjoint reciprocal exchanges are still one field warning.
                 const mates = new Map(delta.map(row => [row[1], row]));
                 if (!delta.length || mates.size !== delta.length || !delta.every(row => {

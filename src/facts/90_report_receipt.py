@@ -61,7 +61,7 @@ def plural(n: int, forms: Tuple[str, str, str]) -> str:
 
 
 def receipt(result: Dict) -> str:
-    """Summarise the deduplicated report; only lost errors can be listed in a receipt."""
+    """List only lost errors."""
     errors = result["errors"]
     if any(e["kind"] != "lost" for e in errors):
         return ""

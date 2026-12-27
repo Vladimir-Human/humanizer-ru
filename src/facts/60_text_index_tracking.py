@@ -210,8 +210,7 @@ def _is_assistant_utm(param: str) -> bool:
 
 
 def strip_utm(url: str) -> Tuple[str, int]:
-    """Drop the assistant's utm_source tail, keep the author's utm tags, other parameters,
-    the '?' (when something is left) and the fragment."""
+    """Remove only assistant tracking."""
     try:
         parts = urlsplit(url)
     except ValueError:
