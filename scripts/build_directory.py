@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
-# PURPOSE: Build the plugin-only tree for Anthropic's plugin directory: the manifest and icon, the
-#          skill, both READMEs and the LICENSE. It is committed to the git branch `directory`. The
-#          portal's Validate and the later security scan read that branch, so eval/, scripts/,
-#          tests/ and the maintainers' notes (they name the icon, read FAL_KEY and add up to more
-#          than 1800 files) are not what a reviewer holds the listing for.
+# PURPOSE: Build the allowlisted plugin tree for Anthropic's directory: manifest, icon, skill,
+#          both READMEs and LICENSE. The directory reads the `directory` branch, not the full
+#          development checkout. Never include evaluation data, build tools or maintainer notes.
 # SCOPE: building and checking the tree. Making the branch is the git recipe in AGENTS.md. A README
 #        link to a path that is not in the tree becomes an absolute link to that path on main.
-#        The tree's plugin.json gets the directory's own name (DIRECTORY_NAME): the portal holds
-#        the name humanizer-ru as a look-alike of other plugins named humanizer, and passes
-#        humanizer-russian (portal Validate, 2026-10-29). main and the GitHub marketplace keep
-#        humanizer-ru. The release layout is fixed independently of the checkout. Validate every
-#        input and both README and manifest transformations before writing any file.
+#        Only name and displayName in plugin.json use DIRECTORY_NAME to distinguish the listing
+#        from similarly named plugins. main and the GitHub marketplace keep humanizer-ru.
+#        Validate the fixed release layout, inputs and transformations before writing any file.
 # DEPENDS: Python 3.8+ stdlib; scripts/skill_files.py.
 # LINKS: M-BUILD-DIRECTORY; V-M-BUILD-DIRECTORY; R-DIRECTORY.
 # END_MODULE_CONTRACT
