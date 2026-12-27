@@ -5,6 +5,8 @@ one draft for stock phrases and hidden characters, or compare an edit with the o
 
 [Check style](https://vladimir-human.github.io/humanizer-ru/check/) · [Compare drafts](https://vladimir-human.github.io/humanizer-ru/sverka/) · [Get the chat prompt](https://vladimir-human.github.io/humanizer-ru/sverka/#step1) · [Install the skill](#install) · [Русский](README.md)
 
+> **GitHub Pages 4.6.2: ARCHIVE QUALITY NOT VERIFIED.** The one-time site update is authorized on public evidence only, without a verified protected-archive result. [Exception scope](docs/pages-v462-public-once.md).
+
 ## Example
 
 > Before: “Если бюджет согласуют, осуществят оптимизацию маршрутов.”
