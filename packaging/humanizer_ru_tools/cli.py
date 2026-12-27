@@ -111,6 +111,33 @@ def _note_ranges(text, specs):
     return body, ranges
 
 
+def _note_hint(text):
+    """Propose, never apply, a final editorial paragraph after a clear break."""
+    lines = text.split("\n")
+    end = len(lines)
+    while end and not lines[end - 1].strip():
+        end -= 1
+    start = end
+    while start and lines[start - 1].strip() not in ("", "---", "***"):
+        start -= 1
+    if not start or not any(line.strip() for line in lines[:start - 1]):
+        return []
+    if any(re.match(r"^\s*(?:\x60{3}|~{3}|>)", line) for line in lines[:end]):
+        return []
+    tail = "\n".join(lines[start:end]).strip()
+    if len(tail) > 1200:
+        return []
+    offer = re.match(r"(?i)^[*_ ]*(?:если (?:нуж\w*|хотите)\b[^\n.!?]{0,90}?[,—–-]\s*)?"
+                     r"(?:я )?(?:могу (?:ещ[её] )?(?:переписать|сократить|адаптировать|"
+                     r"подготовить|предложить|сделать|доработать)|перепишу|сокращу|адаптирую)\b", tail)
+    if offer and re.search(r"(?i)\b(?:текст|верси|стат[ьей]|вариант|абзац|заголов|знак|символ|формулиров)\w*", tail):
+        return [[start + 1, end]]
+    if re.match(r"(?i)^[*_( ]*(?:объ[её]м(?: текста)?\s*[:—-]|в тексте\s+|≈)\s*"
+                r"[\d \u00a0\u202f]+(?:знак|символ|слов)\w*(?: с пробелами)?[.*) ]*$", tail):
+        return [[start + 1, end]]
+    return []
+
+
 def _article(args):
     """Operational second look only; neither editor-selected ranges nor this exit code admit a release."""
     from .scripts import check_facts
@@ -119,6 +146,8 @@ def _article(args):
                                      description="Локальная сверка полных текстов и подтверждённых границ статьи.")
     parser.add_argument("before", metavar="ДО")
     parser.add_argument("after", metavar="ПОСЛЕ")
+    parser.add_argument("--suggest-notes", action="store_true",
+                        help="Показать возможные редакторские приписки без изменения результата.")
     for option in ("source", "answer"):
         parser.add_argument("--" + option + "-note", action="append", default=[], metavar="N:M",
                             help="Подтверждённые строки заметки, от N до M включительно; можно повторить.")
@@ -143,8 +172,12 @@ def _article(args):
     raw = check_facts.compare(raw_source, raw_answer)
     article = check_facts.compare(source, answer) if left or right else raw
     decision = "article_errors" if article["errors"] else "manual_checks" if article["checks"] else "no_signals"
-    print(json.dumps({"raw": raw, "article": article, "scope": {"source": left, "answer": right},
-                      "decision": decision}, ensure_ascii=False))
+    result = {"raw": raw, "article": article, "scope": {"source": left, "answer": right},
+              "decision": decision}
+    if opts.suggest_notes:
+        result["suggested_notes"] = {"source": _note_hint(raw_source) if not left else [],
+                                     "answer": _note_hint(raw_answer) if not right else []}
+    print(json.dumps(result, ensure_ascii=False))
     return int(bool(article["errors"]))
 
 

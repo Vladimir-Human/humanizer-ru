@@ -4561,7 +4561,7 @@
             const row = fs.sentences[f.sent];
             const s = lstrip(row).replace(/^(?:(?:__|[>#*+-]|\d{1,2}[.)])\s*)+/, "");
             return f.pos - fs.starts[f.sent] === len(row) - len(s) && s.startsWith(f.raw) &&
-                /^(?:[.*]*$|(?:__|\*{0,2})(?:\.?$|:| [—–-] ))/.test(s.slice(f.raw.length));
+                /^(?:[.*]*$|\.(?:__?|\*{1,2})\s|(?:__|\*{0,2})(?:\.?$|:| [—–-] ))/.test(s.slice(f.raw.length));
         }
         const sides = [fb, fa], refCounts = [];
         const allHeads = sides.map(fs => [...fs.stage_refs.values(), ...fs.of("number")]
@@ -4595,7 +4595,7 @@
                     const tail = slice(fs.sentences[f.sent], f.pos - fs.starts[f.sent] + len(f.raw));
                     let title = strip(tail, " \t\r\n.*_:;—–-");
                     if (!title && f.sent + 1 < fs.sentences.length && !positions.has(f.sent + 1)) title = fs.sentences[f.sent + 1];
-                    let key = split_space(lower(title)).join(" ");
+                    let key = split_space(strip(lower(title).replace(/\*\*|__/g, ""), " .")).join(" ");
                     if (sole) key = key.replace(/[0-9]+/g, "#");
                     append_to(out, key, f);
                 }

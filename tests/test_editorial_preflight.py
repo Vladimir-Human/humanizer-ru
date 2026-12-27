@@ -40,6 +40,19 @@ class EditorialPreflightTest(unittest.TestCase):
     def findings(report):
         return {(e["kind"], e["what"], e["detail"]) for e in report["errors"]}
 
+    def test_hint_is_not_permission_to_ignore_a_fact(self):
+        src = "Доставили 17 книг.\r\n---\r\nЕсли хотите, могу переписать текст."
+        dst = "Доставили 18 книг.\n\nОбъём текста: 450 знаков.\n"
+        base = self.compare(src, dst, rc=1)
+        result = self.compare(src, dst, "--suggest-notes", rc=1)
+        self.assertEqual(result.pop("suggested_notes"), {"source": [[3, 3]], "answer": [[3, 3]]})
+        self.assertEqual(result, base)
+        for suffix in ("Если хотите, приходите на встречу.", "> Могу переписать текст.",
+                       "Объём раствора: 9 литров.", "Могу сделать стол."):
+            text = "Встреча завтра.\n\n" + suffix
+            same = self.compare(text, text, "--suggest-notes", rc=0)
+            self.assertEqual(same["suggested_notes"], {"source": [], "answer": []})
+
     def test_inside_and_after_body_do_not_change_raw(self):
         src = "На складе 18 кассет.\r\n\r\nПомета для редколлегии: ответ займёт 72 слова."
         dst = "На складе 18 кассет.\r\n\r\nКомментарий верстальщику: добавил 43 слова.\r\n\r\nОпись готова."

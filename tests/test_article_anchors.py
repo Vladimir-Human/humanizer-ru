@@ -17,6 +17,19 @@ process.stdout.write(JSON.stringify(pairs.map(([a,b]) => engine.compare(a,b))));
 
 
 def cases():
+    for noun in ("Шаг", "Этап"):
+        plain = f"{noun} 1. Возьмите ключ.\n{noun} 2. Откройте дверь."
+        for style in ("**", "__"):
+            marked = (f"{style}{noun} 1.{style} {style}Возьмите{style} ключ.\n"
+                      f"{style}{noun} 2.{style} Откройте дверь.")
+            changed = plain.replace("2.", "4.")
+            swapped = plain.replace("1.", "3.").replace("2.", "1.").replace("3.", "2.")
+            for left, right in ((plain, marked), (marked, plain)):
+                yield "rank-markup", left, right, "clean"
+            for value in (changed, swapped):
+                yield "rank-change", marked, value, "номер " + noun.lower() + "а"
+                yield "rank-change-back", value, marked, "номер " + noun.lower() + "а"
+            yield "real-quantity", marked, plain.replace("ключ.", "7 ключей."), "число"
     for head, order, act in (("Шаг", "второй", "откройте журнал"),
                              ("Этап", "четвёртый", "проверка креплений")):
         heading = f"{head} {order}: {act}."

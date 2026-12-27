@@ -1,8 +1,7 @@
 
 
 # START_CONTRACT: compare
-# PURPOSE: Detect losses, additions, rebindings and inversions. Flag uncertain service
-# boundaries and punctuation changes in uniquely paired speech.
+# PURPOSE: Compare facts, speech and possible editorial notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
@@ -193,9 +192,10 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     prose_after = _mask_code_fences(after)
     fb, fa = extract(before, stripped=True), extract(after, edited=True, stripped=True)
     def heading(fs, f):
-        s = re.sub(r"^(?:(?:__|[>#*+-]|\d{1,2}[.)])\s*)+", "", fs.sentences[f.sent].lstrip())
-        return (f.pos - fs.starts[f.sent] == len(fs.sentences[f.sent]) - len(s) and
-                s.startswith(f.raw) and re.match(r"[.*]*$|(?:__|\*{0,2})(?:\.?$|:| [—–-] )", s[len(f.raw):]))
+        row = fs.sentences[f.sent]
+        s = re.sub(r"^(?:(?:__|[>#*+-]|\d{1,2}[.)])\s*)+", "", row.lstrip())
+        return (f.pos - fs.starts[f.sent] == len(row) - len(s) and
+                s.startswith(f.raw) and re.match(r"[.*]*$|\.(?:__?|\*{1,2})\s|(?:__|\*{0,2})(?:\.?$|:| [—–-] )", s[len(f.raw):]))
 
     sides = fb, fa
     def heading_titles(fs, heads, single):
@@ -206,7 +206,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             title = tail.strip(" \t\r\n.*_:;—–-")
             if not title and f.sent + 1 < len(fs.sentences) and f.sent + 1 not in rows:
                 title = fs.sentences[f.sent + 1]
-            key = " ".join(title.lower().split())
+            key = " ".join(title.lower().replace("**", "").replace("__", "").strip(" .").split())
             if single:
                 key = re.sub(r"[0-9]+", "#", key)
             groups.setdefault(key, []).append(f)
