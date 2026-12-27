@@ -2026,7 +2026,7 @@
                 flush_taken();
             }
             let bare;
-            if (labels) for (const m of finditer(r`^ {0,3}(?:#{1,6}${rankGap})?(?:[*]{2}|__)?((шаг|этап)${rankGap}([а-я]+))(?=:)`, stages, "im")) {
+            if (labels) for (const m of finditer(r`^ {0,3}(?:#{1,6}${rankGap})?(?:[*]{2}|__)?((шаг|этап)${rankGap}([а-я]+))(?=:| [—–] )`, stages, "im")) {
                 const p = m.start(1), ordinal = _ORDINALS[lower(m.group(3))];
                 if (ordinal && ordinal[1] === "й" && free(p, m.end())) {
                     bare = bare || _unquoted_rows(text, all_fences);

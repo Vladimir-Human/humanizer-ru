@@ -46,6 +46,11 @@ def cases():
     for amount in ("сто", "двести", "100"):
         yield "time-not-distance", f"Заплыв на {amount} метров в 16.", f"Заплыв на {amount} метров. До старта 16 метров.", "единица"
     for noun in ("Шаг", "Этап"):
+        for dash in ("—", "–"):
+            a = f"{noun} третий {dash} сверьте деталь."
+            b = a.replace("третий", "девятый")
+            yield "dash", a, b, "число"
+            yield "dash-back", b, a, "число"
         for mark in ("**", "__", "  ##\u00a0"):
             close = mark if mark in ("**", "__") else ""
             title = f"{mark}{noun} третий:{close} Снимите крышку.\n{mark}{noun} четвёртый:{close} Закройте кран."
