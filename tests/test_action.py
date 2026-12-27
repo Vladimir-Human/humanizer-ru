@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -230,9 +231,24 @@ class Batch(unittest.TestCase):
         for rel in FILES:
             self.git("cat-file", "-e", "%s:%s" % (sha, rel), cwd=ROOT)
         self.git("diff", "--exit-code", "HEAD", "--", *FILES, cwd=ROOT)
+        # A sparse Actions checkout may be a promisor repository. Serving its
+        # history to pre-commit would lazily fetch excluded archive blobs.
+        # Export the exact committed package inputs into a complete local origin.
+        origin = self.repo.parent / "hook origin"
+        archive = self.repo.parent / "hook.zip"
+        self.git("archive", "--format=zip", "--output", archive, sha, "--",
+                 ".pre-commit-hooks.yaml", "pyproject.toml", "README.en.md", "LICENSE",
+                 "packaging", "skills", "prompt", cwd=ROOT)
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(origin)
+        self.git("init", "-q", cwd=origin)
+        self.git("-c", "core.autocrlf=false", "add", "--all", cwd=origin)
+        self.git("-c", "user.name=Integration fixture", "-c", "user.email=fixture@invalid.example",
+                 "commit", "-qm", "Package inputs from " + sha, cwd=origin)
+        revision = self.git("rev-parse", "HEAD", cwd=origin).decode().strip()
         config = ("repos:\n- repo: %s\n  rev: '%s'\n  hooks:\n"
                   "  - id: humanizer-ru-lint\n"
-                  "  - id: humanizer-ru-clean-paste-check\n" % (json.dumps(ROOT.as_uri()), sha))
+                  "  - id: humanizer-ru-clean-paste-check\n" % (json.dumps(origin.as_uri()), revision))
         self.put(".pre-commit-config.yaml", config.encode())
         self.git("add", "--", ".pre-commit-config.yaml")
         self.git("commit", "-qm", "configure hooks")

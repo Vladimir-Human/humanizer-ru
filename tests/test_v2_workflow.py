@@ -16,9 +16,11 @@ def bash():
     if os.name == "nt":
         git = shutil.which("git")
         if git:
-            shell = Path(git).resolve().parents[1] / "bin" / "bash.exe"
-            if shell.is_file():
-                return str(shell)
+            # Git may be in cmd, bin, mingw64/bin or ucrt64/bin.
+            for root in Path(git).resolve().parents[1:3]:
+                shell = root / "bin" / "bash.exe"
+                if shell.is_file():
+                    return str(shell)
         raise RuntimeError("Git Bash is required on Windows for the protected-step contract test")
     shell = shutil.which("bash")
     if not shell:

@@ -123,6 +123,12 @@ jobs:
           for rel in ("eval", "tests/test_eval.py", "tests/test_voice.py"):
               if Path(rel).exists() or Path(rel).is_symlink():
                   raise SystemExit(f"private-lane input in public worktree: {rel}")
+          # Windows may export an 8.3 alias (RUNNER~1) for the user temp
+          # directory. Keep the real-path and junction guards intact.
+          if os.name == "nt":
+              with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+                  for name in ("TEMP", "TMP", "TMPDIR"):
+                      print(f"{name}={tmp}", file=f)
           env = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(browsers))
           def cmd(*args):
               subprocess.run([sys.executable, "-I", "-m", *args], env=env, check=True)
