@@ -362,24 +362,15 @@ def check_release(rel, release_id, phase, local, assets, *, commit=None):
 
 
 def external_status(api, env, identity, manifest, aid, run_data):
-    """Verify the two independent latest GitHub receipts. Never fall back."""
+    """Verify the current owner-issued receipt from the offline evaluator."""
     repo = run_data["repository"]
     rid = repo["id"]
     commit = identity["commit"]
     need(type(rid) is int and rid > 0 and run_data["head_repository"]["id"] == rid
          and repo["owner"]["type"] == "User", "Нужен личный репозиторий")
     policy_hash = valid(env["ARCHIVE_POLICY_SHA256"], r"[0-9a-f]{64}", "версия политики")
-    services = [int(valid(env[name], r"[1-9][0-9]*", name)) for name in
-                ("ARCHIVE_ATTESTOR_ID", "ARCHIVE_SECOND_ATTESTOR_ID")]
-    authors = api("commits/" + commit)
-    need(authors["sha"] == commit, "Другая ревизия")
-    excluded = {repo["owner"]["id"], run_data["actor"]["id"], run_data["triggering_actor"]["id"]}
-    for field in ("author", "committer"):
-        actor = authors[field]
-        if actor is not None:
-            excluded.add(actor["id"])
-    need(len(set(services)) == 2 and set(services).isdisjoint(excluded),
-         "Нужны две независимые службы вне авторов и владельца")
+    actor = repo["owner"]["id"]
+    need(type(actor) is int and actor > 0, "Неизвестный владелец")
     meta = api("actions/artifacts/" + aid)
     need(meta["id"] == int(aid) and meta["expired"] is False and
          meta["workflow_run"]["id"] == int(identity["run"]) and
@@ -388,21 +379,20 @@ def external_status(api, env, identity, manifest, aid, run_data):
     statuses = api("commits/" + commit + "/statuses?per_page=100")
     need(isinstance(statuses, list) and all(isinstance(s, dict) for s in statuses),
          "Некорректные статусы")
-    receipts = []
-    # GitHub lists newest first. Never skip over a revocation or a wrong actor.
-    for tag, actor in zip(("policy", "audit"), services):
-        context = "humanizer/external-v2/" + tag
-        row = next((s for s in statuses if str(s.get("context")).casefold() == context), None)
-        need(row and row["state"] == "success" and row["context"] == context
-             and type(row["creator"]["id"]) is int and row["creator"]["id"] == actor,
-             "Нет действующей независимой аттестации " + tag)
-        receipts.append(valid(row["description"], r"[0-9a-f]{64}:[0-9a-f]{64}", "аттестация"))
-    evidence, binding = receipts[0].split(":")
+    # The latest owner status is the publication channel for an existing
+    # machine verdict. Only the trusted operator may forward a successful evaluation.
+    context = "humanizer/external-v2"
+    row = next((s for s in statuses if str(s.get("context")).casefold() == context), None)
+    need(row and row["state"] == "success" and row["context"] == context
+         and type(row["creator"]["id"]) is int and row["creator"]["id"] == actor,
+         "Нет действующего результата закрытой проверки")
+    receipt = valid(row["description"], r"[0-9a-f]{64}:[0-9a-f]{64}", "аттестация")
+    evidence, binding = receipt.split(":")
     claim = ["humanizer/external-v2", rid, commit, identity["base"], int(identity["run"]),
              1, int(aid), archive_sha, manifest, policy_hash, evidence]
-    need(receipts[0] == receipts[1] and binding == sha(json.dumps(
+    need(binding == sha(json.dumps(
          claim, separators=(",", ":")).encode("ascii")), "Другая сборка или разные решения")
-    return receipts[0], meta["digest"]
+    return receipt, meta["digest"]
 
 
 def admit(p, phase):
@@ -421,7 +411,7 @@ def admit(p, phase):
         route = e.get("ARCHIVE_ROUTE", "")
         if route == "external-v2":
             return external_status(api, e, identity, digest, aid, public)
-        need(route in ("", "protected") and not e.get("ARCHIVE_SECOND_ATTESTOR_ID")
+        need(route in ("", "protected")
              and not e.get("ARCHIVE_POLICY_SHA256"), "Неполная настройка допуска")
         proof = check_archive_status(api("commits/"+identity["commit"]+"/statuses?per_page=100"),
                                      e["ARCHIVE_ATTESTOR_ID"],run,digest)

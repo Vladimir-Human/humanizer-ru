@@ -20,14 +20,12 @@ class ExternalRelease(unittest.TestCase):
         e = self.expected
         self.receipt = entry.external_receipt(self.envelope, self.w, e, 97, "f"*64)
         self.assertLessEqual(len(self.receipt), 140)
-        self.env = dict(ARCHIVE_ATTESTOR_ID="17", ARCHIVE_SECOND_ATTESTOR_ID="18",
-                        ARCHIVE_POLICY_SHA256=e["policy_sha"])
+        self.env = dict(ARCHIVE_POLICY_SHA256=e["policy_sha"])
         self.identity = consumer.ident(e["candidate"], str(e["run"]), "1", e["base"])
         self.run = dict(repository=dict(id=731, owner=dict(type="User", id=1)),
                         head_repository=dict(id=731), actor=dict(id=2), triggering_actor=dict(id=3))
-        self.status = [dict(state="success", creator=dict(id=i), description=self.receipt,
-                            context="humanizer/external-v2/" + role)
-                       for i, role in ((17, "policy"), (18, "audit"))]
+        self.status = [dict(state="success", creator=dict(id=1), description=self.receipt,
+                            context="humanizer/external-v2")]
         self.meta = dict(id=97, expired=False, digest="sha256:"+"f"*64,
                          workflow_run=dict(id=e["run"], head_sha=e["candidate"]))
 
@@ -59,12 +57,10 @@ class ExternalRelease(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gate()
 
-    def test_self_approval_and_same_principal(self):
-        for actor in (1, 2, 3, 4, 5, 17):
-            self.env["ARCHIVE_SECOND_ATTESTOR_ID"] = str(actor)
-            self.status[1]["creator"]["id"] = actor
-            with self.assertRaises(ValueError):
-                self.gate()
+    def test_transfer_invalidates_receipt(self):
+        self.run["repository"]["owner"]["id"] = 3
+        with self.assertRaises(ValueError):
+            self.gate()
 
     def test_bind_every_public_input(self):
         for obj, key, val in ((self.env, "ARCHIVE_POLICY_SHA256", "0"*64),

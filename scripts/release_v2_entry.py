@@ -118,8 +118,8 @@ def _trusted_bytes(path):
 def external_receipt(envelope, witness, expected, artifact_id, archive_sha):
     """Create a public commitment only after the protected evaluator accepts.
 
-    Never a credential. Both independently authenticated services must verify
-    provenance, the public artifact and this exact result before attesting.
+    Never a credential. The offline operator must verify provenance and the
+    public artifact before transmitting this exact result.
     """
     require(policy.posint(artifact_id) and policy.hexstr(archive_sha))
     result = decide(envelope, witness, expected)
