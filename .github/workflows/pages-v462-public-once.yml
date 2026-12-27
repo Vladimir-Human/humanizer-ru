@@ -1,0 +1,54 @@
+name: "Pages 4.6.2 only — ARCHIVE QUALITY NOT VERIFIED"
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {contents: read, actions: read, statuses: read, deployments: read, pages: read}
+    steps:
+      - name: Require owner dispatch from protected main (first attempt)
+        shell: bash
+        run: |
+          test "$GITHUB_REPOSITORY" = Vladimir-Human/humanizer-ru
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_ACTOR_ID" = 39053957
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - name: "Public-only check — ARCHIVE QUALITY NOT VERIFIED"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/pages_v462_public_once.py admit
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        with:
+          name: pages-v462-public-only-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/v462-pages-tree
+          retention-days: 1
+  deploy:
+    if: github.repository == 'Vladimir-Human/humanizer-ru' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {contents: read, actions: read, statuses: read, deployments: read, pages: write, id-token: write}
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - name: "Recheck after manual approval — ARCHIVE QUALITY NOT VERIFIED"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/pages_v462_public_once.py recheck
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+        with:
+          artifact_name: pages-v462-public-only-${{ github.run_id }}-${{ github.run_attempt }}
+

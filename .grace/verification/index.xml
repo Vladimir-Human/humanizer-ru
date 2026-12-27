@@ -257,6 +257,9 @@
     <test file="tests/test_volna.py" requirements="R-VOLNA.build, R-VOLNA.shaping, R-VOLNA.preview" />
     <test file="tests/test_distribution.py" requirements="R-VOLNA.build" coverage="partial: fixed skill and plugin file lists exclude font files" />
   </entry>
+  <entry id="V-PAGES-462-PUBLIC" module="M-PAGES-462-PUBLIC" file="scripts/pages_v462_public_once.py" requirements="R-PAGES-462-PUBLIC.fixed" status="pending-host">
+    <test file="tests/test_pages_v462_public_once.py" checks="Reject wrong public pins, changed protection, non-owner or missing approval, later release, duplicate or uncertain deployment and modified artifact; positive public fixture only, no protected-quality evidence. Verify exact terminal failures of the two documented attempts: durable failure of first despite volatile Pages status, predeploy skip of second, no intervening deployment, safe official Pages transport rewrap, all 16 original file records, malformed or appended tar rejection; no fourth attempt; fixed public diagnostics." />
+  </entry>
   <gaps>
     <gap id="G-VOLNA-HOSTS" requirements="R-VOLNA.shaping">Editors choose their own shaping boundaries and color support. A browser or HarfBuzz result cannot certify another application, document format or export path.</gap>
     <gap id="G-PUBLIC-COPY" requirements="R-PUBLIC-COPY.guides">Review reader-facing copy against published files and installation examples on each release. Repository checks alone cannot verify the live GitHub body or the accuracy of prose.</gap>
