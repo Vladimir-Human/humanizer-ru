@@ -217,6 +217,7 @@
     <test file="tests/test_distribution.py" title="Independent installation" checks="Check skill ZIP and directory membership; run installed tools away from the checkout, with no archives or generator required." />
   </entry>
   <entry id="V-RC-ADAPTERS" module="M-RC-INTEGRATIONS" file="scripts/check_integrations.py" requirements="R-RC-DISTRIBUTION.adapters" status="pending-host">
+    <test file="scripts/check_browser.py, tests/test_browser_autofill_guard.py" title="Cold browser dictionary isolation" checks="A fresh profile must not fetch Hunspell dictionaries even if Chromium migrates the legacy language preference. NetLog must reject the dictionary tag even if the blank control also attempted the download. Unknown or application-origin egress still fails; the refusal proxy never forwards." />
     <test file="scripts/check_integrations.py" title="Installed paths" checks="Use the accepted bundle. Check CLI/wheel, stdio initialization/list/call and invalid arguments, Action and real pre-commit including staged vs working text, extension cancellation and stale selection; report skips separately from passes." />
     <test file="mcp/tests/test_server.py" title="MCP resources" checks="Require literal path-like text to remain text. Resolve bundled skill/SKILL.md and prompt/chat.md independently of cwd." />
   </entry>

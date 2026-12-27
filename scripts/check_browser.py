@@ -161,6 +161,10 @@ AUTOFILL_OFF_URL = "https://autofill-disabled.invalid/"
 AUTOFILL_OFF_HOSTS = frozenset(("autofill-disabled.invalid", "autofill.googleapis.com",
                                 "content-autofill.googleapis.com"))
 AUTOFILL_OFF_FEATURE = "AutofillServerCommunication"
+# Never calibrate a dictionary fetch in a blank profile. Chromium's
+# spellcheck_hunspell_dictionary annotation follows the job across host changes.
+HUNSPELL_DOWNLOAD_TAG = "117649486"
+HUNSPELL_DOWNLOAD_HOST = "redirector.gvt1.com"
 
 
 def disabled_features(argv):
@@ -177,7 +181,12 @@ def new_profile(profile):
     profile.mkdir(mode=0o700, exist_ok=False)
     d = profile / "Default"
     d.mkdir(mode=0o700)
-    prefs = {"autofill": {"profile_enabled": False, "credit_card_enabled": False},
+    # Hunspell can fetch a dictionary on first edit or native context menu.
+    # Clear both dictionary prefs: Chromium migrates the legacy language into
+    # an empty modern list. The switch is profile-local, never an egress waiver.
+    prefs = {"browser": {"enable_spellchecking": False},
+             "spellcheck": {"dictionary": "", "dictionaries": [], "use_spelling_service": False},
+             "autofill": {"profile_enabled": False, "credit_card_enabled": False},
              "credentials_enable_service": False, "profile": {"password_manager_enabled": False}}
     with (d / "Preferences").open("x", encoding="utf-8") as out:
         json.dump(prefs, out)
@@ -328,6 +337,8 @@ def _events(netlog):
             continue
         if e["type"] == alive and "traffic_annotation" in p:
             tags[s["id"]] = str(p["traffic_annotation"])
+            require(tags[s["id"]] != HUNSPELL_DOWNLOAD_TAG,
+                    "Hunspell dictionary download attempted in isolated Chromium")
         if e["type"] == start and "url" in p:
             requests.append((s["id"], p))
     require(requests, "No URL requests in NetLog; cannot attest startup coverage")
@@ -336,6 +347,8 @@ def _events(netlog):
         # Never learn this from the blank control. Match the observed traffic
         # annotation even if a future build redirects the same job to another host.
         host = (urlsplit(p["url"]).hostname or "").lower().rstrip(".")
+        require(host != HUNSPELL_DOWNLOAD_HOST and tag != HUNSPELL_DOWNLOAD_TAG,
+                "Hunspell dictionary tag or external download host reached in isolated Chromium")
         require(host not in AUTOFILL_OFF_HOSTS and tag != "88863520",
                 "Autofill server request attempted in isolated Chromium")
     return rows
@@ -1058,13 +1071,16 @@ def main(native=False):
             # The proxy never forwards. Also reject known autofill destinations
             # at CONNECT/HTTP level even if a Chromium build omits their URL job.
             for _, dest in deny.rejected:
-                require((urlsplit("//" + dest).hostname or "").lower().rstrip(".") not in AUTOFILL_OFF_HOSTS,
+                host = (urlsplit("//" + dest).hostname or "").lower().rstrip(".")
+                require(host != HUNSPELL_DOWNLOAD_HOST, "External dictionary host reached the refusal proxy")
+                require(host not in AUTOFILL_OFF_HOSTS,
                         "Autofill endpoint reached the refusal proxy")
             unexpected = set(deny.rejected) - proxy_bg
             require(not errors and not site.rejected and not unexpected,
                     "Unexpected application/network activity: %r; fixture rejects=%d; "
                     "uncalibrated deny-proxy targets=%r" % (errors, len(site.rejected), sorted(unexpected)))
             SUMMARY.append({"autofill_form_keyboard_control": True, "autofill_netlog_jobs": 0,
+                            "hunspell_dictionary_netlog_jobs": 0,
                             "netlog_profiles": 3, "baseline_matched_external_jobs": bg_jobs,
                             "nonforwarding_proxy_refusals_including_control": len(deny.rejected),
                             "egress_controls": {name: sorted(probes[url]) for name, url in zip(

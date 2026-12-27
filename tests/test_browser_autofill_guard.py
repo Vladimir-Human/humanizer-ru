@@ -52,6 +52,41 @@ class AutofillGuardTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "Autofill server request attempted"):
                         gate._events(p)
 
+    def test_new_profile_disables_spelling_and_legacy_dictionary_migration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "fresh"
+            gate.new_profile(profile)
+            prefs = json.loads((profile / "Default" / "Preferences").read_bytes())
+            self.assertIs(prefs["browser"]["enable_spellchecking"], False)
+            self.assertEqual(prefs["spellcheck"]["dictionary"], "")
+            self.assertEqual(prefs["spellcheck"]["dictionaries"], [])
+            self.assertIs(prefs["spellcheck"]["use_spelling_service"], False)
+
+    def test_dictionary_fetch_never_becomes_calibrated_background(self):
+        origin = "http://127.0.0.1:43123"
+        cases = ((117649486, "https://other.invalid/renamed"),
+                 ("changed", "https://redirector.gvt1.com./edgedl/chrome/dict/en-us.bdic"))
+        with tempfile.TemporaryDirectory() as tmp:
+            for tag, url in cases:
+                with self.subTest(tag=tag, url=url):
+                    path = self.events(tmp, [("local", origin + "/fixture"), (tag, url)])
+                    baseline = {gate._net_signature(str(tag), {"method": "GET", "url": url})}
+                    with self.assertRaisesRegex(RuntimeError, "Hunspell"):
+                        gate.verify_netlog(path, origin, baseline, {})
+
+    def test_unchanged_calibration_never_excuses_an_application_initiator(self):
+        origin = "http://127.0.0.1:43123"
+        url = "https://unrelated.invalid/browser-job"
+        baseline = {gate._net_signature("other", {"url": url, "method": "GET"})}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.events(tmp, [("local", origin + "/fixture"), ("other", url)])
+            self.assertEqual(gate.verify_netlog(path, origin, baseline, {}), 1)
+            data = json.loads(path.read_bytes())
+            data["events"][-1]["params"]["initiator"] = origin
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Unattributed or application-origin"):
+                gate.verify_netlog(path, origin, baseline, {})
+
     def test_unrelated_unknown_egress_still_fails(self):
         origin = "http://127.0.0.1:43123"
         with tempfile.TemporaryDirectory() as tmp:
