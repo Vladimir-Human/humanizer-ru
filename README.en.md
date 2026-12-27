@@ -36,6 +36,10 @@ npx skills add Vladimir-Human/humanizer-ru
   Look for missing, swapped or added numbers, amounts, dates, names, quotes, links and qualifiers
   such as «около» (about) and «не менее» (at least). Check what was set aside as notes after `---`.
   You can send the edit back to the style check.
+- [Humanizer Volna](font/) is an experimental proofreading font. Type «Это не просто кофе, это ритуал»
+  and a wave appears under «Это не просто». It recognizes 80 Russian phrases without changing the text.
+  [Download the TTF](https://github.com/Vladimir-Human/humanizer-ru/raw/refs/heads/main/site/font/HumanizerVolna.ttf)
+  for editors with OpenType contextual alternates, or [try the local demo](font/#проба-в-браузере).
 
 **Comparing prices?** The website updates separately. If the [site version](https://vladimir-human.github.io/humanizer-ru/llms.txt) is 4.5.0, the page has no «До / После» (before/after) view and can miss a second service at the same price.
 For [these examples](docs/facts.md#одинаковые-цены), run the [script from the repository](#directly-from-the-repository).
@@ -277,4 +281,4 @@ make it misleading to pool the rankings.
 
 ## License
 
-[MIT](LICENSE) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Notes on X](https://x.com/Vladimir_Human)
+[Code: MIT](LICENSE) · [Fonts: SIL OFL 1.1](site/font/OFL.txt) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Notes on X](https://x.com/Vladimir_Human)

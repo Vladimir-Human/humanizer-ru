@@ -368,10 +368,10 @@ def check_site(root: Path, version: str, problems: list) -> None:
         if (site_dir / page / "index.html").exists() and not (site_dir / page / asset).is_file():
             problems.append("site/%s/%s: нет файла, который загружает site/%s/index.html" % (page, asset, page))
     for p in sorted(site_dir.rglob("*")):
-        if p.is_file() and p.suffix in (".html", ".js", ".json", ".txt", ".xml"):
+        if p.is_file() and p.suffix in (".html", ".js", ".json", ".txt", ".xml", ".css"):
             _check_text_hygiene(p, p.relative_to(root).as_posix(), problems, ban_set=BIDI_AND_SPOOF)
 
-    for rel in ("site/index.html", "site/check/index.html", "site/sverka/index.html"):
+    for rel in ("site/index.html", "site/check/index.html", "site/sverka/index.html", "site/font/index.html"):
         hp = root / rel
         if not hp.exists():
             continue
@@ -531,7 +531,7 @@ def check_grace(root: Path, version: str, problems: list) -> None:
 
     if req_root is not None and graph_root is not None and ver_root is not None:
         all_ids = req_ids | inv_ids | mod_ids | flow_ids | ver_ids | gap_ids
-        for sub in ("skills", "scripts", "eval", "tests"):
+        for sub in ("skills", "scripts", "eval", "tests", "font"):
             base = root / sub
             if not base.exists():
                 continue

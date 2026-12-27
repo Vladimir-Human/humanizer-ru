@@ -43,9 +43,11 @@
     <module id="M-RC-WITNESS" file="scripts/release_v2_witness.py" purpose="Collect a fixed two-track comparison witness; no admission authority" depends="M-CHECK-SCRIPTS" />
     <module id="M-RC-POLICY" file="scripts/release_v2.py, scripts/release_v2_entry.py" purpose="Compare the witness to independently provisioned evidence and adjudicate exact report differences" depends="Python stdlib; trusted operator-provisioned authority outside candidate" />
     <module id="M-RC-INTEGRATIONS" file="scripts/check_integrations.py" purpose="Exercise built artifacts and adapters, compare with CLI, fail on missing mandatory capabilities" depends="M-RC-BUNDLE, M-RC-MCP, M-RC-ACTION, M-RC-PRECOMMIT, M-RC-EXT" />
+    <module id="M-VOLNA" file="font/build.py, font/phrases.json, font/source/, site/font/" purpose="Optional Russian proofreading face and script-free local specimen" depends="fontTools and Brotli at build time; pinned Golos Text master; vocabulary checked against M-LINT-STYLE" exports="HumanizerVolna.ttf, HumanizerVolna.woff2, OFL.txt and /font/" />
     <module id="M-PAGES-462-PUBLIC" file="scripts/pages_v462_public_once.py" purpose="Verify the fixed public v4.6.2 Pages artifact, fail closed on identity, protection or approval drift; no archive-quality claim" depends="M-RC-BUNDLE" />
   </modules>
   <flows>
+    <flow id="DF-VOLNA" modules="M-VOLNA M-LINT-STYLE" path="fixed phrases checked against the style catalog + OFL master -> offline font build -> local font files -> glyph selection in the editor; input text stays in place" />
     <flow id="DF-SKILL" path="user text -> M-SKILL (clean, anchors, rewrite) -> optional M-CLEAN-PASTE / M-CHECK-FACTS / M-LINT-STYLE -> edited text + 1-3 notes" />
     <flow id="DF-EVAL" path="briefs -> M-EVAL-CORPUS -> texts; systems.json -> M-EVAL-FETCH -> M-EVAL-RUN (API) or M-EVAL-BATCH (subagents) -> outputs -> M-EVAL-JUDGE (API, dsh:) or M-EVAL-BATCH (subagent judge) -> judgments -> M-EVAL-REPORT -> summary; outputs -> M-EVAL-PATTERNS -> patterns.md" />
     <flow id="DF-DIRECTORY" path="released main -> M-BUILD-DIRECTORY (rewrite links, verify) -> separately authorized update of branch directory -> manual Validate and Submit for that branch -> security scan of each new commit -> Anthropic review before publication of each version" />

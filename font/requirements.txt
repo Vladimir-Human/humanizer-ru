@@ -1,0 +1,4 @@
+# Only the offline font builder and its shaping tests use these wheels.
+fonttools==4.63.0
+Brotli==1.2.0
+uharfbuzz==0.57.0

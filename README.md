@@ -34,6 +34,9 @@ npx skills add Vladimir-Human/humanizer-ru
 - В [сверку фактов](https://vladimir-human.github.io/humanizer-ru/sverka/) вставьте исходник и ответ
   целиком. Сверка ищет пропуски и замены чисел, сумм, дат, имён, цитат, ссылок и оговорок вроде
   «около» и «не менее». Проверьте, что попало в заметки после `---`. Правку можно вернуть на проверку стиля.
+- [«Волна»](font/) — экспериментальный шрифт для вычитки. Наберите «Это не просто кофе, это ритуал»:
+  под «Это не просто» появится волна. В словаре 80 оборотов. [Скачайте TTF](https://github.com/Vladimir-Human/humanizer-ru/raw/refs/heads/main/site/font/HumanizerVolna.ttf)
+  для редактора с поддержкой контекстных вариантов OpenType или [откройте пример локально](font/#проба-в-браузере).
 
 **Сверяете цены?** Сайт обновляется отдельно. Если [версия сайта](https://vladimir-human.github.io/humanizer-ru/llms.txt) — 4.5.0, на странице нет блока «До / После», а вторая услуга за ту же цену может остаться незамеченной.
 Для [таких примеров](docs/facts.md#одинаковые-цены) запустите [скрипт из репозитория](#напрямую-из-репозитория).
@@ -257,4 +260,4 @@ python skills/humanizer-ru/scripts/check_facts.py до.txt после.txt --json
 
 ## Лицензия
 
-[MIT](LICENSE) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Разборы на X](https://x.com/Vladimir_Human)
+[Код — MIT](LICENSE) · [Шрифты — SIL OFL 1.1](site/font/OFL.txt) · [llms.txt](https://vladimir-human.github.io/humanizer-ru/llms.txt) · [Разборы на X](https://x.com/Vladimir_Human)
