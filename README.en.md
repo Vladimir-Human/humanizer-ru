@@ -14,7 +14,7 @@ one draft for stock phrases and hidden characters, or compare an edit with the o
 “If the budget is approved, the routes will be optimized.” One verb replaces a bureaucratic
 phrase. Approval is still a condition. Neither version says who will do the work.
 
-For Claude Code, Codex, Cursor, Gemini CLI and other clients supporting [Agent Skills](https://agentskills.io):
+For Claude Code, Codex, Cursor, Gemini CLI and other clients supporting [Agent Skills](https://agentskills.io), run this in a terminal with Git and Node.js 22.20+ (including `npx`):
 
 ```sh
 npx skills add Vladimir-Human/humanizer-ru
@@ -33,7 +33,10 @@ npx skills add Vladimir-Human/humanizer-ru
 - Paste the original and the full reply into the [fact check](https://vladimir-human.github.io/humanizer-ru/sverka/).
   Look for missing, swapped or added numbers, amounts, dates, names, quotes, links and qualifiers
   such as «около» (about) and «не менее» (at least). Check what was set aside as notes after `---`.
-  Open «До / После» (before/after) even if nothing was flagged. You can send the edit back to the style check.
+  You can send the edit back to the style check.
+
+**Comparing prices?** The website updates separately. If the [site version](https://vladimir-human.github.io/humanizer-ru/llms.txt) is 4.5.0, the page has no «До / После» (before/after) view and can miss a second service at the same price.
+For [these examples](docs/facts.md#одинаковые-цены), run the [script from the repository](#directly-from-the-repository).
 
 Try the **After** sentence above as the new source and compare it with each of these edits:
 
@@ -86,7 +89,8 @@ vacancies, theses and papers, or the [full bakery example](docs/editor.md#пос
 
 ## Install
 
-To edit drafts in a chat, run `npx skills add Vladimir-Human/humanizer-ru`. To update installed skills, run `npx skills update`.
+To install the skill, run `npx skills add Vladimir-Human/humanizer-ru`.
+If you installed the skill with `npx`, update just this skill with `npx skills update humanizer-ru`.
 
 To check text without rewriting it, choose a tool:
 
@@ -97,7 +101,7 @@ To check text without rewriting it, choose a tool:
 | Editor with MCP support | [Local server](mcp/README.md) to check style, clean pasted text and compare drafts |
 | Documentation project | [GitHub Action or pre-commit hooks](docs/ci-usage.md) |
 
-These tools are optional. [Download version 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.1). The website updates independently of the extensions.
+These tools are optional. [Download the latest release](https://github.com/Vladimir-Human/humanizer-ru/releases/latest).
 
 ### Version 3
 
@@ -107,8 +111,10 @@ and tagged `v3.36.4`.
 
 ### Claude.ai and manual installation
 
-Upload [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
-under Settings → Capabilities → Skills. Do not unpack it or upload the source-code ZIP.
+In Claude.ai, open **Plugins → Add → Upload plugin** and upload [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
+as is. Do not unpack it or upload the source-code ZIP.
+If your sidebar shows **Customize**, use **Customize → Skills → + → Create skill → Upload a skill** instead.
+[Claude Help Center](https://support.claude.com/en/articles/12512180-use-skills-in-claude#h_a4222fa77b).
 
 To install manually, copy `skills/humanizer-ru` into `~/.claude/skills/` for Claude Code or
 `~/.agents/skills/` for Codex. You should end up with `humanizer-ru/SKILL.md` inside the skills folder.
@@ -156,6 +162,8 @@ Gemini CLI also supports installation as an extension:
 gemini extensions install https://github.com/Vladimir-Human/humanizer-ru
 ```
 
+To update the extension, run `gemini extensions update humanizer-ru`.
+
 ## Scripts
 
 The three checks run locally using only the Python 3.8+ standard library. An agent with terminal
@@ -163,14 +171,21 @@ access runs the skill scripts itself. For manual checks, choose one of the two r
 
 ### CLI from a local wheel
 
-Download [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl), activate your Python environment and run the following commands in the download folder. The installer uses the local file without contacting PyPI.
+Download [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl). If you also use MCP, [update both packages together](mcp/README.md#установка-из-готовых-пакетов).
+
+Open a terminal in the download folder. If you don't have a Python virtual environment yet, create and activate one:
+
+- Windows (PowerShell): `py -m venv .venv`, then `.\.venv\Scripts\Activate.ps1`.
+- macOS and Linux: `python3 -m venv .venv`, then `. .venv/bin/activate`.
+
+Install without contacting PyPI. For a different version, substitute the filename you downloaded:
 
 ```sh
 python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.1-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-`humanizer-ru-tools --version` should print `4.6.1`. Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
+Check `humanizer-ru-tools --version` (`4.6.1` in this example). Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
 
 ```sh
 humanizer-ru-tools lint text.txt --max-score 5.0
@@ -190,7 +205,7 @@ Both routes use the same rules. None of the examples above change your files.
 
 - `lint` finds stock phrases outside quotes and code. It exits `1` only above an explicit `--max-score N` threshold.
 - `clean --check` exits `1` if it finds paste artifacts. Use `--in-place` to write changes.
-  In 4.6.1 backups use `.bak`, then the next free name such as `.bak.1`, `.bak.2` and so on.
+  Backups use `.bak`, then the next free name such as `.bak.1`, `.bak.2` and so on.
 - `check` exits `1` for errors (`errors`), `0` for warnings alone (`checks`). Counts in the
   «Сверка скриптом: …» summary refer to the original, not the edit.
 

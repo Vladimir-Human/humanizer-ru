@@ -1,7 +1,7 @@
 # Humanizer RU по stdio
 
-`humanizer-ru-tools-mcp` 4.6.1 подключает три инструмента из пакета
-`humanizer-ru-tools==4.6.1`. Сервер работает локально через официальный
+`humanizer-ru-tools-mcp` подключает три инструмента из пакета
+`humanizer-ru-tools` той же версии. Сервер работает локально через официальный
 Python SDK MCP v1. Он не слушает сетевой порт, не вызывает модель и не
 применяет правки к файлам. Линтер запускается как установленный модуль
 в отдельном Python-процессе; текст поступает на stdin, а не в аргументы
@@ -9,7 +9,9 @@ Python SDK MCP v1. Он не слушает сетевой порт, не выз
 
 ## Установка из готовых пакетов
 
-Нужен Python 3.10 или новее. Скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl). Активируйте виртуальное окружение и выполните в этой папке:
+Нужен Python 3.10 или новее. При первой установке и при обновлении берите оба файла из [одного выпуска](https://github.com/Vladimir-Human/humanizer-ru/releases/latest). Если обновить только команду для терминала, версия перестанет совпадать с той, которую требует сервер.
+
+Пример для 4.6.1: скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl). [Активируйте виртуальное окружение](../README.md#команда-из-локального-wheel) и выполните в этой папке:
 
 ```sh
 python -m pip install ./humanizer_ru_tools-4.6.1-py3-none-any.whl ./humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl

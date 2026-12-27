@@ -159,6 +159,25 @@ class Batch(unittest.TestCase):
         self.action("README.md", HR_CLEAN="false")
         self.assertIn("| README.md | %s |" % native["score"], self.summary.read_text(encoding="utf-8"))
 
+    def test_summary_shows_blocking_paste_after_many_style_warnings(self):
+        # R-RC-DISTRIBUTION.summary: without annotations the table must explain the exit code.
+        text = "Важно отметить. Следует подчеркнуть. Стоит заметить. «Мы успели%s»."
+        self.put("ok.md", (text % "").encode())
+        self.put("bad.md", (text % "[cite: 1]").encode())
+        self.local("ok.md")
+        table = self.local("ok.md", "bad.md", code=1).stdout.decode()
+        self.assertEqual(self.action("ok.md bad.md", 1, HR_REPORT="summary").stdout, b"")
+        self.assertEqual(self.summary.read_text(encoding="utf-8"), table)
+        ok, bad = table.splitlines()[-2:]
+        self.assertNotIn("Следы вставки", ok)
+        self.assertIn("Следы вставки: cite: 1", bad)
+        self.assertLess(bad.index("Следы вставки"), bad.index("Пустая подводка"))
+        self.assertEqual(bad.count("<br>"), 2)
+        both = self.local("bad.md", "--max-score", "0", "--report", "both", code=1).stdout.decode()
+        self.assertIn("выше порога", both.splitlines()[-1])
+        self.assertIn("Следы вставки", both.splitlines()[-1])
+        self.assertEqual(both.count("::warning file=bad.md"), 3)
+
     def test_action_bad_utf8_in_both_orders_and_precedence(self):
         self.put("плохой файл.md", b"abc\xffz")
         self.put("clean.md", CLEAN)

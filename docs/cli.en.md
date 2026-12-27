@@ -62,7 +62,7 @@ Unless you use `--check` or `--in-place`, that JSON also includes the cleaned `t
 Preview the result with `humanizer-ru-tools clean after.txt`. To write it back, run
 `humanizer-ru-tools clean after.txt --in-place`. This flag cannot be combined with `--check` or stdin.
 
-In 4.6.1 the cleaner saves `after.txt.bak` before atomic replacement. If the name is taken it
+Since 4.6.0 the cleaner saves `after.txt.bak` before atomic replacement. If the name is taken it
 chooses the next free suffix: `.bak.1`, `.bak.2`, and so on. It reports the backup path on `stderr`.
 If the backup fails, it leaves the original in place. No change means no new backup.
 `--no-backup` explicitly disables backups. In 4.5.0 another cleanup after changing the file could

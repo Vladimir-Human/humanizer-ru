@@ -14,7 +14,7 @@
 Вместо «осуществят оптимизацию» остался один глагол. Условие сохранилось. Кто займётся
 маршрутами, автор не сказал.
 
-Для Claude Code, Codex, Cursor, Gemini CLI и других агентов с поддержкой [Agent Skills](https://agentskills.io):
+Для Claude Code, Codex, Cursor, Gemini CLI и других агентов с поддержкой [Agent Skills](https://agentskills.io) выполните в терминале (нужны Git и Node.js 22.20+ с `npx`):
 
 ```sh
 npx skills add Vladimir-Human/humanizer-ru
@@ -31,8 +31,10 @@ npx skills add Vladimir-Human/humanizer-ru
   проекта в ChatGPT, Claude, DeepSeek, GigaChat или Алисе. Сайт сам текст в чат не отправит.
 - В [сверку фактов](https://vladimir-human.github.io/humanizer-ru/sverka/) вставьте исходник и ответ
   целиком. Сверка ищет пропуски и замены чисел, сумм, дат, имён, цитат, ссылок и оговорок вроде
-  «около» и «не менее». Проверьте, что попало в заметки после `---`. Раскройте «До / После»,
-  даже если замечаний нет. Правку можно вернуть на проверку стиля.
+  «около» и «не менее». Проверьте, что попало в заметки после `---`. Правку можно вернуть на проверку стиля.
+
+**Сверяете цены?** Сайт обновляется отдельно. Если [версия сайта](https://vladimir-human.github.io/humanizer-ru/llms.txt) — 4.5.0, на странице нет блока «До / После», а вторая услуга за ту же цену может остаться незамеченной.
+Для [таких примеров](docs/facts.md#одинаковые-цены) запустите [скрипт из репозитория](#напрямую-из-репозитория).
 
 Попробуйте сравнить строку «Стало» с тремя вариантами:
 
@@ -66,8 +68,8 @@ npx skills add Vladimir-Human/humanizer-ru
 
 ## Установка
 
-Для правки в чате установите навык командой `npx skills add Vladimir-Human/humanizer-ru`.
-Чтобы обновить установленные навыки, выполните `npx skills update`.
+Для первой установки навыка выполните `npx skills add Vladimir-Human/humanizer-ru`.
+Если уже установили навык через `npx`, обновите только его: `npx skills update humanizer-ru`.
 
 Для проверки текста без переписывания выберите инструмент:
 
@@ -78,7 +80,7 @@ npx skills add Vladimir-Human/humanizer-ru
 | В редакторе с поддержкой MCP | [Локальный сервер](mcp/README.md) для проверки стиля, очистки и сверки |
 | В проекте с документацией | [GitHub Action или хуки pre-commit](docs/ci-usage.md) |
 
-[Скачать инструменты версии 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/tag/v4.6.1). В состав навыка они не входят. Сайт обновляется отдельно.
+[Скачать готовые инструменты](https://github.com/Vladimir-Human/humanizer-ru/releases/latest). В состав навыка они не входят.
 
 ### Версия 3
 
@@ -88,8 +90,10 @@ npx skills add Vladimir-Human/humanizer-ru
 
 ### Claude.ai и ручная установка
 
-В Claude.ai загрузите [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
-целиком в Settings → Capabilities → Skills. Не распаковывайте его и не подменяйте архивом исходного кода.
+В Claude.ai откройте **Plugins → Add → Upload plugin** и загрузите [humanizer-ru-skill.zip](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip)
+целиком. Не распаковывайте его и не подменяйте архивом исходного кода.
+Если в боковом меню есть **Customize**, путь другой: **Customize → Skills → + → Create skill → Upload a skill**.
+[Справка Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude#h_a4222fa77b).
 
 Вручную скопируйте папку `skills/humanizer-ru` в `~/.claude/skills/` для Claude Code или
 `~/.agents/skills/` для Codex. Проверьте, что внутри есть `humanizer-ru/SKILL.md`.
@@ -138,6 +142,8 @@ git clone --depth 1 https://github.com/Vladimir-Human/humanizer-ru ~/.cursor/plu
 gemini extensions install https://github.com/Vladimir-Human/humanizer-ru
 ```
 
+Для обновления расширения выполните `gemini extensions update humanizer-ru`.
+
 ## Скрипты
 
 Скрипты работают локально на стандартной библиотеке Python 3.8+. Агент с терминалом
@@ -145,14 +151,21 @@ gemini extensions install https://github.com/Vladimir-Human/humanizer-ru
 
 ### Команда из локального wheel
 
-Скачайте [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl), активируйте окружение Python и выполните команды в папке с файлом. Установка не обращается к PyPI.
+Скачайте [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl). Если используете и MCP, [обновите оба пакета вместе](mcp/README.md#установка-из-готовых-пакетов).
+
+Откройте терминал в папке с файлом. Если у вас ещё нет виртуального окружения Python, создайте и активируйте его:
+
+- Windows (PowerShell): `py -m venv .venv`, затем `.\.venv\Scripts\Activate.ps1`.
+- macOS и Linux: `python3 -m venv .venv`, затем `. .venv/bin/activate`.
+
+Установите пакет без обращения к PyPI. Для другой версии подставьте имя скачанного файла:
 
 ```sh
 python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.1-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-Команда `humanizer-ru-tools --version` должна вывести `4.6.1`. После успешной самопроверки
+Проверьте версию: `humanizer-ru-tools --version` (в примере `4.6.1`). После успешной самопроверки
 перейдите в папку с текстами и подставьте имена своих файлов:
 
 ```sh
@@ -173,7 +186,7 @@ python skills/humanizer-ru/scripts/check_facts.py до.txt после.txt --json
 
 - `lint` ищет штампы вне цитат и кода. Код `1` возвращает только при превышении порога `--max-score N`.
 - `clean --check` даёт код `1`, если нашёл следы вставки. Для записи нужен `--in-place`.
-  В 4.6.1 первая копия сохраняется в `.bak`, следующие получают свободные имена `.bak.1`, `.bak.2` и т. д.
+  Первая копия сохраняется в `.bak`, следующие получают свободные имена `.bak.1`, `.bak.2` и т. д.
 - `check` даёт код `1` при ошибках (`errors`) и `0`, если есть только предупреждения (`checks`).
   В сводке «Сверка скриптом: …» счётчики относятся к исходнику.
 

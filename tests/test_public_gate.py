@@ -19,7 +19,7 @@ PUBLIC_MODULES = """
 test_accept_g_a test_acceptance test_action test_backup test_browser_autofill_guard
 test_build_facts test_bump_version test_clean_paste_extended test_cli_package
 test_clock_range test_distribution test_editor_ui test_extension test_facts_extended
-test_integration_facts test_integration_gate test_isolated_delta_counts test_links
+test_independent_price test_integration_facts test_integration_gate test_isolated_delta_counts test_links
 test_lint test_months test_narrative_stage_labels test_nyx_a test_nyx_b test_nyx_c
 test_nyx_d test_nyx_e test_nyx_f test_preserve_code test_preserve_url test_public_gate
 test_receipt_quotes test_relay_c test_relay_d test_release_bundle test_release_consumer_binding
@@ -219,6 +219,8 @@ class PublicGateContract(unittest.TestCase):
         # Keep the raw count unchanged. An entire module, one class of a still
         # present module, one case below a class minimum, or a required exact ID.
         for victims in ([CLOCK],
+                        ["test_independent_price.TypedPriceTest.test_directions_and_full_reports"],
+                        ["test_action.Batch.test_summary_shows_blocking_paste_after_many_style_warnings"],
                         [n for n in self.names if n.startswith("test_v2_workflow.")],
                         [n for n in self.names if n.startswith("test_repo.CheckScriptsTest.")],
                         candidates[80:], [BUNDLE_IDS[0]], [MODE_ID],
