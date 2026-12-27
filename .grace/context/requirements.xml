@@ -153,6 +153,12 @@
     <says>Explain the product, installation and limitations in the reader’s language. Keep operational procedures in maintainer documentation, separate from personal correspondence, account details and financial records.</says>
     <invariant id="R-PUBLIC-COPY.guides" owner="M-CHECK-REPO" proof="log">Release notes, changelog entries and installation guides describe shipped behavior and supported installation paths without personal paths, internal dataset identifiers or release-approval memos.</invariant>
   </requirement>
+  <requirement id="R-VOLNA" status="accepted" source="Optional Russian proofreading font, 2026-12-28">
+    <says>Show familiar phrases while typing, without changing the draft or making a claim about authorship.</says>
+    <invariant id="R-VOLNA.build" owner="M-VOLNA" proof="test">The pinned OFL master builds byte-identical TTF and WOFF2 files and a license notice offline. Embed attribution and license in each font. Keep the TTF under 128 KiB and WOFF2 under 48 KiB, outside the skill and plugin archives.</invariant>
+    <invariant id="R-VOLNA.shaping" owner="M-VOLNA" proof="test">Contextual alternates mark only complete vocabulary items within a shaping run, with Russian case variants, explicit ё/е pairs, stress accents and a single supported space. Preserve the character map, letter identity, clusters, advances and mark placement. Provide both red COLRv0 waves and printable monochrome outlines.</invariant>
+    <invariant id="R-VOLNA.preview" owner="M-VOLNA" proof="test">The separate preview uses only local HTML, CSS and a font, with no scripting, submission or storage. Toggling contextual alternates changes visible waves, not the input. Link to the full style check for contextual guidance.</invariant>
+  </requirement>
   <requirement id="R-RC-DISTRIBUTION" source="release acceptance contract">
     <invariant id="R-RC-DISTRIBUTION.adapters" owner="M-RC-CLI M-RC-MCP M-RC-ACTION M-RC-PRECOMMIT M-RC-EXT" proof="test">Check installed files, not a development checkout. A text argument must not open a path. Do not alter files by default. Invalid input must remain distinct from a finding. Stale browser selections must not be overwritten.</invariant>
     <invariant id="R-RC-DISTRIBUTION.summary" owner="M-RC-ACTION M-RC-CLI" proof="test">In the batch CLI and Action summary show blocking reasons before style tips within the three findings per file. Keep all requested annotations and exit codes. Source: 2026-12-27, identical summaries for exit 0 and 1 with three style tips and a paste marker.</invariant>

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Волна — шрифт для вычитки русского текста · humanizer-ru</title>
+  <meta name="description" content="Печатайте в браузере: шрифт сам подчеркнёт 80 русских оборотов. Попробуйте и скачайте Humanizer Volna для редактора или сайта.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="volna.css">
+</head>
+<body>
+  <!-- START_MODULE_CONTRACT
+       PURPOSE: The native switch changes the presentation of a local draft without rewriting it.
+       SCOPE: No script, form submission, telemetry or storage.
+       DEPENDS: volna.css, HumanizerVolna.woff2. LINKS: M-VOLNA; R-VOLNA.
+       END_MODULE_CONTRACT -->
+  <header>
+    <nav aria-label="Навигация">
+      <a class="brand" href="../">humanizer-ru</a>
+      <a href="../check/">Проверка стиля</a>
+      <a href="../sverka/">Сверка фактов</a>
+    </nav>
+  </header>
+  <main>
+    <!-- START_BLOCK_SPECIMEN -->
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <p class="label">Шрифт для вычитки</p>
+        <h1 id="title">Волна</h1>
+      </div>
+      <p class="lead">Шрифт подчёркивает 80 русских оборотов прямо при наборе. Вы решаете, что поправить.</p>
+      <div class="download">
+        <a class="button" href="HumanizerVolna.ttf" download>
+          <svg width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
+          </svg>Скачать TTF
+        </a>
+        <a href="HumanizerVolna.woff2" download>WOFF2 для сайта</a>
+      </div>
+    </section>
+
+    <div class="sheet">
+      <form autocomplete="off" aria-label="Проба шрифта">
+        <label class="label" for="draft">Черновик</label>
+        <input type="checkbox" role="switch" id="waves" checked>
+        <label class="toggle" for="waves">Подчёркивать<span aria-hidden="true"></span></label>
+        <textarea id="draft" rows="5" aria-describedby="hint privacy" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Напишите или вставьте текст…">Рады сообщить: с субботы паром ходит к маяку.
+Это не просто переправа, это 15 минут на воде.
+Первый рейс в 8:30.</textarea>
+        <div class="tools">
+          <p id="hint">Вставьте свой текст вместо примера.</p>
+          <button type="reset" title="Заменить черновик исходным примером">Вернуть пример</button>
+        </div>
+      </form>
+      <aside aria-labelledby="edit">
+        <svg class="ferry" viewBox="0 0 284 100" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M3 82h39m-28 8h56m121-8h55m-34 8h69M232 34q6-5 13 0 4-8 11-8M27 32q8 0 12 6 4-6 11-5"/>
+          <path class="red" d="M208 35a21 21 0 1 0-42 0z"/>
+          <path d="M75 50h102l8 12H69zm19 0V32h50l10 18m-44-18V19h9v13m18 0V8m-13 54V50m35 12V50"/>
+          <path class="red" d="M131 8h23l-5 5 5 5h-23z"/>
+          <path d="M85 32h56m-39 7v4m11-4v4m11-4v4M57 62h153l-19 15H70z" fill="currentColor"/>
+          <path class="white" d="M69 67h92m15 1h1m11 0h1"/>
+          <path class="water" d="M50 83q7-8 14 0t14 0 14 0 14 0 14 0 14 0 14 0 14 0 14 0 14 0M79 94q7-8 14 0t14 0 14 0 14 0 14 0 14 0"/>
+        </svg>
+        <h2 id="edit">Тот же анонс короче</h2>
+        <p>С субботы паром ходит к маяку. Первый рейс в 8:30. В пути 15&nbsp;минут.</p>
+      </aside>
+    </div>
+    <p id="privacy">Текст остаётся во вкладке. Шрифт не меняет буквы: из поля копируется обычный текст.</p>
+    <!-- END_BLOCK_SPECIMEN -->
+
+    <section class="guide" aria-label="Подсказки">
+      <details open>
+        <summary>Где заканчивается волна?</summary>
+        <p>В анонсе две подсказки: «Рады сообщить» и «Это не просто». Замените «просто переправа» на «простая переправа», и вторая волна исчезнет.</p>
+        <p>Шрифт видит знакомые слова даже в цитатах и коде. Он не знает, уместен ли оборот и кто его написал. Если нужны пояснения, откройте <a href="../check/">проверку стиля</a>.</p>
+      </details>
+      <details open>
+        <summary>Как установить шрифт?</summary>
+        <p>Скачайте <a href="HumanizerVolna.ttf" download>TTF</a>, откройте файл и нажмите «Установить». В редакторе выберите <b>Humanizer Volna</b> и включите контекстные варианты OpenType (<code>calt</code>). Для сайта возьмите <a href="HumanizerVolna.woff2" download>WOFF2</a>.</p>
+        <p>Наберите «Давайте разберёмся» или «ДАВАЙТЕ РАЗБЕРЕМСЯ» с одним пробелом. Без поддержки цвета волна будет одноцветной. Если редактор рисует слова по отдельности, она может не появиться.</p>
+        <p>Перед печатью или экспортом в PDF верните обычный шрифт, иначе волны могут попасть в готовый документ.</p>
+      </details>
+    </section>
+  </main>
+  <footer>
+    <span>Humanizer Volna · на основе Golos Text</span>
+    <a href="OFL.txt">Лицензия SIL OFL 1.1</a>
+    <a href="https://github.com/Vladimir-Human/humanizer-ru/tree/main/font">Словарь и сборка</a>
+  </footer>
+</body>
+</html>

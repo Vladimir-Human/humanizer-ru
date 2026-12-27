@@ -48,6 +48,15 @@ jobs:
           python-version: '3.12'
       - name: Подготовить сборщик
         run: python -m pip install setuptools==80.9.0 Pillow==11.3.0
+      - name: Проверить воспроизводимость шрифта и подсветку OpenType
+        shell: bash
+        run: |
+          set -eu
+          python -m venv "$RUNNER_TEMP/volna"
+          font_python="$RUNNER_TEMP/volna/bin/python"
+          "$font_python" -m pip install --only-binary=:all: --no-deps -r font/requirements.txt
+          "$font_python" font/build.py --check
+          "$font_python" font/test_shaping.py -v
       - name: Собрать комплект один раз
         id: freeze
         shell: bash

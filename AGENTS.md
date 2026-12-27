@@ -12,6 +12,7 @@ humanizer-ru помогает редактировать русский текс
 | `skills/humanizer-ru/scripts/` | `check_facts.py`, `clean_paste.py`, `lint_style.py`, `rules.json`: только стандартная библиотека Python 3.8+, офлайн |
 | `prompt/chat.md` | сжатый промпт для веб-чатов (до 4000 знаков между маркерами `prompt:start`/`prompt:end`, синхронизирован с `site/sverka/prompt.txt`) |
 | `site/` | страницы без внешних ресурсов; `check/cards.js` строит карточки, `sverka/diff.js` показывает различия. Введённый текст не отправляется. `sw.js` снимает старую регистрацию, а не устанавливает новый офлайн-кэш |
+| `font/`, `site/font/` | сборка и отдельная проба «Волны» без JS. После изменения словаря пересобери файлы, проверь `python font/build.py --check` и `python font/test_shaping.py`. Зависимости и лицензия: `font/README.md` |
 | `eval/` | слепое сравнение с другими навыками, пробы правил, калибровка линтера и человеческие контроли |
 | `scripts/` | `check_repo.py` (целостность репо, манифестов, `site/` и `.grace/`), `check_scripts.py` (свойства и `--against`), `check_site_facts.py` (полный паритет Python ↔ JS), `build_zip.py` (архив для Claude.ai в `dist/humanizer-ru-skill.zip`), `build_directory.py` (дерево для каталога Anthropic) |
 | `tests/` | тесты скриптов, JS-паритета, браузерного UX, репозитория и `eval/` |
