@@ -31,6 +31,9 @@ jobs:
           ACCEPT_MANIFEST: ${{ inputs.manifest }}
           ACCEPT_RELEASE: ${{ inputs.release }}
           ARCHIVE_ATTESTOR_ID: ${{ vars.ARCHIVE_ATTESTOR_ID }}
+          ARCHIVE_ROUTE: ${{ vars.ARCHIVE_ROUTE }}
+          ARCHIVE_SECOND_ATTESTOR_ID: ${{ vars.ARCHIVE_SECOND_ATTESTOR_ID }}
+          ARCHIVE_POLICY_SHA256: ${{ vars.ARCHIVE_POLICY_SHA256 }}
         run: python3 -I scripts/release_bundle.py admit "$RUNNER_TEMP/accepted" published
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

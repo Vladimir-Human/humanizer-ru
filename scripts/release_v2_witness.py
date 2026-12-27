@@ -8,12 +8,13 @@
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
 # Capture: bind canonical pairs while strict checks run; require full coverage.
-# main: fixed private machine pipe only; send small witness to separate authority image.
+# main: private machine pipe for witness or owner-only local file for review index.
 # END_MODULE_MAP
 """
 import contextlib
 import hashlib
 import io
+import json
 import os
 import stat
 import sys
@@ -99,12 +100,40 @@ class Capture:
                     comparison=self._commit(self.rows))
 
 
+def review_index(cap):
+    """Opaque local checklist. No answers, excerpts, names, verdicts or approvals."""
+    witness = cap.result()
+    rows = []
+    groups = set()
+    for key in sorted(cap.rows):
+        row = json.loads(cap.rows[key])
+        parts = policy._component_records(row["old"], row["new"])
+        if not parts:
+            continue
+        # Identical contexts can be viewed together. Approval always remains
+        # separate per pair/lane/component and bound to the authority context.
+        group = policy.sha([row[k] for k in ("source", "answer", "notes", "old", "new")])
+        groups.add(group)
+        rows.append(dict(pair=key[0], lane=key[1], group=group, components=sorted(parts)))
+    counts = {lane: sum(r["lane"] == lane for r in rows) for lane in policy.LANES}
+    policy.need(all(counts[k] == witness["totals"][k.lower() + "_changed"] for k in counts))
+    return dict(schema="review-index-v2", witness=witness, contexts=len(groups),
+                components=sum(len(r["components"]) for r in rows), rows=rows)
+
+
 def main(argv):
     try:
         policy.need(sys.flags.isolated and os.name == "posix" and os.geteuid() == 65534
                     and Path.cwd() == checker.ROOT == Path("/input"))
-        mode = os.fstat(1).st_mode
-        policy.need(stat.S_ISFIFO(mode) or stat.S_ISSOCK(mode))
+        out = os.fstat(1)
+        index = len(argv) == 2 and argv[0] == "--review-index"
+        if index:
+            policy.need(stat.S_ISREG(out.st_mode) and out.st_uid == os.geteuid()
+                        and out.st_mode & 0o077 == 0 and out.st_size == 0 and out.st_nlink == 1
+                        and os.lseek(1, 0, os.SEEK_CUR) == 0)
+            argv = argv[1:]
+        else:
+            policy.need(stat.S_ISFIFO(out.st_mode) or stat.S_ISSOCK(out.st_mode))
         base, = argv
         policy.need(policy.hexstr(base, 40))
         args = SimpleNamespace(isolated=True, against=base, rows=None, audited=[], show=0)
@@ -115,7 +144,6 @@ def main(argv):
             result = cap.result()
             policy.need(code == result["strict"]["rc"])
             manifest = Path("/bundle/manifest.json")
-            import json
             raw = manifest.read_bytes()
             m = json.loads(raw.decode("utf-8"))
             policy.need(policy.hexstr(m["commit"], 40) and m["base"] == base)
@@ -123,6 +151,10 @@ def main(argv):
                           manifest=hashlib.sha256(raw).hexdigest(),
                           artifact=_file(Path("/bundle/humanizer-ru-skill.zip")),
                           splitter=_file(checker.ROOT / "eval" / "evallib.py"))
+            if index:
+                checklist = review_index(cap)
+                checklist["witness"] = result
+                result = checklist
         sys.stdout.buffer.write(policy.canonical(result) + b"\n")
         return 0  # Successful machine transport, not a release result.
     except (Exception, SystemExit, KeyboardInterrupt):

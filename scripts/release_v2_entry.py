@@ -115,6 +115,22 @@ def _trusted_bytes(path):
         return f.read()
 
 
+def external_receipt(envelope, witness, expected, artifact_id, archive_sha):
+    """Create a public commitment only after the protected evaluator accepts.
+
+    Never a credential. Both independently authenticated services must verify
+    provenance, the public artifact and this exact result before attesting.
+    """
+    require(policy.posint(artifact_id) and policy.hexstr(archive_sha))
+    result = decide(envelope, witness, expected)
+    require(result["admitted"] is True and result["valid"] is True)
+    evidence = policy.sha(["offline-review-v2", envelope, witness, result])
+    claim = ["humanizer/external-v2", expected["repository"], expected["candidate"],
+             expected["base"], expected["run"], 1, artifact_id, archive_sha,
+             expected["manifest"], expected["policy_sha"], evidence]
+    return evidence + ":" + policy.sha(claim)
+
+
 def main(argv):
     global policy
     try:
@@ -128,7 +144,7 @@ def main(argv):
         entry = _trusted_bytes(HOME / "release_v2_entry.py")
         psha = policy.sha([["release_v2.py", hashlib.sha256(code).hexdigest()],
                            ["release_v2_entry.py", hashlib.sha256(entry).hexdigest()]])
-        base, candidate, run, protected, manifest, rc, repository = argv
+        base, candidate, run, protected, manifest, rc, repository, *external = argv
         require(run.isascii() and run.isdecimal() and protected.isascii() and protected.isdecimal()
                 and repository.isascii() and repository.isdecimal() and rc in ("0", "1"))
         expected = dict(base=base, candidate=candidate, run=int(run), protected_run=int(protected),
@@ -141,6 +157,12 @@ def main(argv):
         require(0 < len(packet) <= 4096)
         envelope = strict_json(_trusted_bytes(HOME / "authority.json"))
         witness = strict_json(packet)
+        if external:
+            flag, aid, archive_sha = external
+            require(flag == "--external-v2" and aid.isascii() and aid.isdecimal()
+                    and not aid.startswith("0"))
+            print(external_receipt(envelope, witness, expected, int(aid), archive_sha))
+            return 0
         result = decide(envelope, witness, expected)
         if not result["valid"]:
             return 2

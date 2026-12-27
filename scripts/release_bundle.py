@@ -361,6 +361,50 @@ def check_release(rel, release_id, phase, local, assets, *, commit=None):
              a.get("digest") == "sha256:" + sha(p.read_bytes()), "Вложение не совпадает: " + p.name)
 
 
+def external_status(api, env, identity, manifest, aid, run_data):
+    """Verify the two independent latest GitHub receipts. Never fall back."""
+    repo = run_data["repository"]
+    rid = repo["id"]
+    commit = identity["commit"]
+    need(type(rid) is int and rid > 0 and run_data["head_repository"]["id"] == rid
+         and repo["owner"]["type"] == "User", "Нужен личный репозиторий")
+    policy_hash = valid(env["ARCHIVE_POLICY_SHA256"], r"[0-9a-f]{64}", "версия политики")
+    services = [int(valid(env[name], r"[1-9][0-9]*", name)) for name in
+                ("ARCHIVE_ATTESTOR_ID", "ARCHIVE_SECOND_ATTESTOR_ID")]
+    authors = api("commits/" + commit)
+    need(authors["sha"] == commit, "Другая ревизия")
+    excluded = {repo["owner"]["id"], run_data["actor"]["id"], run_data["triggering_actor"]["id"]}
+    for field in ("author", "committer"):
+        actor = authors[field]
+        if actor is not None:
+            excluded.add(actor["id"])
+    need(len(set(services)) == 2 and set(services).isdisjoint(excluded),
+         "Нужны две независимые службы вне авторов и владельца")
+    meta = api("actions/artifacts/" + aid)
+    need(meta["id"] == int(aid) and meta["expired"] is False and
+         meta["workflow_run"]["id"] == int(identity["run"]) and
+         meta["workflow_run"]["head_sha"] == commit, "Артефакт не привязан к запуску")
+    archive_sha = valid(meta["digest"], r"sha256:[0-9a-f]{64}", "архив")[7:]
+    statuses = api("commits/" + commit + "/statuses?per_page=100")
+    need(isinstance(statuses, list) and all(isinstance(s, dict) for s in statuses),
+         "Некорректные статусы")
+    receipts = []
+    # GitHub lists newest first. Never skip over a revocation or a wrong actor.
+    for tag, actor in zip(("policy", "audit"), services):
+        context = "humanizer/external-v2/" + tag
+        row = next((s for s in statuses if str(s.get("context")).casefold() == context), None)
+        need(row and row["state"] == "success" and row["context"] == context
+             and type(row["creator"]["id"]) is int and row["creator"]["id"] == actor,
+             "Нет действующей независимой аттестации " + tag)
+        receipts.append(valid(row["description"], r"[0-9a-f]{64}:[0-9a-f]{64}", "аттестация"))
+    evidence, binding = receipts[0].split(":")
+    claim = ["humanizer/external-v2", rid, commit, identity["base"], int(identity["run"]),
+             1, int(aid), archive_sha, manifest, policy_hash, evidence]
+    need(receipts[0] == receipts[1] and binding == sha(json.dumps(
+         claim, separators=(",", ":")).encode("ascii")), "Другая сборка или разные решения")
+    return receipts[0], meta["digest"]
+
+
 def admit(p, phase):
     e = os.environ
     repo = valid(e["GITHUB_REPOSITORY"],r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+","репозиторий")
@@ -372,7 +416,13 @@ def admit(p, phase):
         raw = subprocess.check_output(["gh","api",prefix+route],timeout=60)
         return json.loads(raw)
     def run_gate():
-        check_run(api("actions/runs/"+run),api(f"actions/runs/{run}/attempts/1/jobs?per_page=100"),repo,identity)
+        public = api("actions/runs/"+run)
+        check_run(public,api(f"actions/runs/{run}/attempts/1/jobs?per_page=100"),repo,identity)
+        route = e.get("ARCHIVE_ROUTE", "")
+        if route == "external-v2":
+            return external_status(api, e, identity, digest, aid, public)
+        need(route in ("", "protected") and not e.get("ARCHIVE_SECOND_ATTESTOR_ID")
+             and not e.get("ARCHIVE_POLICY_SHA256"), "Неполная настройка допуска")
         proof = check_archive_status(api("commits/"+identity["commit"]+"/statuses?per_page=100"),
                                      e["ARCHIVE_ATTESTOR_ID"],run,digest)
         check_protected_run(api("actions/runs/"+proof),api(f"actions/runs/{proof}/attempts/1/jobs?per_page=100"),
@@ -385,6 +435,8 @@ def admit(p, phase):
                       commit=identity["commit"])
     proof = run_gate()
     meta = api("actions/artifacts/"+aid)
+    if e.get("ARCHIVE_ROUTE") == "external-v2":
+        need(proof[1] == meta["digest"], "Подменён архив между проверкой и загрузкой")
     wr = meta["workflow_run"]
     need(meta["id"] == int(aid) and meta["name"] == f"humanizer-460-{run}-1-{identity['commit']}"
          and meta["expired"] is False and wr["id"] == int(run) and wr["head_sha"] == identity["commit"]
@@ -420,8 +472,10 @@ def admit(p, phase):
         except BaseException:
             shutil.rmtree(p, ignore_errors=True)
             raise
+    evidence = ({"external_receipt": proof[0]} if e.get("ARCHIVE_ROUTE") == "external-v2"
+                else {"protected_run": proof})
     print(json.dumps(dict(status="verified", phase=phase, **identity, artifact=aid,
-                          repository=repo, manifest=digest, protected_run=proof, admission="humanizer-release-v2"),sort_keys=True))
+                          repository=repo, manifest=digest, **evidence, admission="humanizer-release-v2"),sort_keys=True))
 
 
 def main():
