@@ -333,7 +333,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                         bound_ends.add(end)
             flush_taken()
         bare = None
-        for m in re.finditer(rf"^(?:#{{1,6}} )?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
+        for m in re.finditer(rf"^ {{0,3}}(?:#{{1,6}}{_SPACE})?(?:[*]{{2}}|__)?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
             p = m.start(1)
             n, case = _ORDINALS.get(m[3].lower(), (0, ""))
             if case == "й" and free(p, m.end()):

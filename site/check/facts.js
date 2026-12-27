@@ -1492,7 +1492,10 @@
         // A scheduled hour can lack a day part. Neither duration nor «на» alone implies a clock.
         const left = _fold_spaces(slice(text, Math.max(0, start - 48), start));
         const distance = !unit && search(r`\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$`, left, "i");
-        if (distance && !/\p{Nd}\s*$/u.test(slice(left, 0, distance.start()))) return _canon_unit(distance.group(1));
+        if (distance) {
+            const q = /(\p{Nd}|[а-яё]+)\s*$/iu.exec(slice(left, 0, distance.start()));
+            if (!q || !(/\p{Nd}/u.test(q[1]) || Object.hasOwn(WORD_NUM, lower(q[1])))) return _canon_unit(distance.group(1));
+        }
         if (!["", "ч"].includes(unit) || len(value) > 2 || !/^\p{Nd}+$/u.test(value) || int(value) > 23) return unit;
         const cue = AT_HOUR_RX.search(left);
         // In «13 к 21» neither side is an hour.
@@ -2023,7 +2026,7 @@
                 flush_taken();
             }
             let bare;
-            if (labels) for (const m of finditer(r`^(?:#{1,6} )?((шаг|этап)${rankGap}([а-я]+))(?=:)`, stages, "im")) {
+            if (labels) for (const m of finditer(r`^ {0,3}(?:#{1,6}${rankGap})?(?:[*]{2}|__)?((шаг|этап)${rankGap}([а-я]+))(?=:)`, stages, "im")) {
                 const p = m.start(1), ordinal = _ORDINALS[lower(m.group(3))];
                 if (ordinal && ordinal[1] === "й" && free(p, m.end())) {
                     bare = bare || _unquoted_rows(text, all_fences);
@@ -4079,6 +4082,10 @@
             a = a0.filter(p => !b0.some(q => _same_person(p, q)));
             b = b0.filter(q => !a0.some(p => _same_person(p, q)));
         }
+        if (a.length > 1 && a.length === b.length && [...a, ...b].every(p => p.key.length > 1)) {
+            const parts = row => JSON.stringify(row.flatMap(p => p.key.map((word, i) => [i, word])).sort());
+            if (parts(a) === parts(b)) return [a[0], b.find(p => p.key[0] === a[0].key[0])];
+        }
         if (a.length !== 1 || b.length !== 1) return null;
         const src = a[0].key, edit = b[0].key;
         if (Math.min(src.length, edit.length) < 2) return null;
@@ -4599,7 +4606,7 @@
                     const tail = slice(fs.sentences[f.sent], f.pos - fs.starts[f.sent] + len(f.raw));
                     let title = strip(tail, " \t\r\n.*_:;—–-");
                     if (!title && f.sent + 1 < fs.sentences.length && !positions.has(f.sent + 1)) title = fs.sentences[f.sent + 1];
-                    let key = split_space(strip(lower(title).replace(/\*\*|__/g, ""), " .")).join(" ");
+                    let key = split_space(strip(lower(title).replace(/\*|__/g, ""), " .!?…")).join(" ");
                     if (sole) key = key.replace(/[0-9]+/g, "#");
                     append_to(out, key, f);
                 }

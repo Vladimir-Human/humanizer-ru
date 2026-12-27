@@ -32,7 +32,8 @@ def _calendar_day(day: int, month: int, year: str = "") -> bool:
 def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
     left = _fold_spaces(text[max(0, start - 48):start])
     if (not unit and (m := re.search(r"(?i)\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$", left))
-            and not re.search(r"\d\s*$", left[:m.start()])):
+            and not ((q := re.search(r"(?i)(\d|[а-яё]+)\s*$", left[:m.start()]))
+                     and (q[1].isdigit() or q[1].lower() in WORD_NUM))):
         return _canon_unit(m[1])
     if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
         return unit
@@ -221,7 +222,6 @@ def _quote_scan(text: str) -> str:
 
 
 def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
-    """Share spans across both stress modes."""
     quote_text = _fold_spaces(_quote_scan(text))
     out = []
     for m in QUOTE_RX.finditer(quote_text):

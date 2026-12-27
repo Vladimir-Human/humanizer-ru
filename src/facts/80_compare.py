@@ -206,7 +206,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             title = tail.strip(" \t\r\n.*_:;—–-")
             if not title and f.sent + 1 < len(fs.sentences) and f.sent + 1 not in rows:
                 title = fs.sentences[f.sent + 1]
-            key = " ".join(title.lower().replace("**", "").replace("__", "").strip(" .").split())
+            key = " ".join(title.lower().replace("*", "").replace("__", "").strip(" .!?…").split())
             if single:
                 key = re.sub(r"[0-9]+", "#", key)
             groups.setdefault(key, []).append(f)
@@ -390,7 +390,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         return "время" if f.unit == "время?" else f.unit
 
     def lost_unit(items: List[Fact], other: List[Fact]) -> Optional[Fact]:
-        """Return an input unit absent from a still-typed output."""
         have = {unit_of(f) for f in other if f.unit}
         if not have:
             return None

@@ -97,7 +97,7 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
 
 
 def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]], ...]:
-    """Removed spans, notes eligible for service dates, and offers (start, end, end of introductory words)."""
+    """Return removed spans, service dates and offer bounds."""
     before = _fold_spaces(before)
     seps = list(SERVICE_SEP_RX.finditer(before))
     parts, prev = [], 0
@@ -356,8 +356,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Extract enumeration groups (2+ parallel item-number clauses in one sentence or list block)
-    and all individual item-number clauses of `facts`."""
+    """Extract grouped and individual item-number clauses."""
     nums_by_sent: Dict[int, List[Fact]] = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
@@ -962,6 +961,11 @@ def _changed_person(left, right):
     if len(a) > 1 or len(b) > 1:
         a, b = ([p for p in a if not any(_same_key(p.key, q.key) for q in b)],
                 [q for q in b if not any(_same_key(p.key, q.key) for p in a)])
+    if len(a) == len(b) > 1 and min(len(p.key) for p in a+b) > 1:
+        def parts(row):
+            return Counter(x for p in row for x in enumerate(p.key))
+        if parts(a) == parts(b):
+            return a[0], next(p for p in b if p.key[0] == a[0].key[0])
     if len(a) != 1 or len(b) != 1:
         return None
     src, edit = a[0].key, b[0].key

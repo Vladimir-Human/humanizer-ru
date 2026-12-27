@@ -32,7 +32,27 @@ def cases():
             yield "distance-back", second, first, "clean"
             yield "distance-unit", first, f"Мост в {value} см отсюда.", "единица"
     yield "scheduled-race", "Старт на 100 метров в 9.", "Старт на 100 метров в 11.", "число"
+    for full in ("Анна Воронова и Марина Лескова", "Анна Борисовна Воронова и Марина Игоревна Лескова",
+                 "Анной Борисовной Вороновой и Мариной Игоревной Лесковой"):
+        prefix = "Говорили с " if full.startswith("Анной") else "Протокол подписали "
+        before = prefix + full + "."
+        after = before.replace("Воронов", "X").replace("Лесков", "Воронов").replace("X", "Лесков")
+        yield "surname-swap", before, after, "имя"
+        yield "intact-order", before, prefix + " и ".join(reversed(full.split(" и "))) + ".", "clean"
+    start = "Шаг 5: закрепить кабель.\nШаг 9: закрыть крышку."
+    for decorated in (start.replace(".", "!"), start.replace("кабель", "*кабель*").replace("крышку", "*крышку*")):
+        yield "styling", start, decorated, "clean"
+        yield "swap-styling", start, decorated.translate(str.maketrans("59", "95")), "номер шага"
+    for amount in ("сто", "двести", "100"):
+        yield "time-not-distance", f"Заплыв на {amount} метров в 16.", f"Заплыв на {amount} метров. До старта 16 метров.", "единица"
     for noun in ("Шаг", "Этап"):
+        for mark in ("**", "__", "  ##\u00a0"):
+            close = mark if mark in ("**", "__") else ""
+            title = f"{mark}{noun} третий:{close} Снимите крышку.\n{mark}{noun} четвёртый:{close} Закройте кран."
+            swapped = title.replace("третий", "X").replace("четвёртый", "третий").replace("X", "четвёртый")
+            yield "marked-swap", title, swapped, "номер " + noun.lower() + "а"
+            yield "marked-change", title, title.replace("третий", "девятый"), "число"
+            yield "marked-only", title, title.replace(mark, ""), "clean"
         plain = f"{noun} 1. Возьмите ключ.\n{noun} 2. Откройте дверь."
         for style in ("**", "__"):
             marked = (f"{style}{noun} 1.{style} {style}Возьмите{style} ключ.\n"

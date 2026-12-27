@@ -1055,7 +1055,8 @@ def _calendar_day(day: int, month: int, year: str = "") -> bool:
 def _hour_unit(text: str, start: int, end: int, value: str, unit: str) -> str:
     left = _fold_spaces(text[max(0, start - 48):start])
     if (not unit and (m := re.search(r"(?i)\b((?:кило)?метр(?:ов|ах)|в[её]рст(?:ах)?) +в +$", left))
-            and not re.search(r"\d\s*$", left[:m.start()])):
+            and not ((q := re.search(r"(?i)(\d|[а-яё]+)\s*$", left[:m.start()]))
+                     and (q[1].isdigit() or q[1].lower() in WORD_NUM))):
         return _canon_unit(m[1])
     if unit not in ("", "ч") or len(value) > 2 or not value.isdecimal() or int(value) > 23:
         return unit
@@ -1244,7 +1245,6 @@ def _quote_scan(text: str) -> str:
 
 
 def _quotes(text: str, matching: bool = False) -> List[Tuple[int, str, bool]]:
-    """Share spans across both stress modes."""
     quote_text = _fold_spaces(_quote_scan(text))
     out = []
     for m in QUOTE_RX.finditer(quote_text):
@@ -1603,7 +1603,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                         bound_ends.add(end)
             flush_taken()
         bare = None
-        for m in re.finditer(rf"^(?:#{{1,6}} )?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
+        for m in re.finditer(rf"^ {{0,3}}(?:#{{1,6}}{_SPACE})?(?:[*]{{2}}|__)?((шаг|этап){_SPACE}([а-я]+))(?=:)", scan, re.I | re.M) if labels else ():
             p = m.start(1)
             n, case = _ORDINALS.get(m[3].lower(), (0, ""))
             if case == "й" and free(p, m.end()):
@@ -2602,7 +2602,7 @@ def _pair_dot_decimals(mine: Facts, other: Facts) -> List[Dict]:
 
 
 def _service_regions(before: str, after_norm: str) -> Tuple[List[Tuple[int, ...]], ...]:
-    """Removed spans, notes eligible for service dates, and offers (start, end, end of introductory words)."""
+    """Return removed spans, service dates and offer bounds."""
     before = _fold_spaces(before)
     seps = list(SERVICE_SEP_RX.finditer(before))
     parts, prev = [], 0
@@ -2861,8 +2861,7 @@ def _extract_item_label(left: str, right: str, is_first_clause: bool) -> Optiona
 
 
 def _collect_item_data(facts: Facts, full_text: str):
-    """Extract enumeration groups (2+ parallel item-number clauses in one sentence or list block)
-    and all individual item-number clauses of `facts`."""
+    """Extract grouped and individual item-number clauses."""
     nums_by_sent: Dict[int, List[Fact]] = {}
     for n in facts.of("number"):
         nums_by_sent.setdefault(n.sent, []).append(n)
@@ -3467,6 +3466,11 @@ def _changed_person(left, right):
     if len(a) > 1 or len(b) > 1:
         a, b = ([p for p in a if not any(_same_key(p.key, q.key) for q in b)],
                 [q for q in b if not any(_same_key(p.key, q.key) for p in a)])
+    if len(a) == len(b) > 1 and min(len(p.key) for p in a+b) > 1:
+        def parts(row):
+            return Counter(x for p in row for x in enumerate(p.key))
+        if parts(a) == parts(b):
+            return a[0], next(p for p in b if p.key[0] == a[0].key[0])
     if len(a) != 1 or len(b) != 1:
         return None
     src, edit = a[0].key, b[0].key
@@ -3916,7 +3920,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             title = tail.strip(" \t\r\n.*_:;—–-")
             if not title and f.sent + 1 < len(fs.sentences) and f.sent + 1 not in rows:
                 title = fs.sentences[f.sent + 1]
-            key = " ".join(title.lower().replace("**", "").replace("__", "").strip(" .").split())
+            key = " ".join(title.lower().replace("*", "").replace("__", "").strip(" .!?…").split())
             if single:
                 key = re.sub(r"[0-9]+", "#", key)
             groups.setdefault(key, []).append(f)
@@ -4100,7 +4104,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
         return "время" if f.unit == "время?" else f.unit
 
     def lost_unit(items: List[Fact], other: List[Fact]) -> Optional[Fact]:
-        """Return an input unit absent from a still-typed output."""
         have = {unit_of(f) for f in other if f.unit}
         if not have:
             return None
