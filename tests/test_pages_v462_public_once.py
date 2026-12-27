@@ -1,6 +1,9 @@
 """Offline tests of the fixed one-off gate. No private inputs, network or writes."""
 import copy
 import hashlib
+import io
+import os
+import tarfile
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,7 +28,7 @@ class FakeAPI:
 
 class PublicOneOffTest(unittest.TestCase):
     def setUp(self):
-        self.rid = 101
+        self.rid = gate.FAILED_RUN + 1
         self.head = "c" * 40
         self.env = dict(GITHUB_REPOSITORY=gate.REPO, GITHUB_REF="refs/heads/main",
                         GITHUB_REF_PROTECTED="true", GITHUB_EVENT_NAME="workflow_dispatch",
@@ -35,7 +38,18 @@ class PublicOneOffTest(unittest.TestCase):
         row = {"id": self.rid, "path": gate.WORKFLOW, "event": "workflow_dispatch",
                "head_branch": "main", "head_sha": self.head, "run_attempt": 1,
                "repository": repo, "head_repository": repo, "actor": owner,
-               "triggering_actor": owner, "workflow_id": 77, "status": "in_progress"}
+               "triggering_actor": owner, "workflow_id": gate.FAILED_WORKFLOW, "status": "in_progress"}
+        prior = {**row, "id": gate.FAILED_RUN, "head_sha": gate.FAILED_HEAD,
+                 "status": "completed", "conclusion": "failure"}
+        self.prior_route = "actions/runs/" + str(gate.FAILED_RUN)
+        self.prior_jobs = self.prior_route + "/attempts/1/jobs?per_page=100"
+        self.status_route = "deployments/" + str(gate.FAILED_DEPLOYMENT) + "/statuses?per_page=100"
+        self.pages_route = "pages/deployments/" + gate.FAILED_HEAD
+        old_log = ("https://github.com/" + gate.REPO + "/actions/runs/" + str(gate.FAILED_RUN)
+                   + "/job/" + str(gate.FAILED_DEPLOY_JOB))
+        failed_deploy = {"id": gate.FAILED_DEPLOYMENT, "sha": gate.FAILED_HEAD,
+            "environment": "github-pages", "ref": "main", "task": "deploy", "creator": owner,
+            "performed_via_github_app": {"id": 15368}}
         self.run_route = "actions/runs/" + str(self.rid)
         self.history = "actions/workflows/pages-v462-public-once.yml/runs?branch=main&event=workflow_dispatch&per_page=100"
         self.approvals = self.run_route + "/approvals"
@@ -50,7 +64,22 @@ class PublicOneOffTest(unittest.TestCase):
             "environments/github-pages/deployment-branch-policies":
                 {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]},
             "pages": {"build_type": "workflow"},
-            self.history: {"total_count": 1, "workflow_runs": [row]},
+            self.history: {"total_count": 2, "workflow_runs": [prior, row]},
+            self.prior_route: prior,
+            self.prior_jobs: {"total_count": 2, "jobs": [
+                {"name": "admit", "id": gate.FAILED_ADMIT_JOB, "run_id": gate.FAILED_RUN,
+                 "status": "completed", "conclusion": "success"},
+                {"name": "deploy", "id": gate.FAILED_DEPLOY_JOB, "run_id": gate.FAILED_RUN,
+                 "status": "completed", "conclusion": "failure", "steps": [
+                    {"name": "Recheck after manual approval — ARCHIVE QUALITY NOT VERIFIED", "conclusion": "success"},
+                    {"name": "Run actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346", "conclusion": "failure"},
+                 ]},
+            ]},
+            "deployments?sha=" + gate.FAILED_HEAD + "&environment=github-pages&per_page=100": [failed_deploy],
+            "deployments/" + str(gate.FAILED_DEPLOYMENT): failed_deploy,
+            self.status_route: [{"id": gate.FAILED_STATUS, "state": "failure", "log_url": old_log}],
+            self.pages_route: {"status": "deployment_failed"},
+            "deployments?environment=github-pages&per_page=100": [failed_deploy],
             self.approvals: [{"state": "approved", "user": owner,
                               "environments": [{"id": 4, "name": "github-pages"}]}],
         })
@@ -89,18 +118,50 @@ class PublicOneOffTest(unittest.TestCase):
                     gate.approved_environment(self.api, self.rid)
 
     def test_no_repeat_after_success_or_uncertain_deploy(self):
+        prior = self.api.data[self.prior_route]
         current = self.api.data[self.run_route]
-        prior = {**current, "id": 100, "status": "completed", "conclusion": "success"}
-        self.api.data[self.history] = {"total_count": 2, "workflow_runs": [prior, current]}
+        self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
+        for k, new in (
+            (self.history, {"total_count": 3, "workflow_runs": [prior, current, {**current, "id": self.rid + 1}]}),
+            (self.history, {"total_count": 1, "workflow_runs": [current]}),
+            (self.prior_route, {**prior, "head_sha": "e" * 40}),
+            (self.prior_route, {**prior, "conclusion": "success"}),
+            (self.pages_route, {"status": "deployment_succeeded"}),
+            (self.pages_route, {"status": "deployment_in_progress"}),
+            (self.status_route, [{**self.api.data[self.status_route][0], "state": "success"}]),
+            (self.status_route, [{**self.api.data[self.status_route][0], "id": 1}]),
+        ):
+            with self.subTest(route=k), patch.dict(self.api.data, {k: new}), self.assertRaises(ValueError):
+                gate.runtime_context(self.api, self.env)
+
+    def test_full_newest_first_page_with_exact_anchor(self):
+        key = "deployments?environment=github-pages&per_page=100"
+        prior = self.api.data[key][0]
+        self.api.data[key] = [prior] + [{"id": prior["id"] - i} for i in range(1, 100)]
+        self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
+        self.api.data[key].reverse()
         with self.assertRaises(ValueError):
             gate.runtime_context(self.api, self.env)
-        prior["conclusion"] = "failure"
-        jroute = "actions/runs/100/attempts/1/jobs?per_page=100"
-        jobs = [{"name": "admit", "run_id": 100, "status": "completed", "conclusion": "failure"},
-                {"name": "deploy", "run_id": 100, "status": "completed", "conclusion": "skipped"}]
-        self.api.data[jroute] = {"total_count": len(jobs), "jobs": jobs}
+
+    def test_current_pending_deployment_not_confused_with_intervening(self):
+        key = "deployments?environment=github-pages&per_page=100"
+        prior = self.api.data[key][0]
+        pending = {**prior, "id": gate.FAILED_DEPLOYMENT + 1, "sha": self.head}
+        self.api.data[key] = [pending, prior]
+        self.api.data["actions/runs/" + str(self.rid) + "/attempts/1/jobs?per_page=100"] = {
+            "total_count": 2, "jobs": [
+                {"name": "admit", "run_id": self.rid, "id": 499, "status": "completed"},
+                {"name": "deploy", "run_id": self.rid, "id": 500, "status": "in_progress"},
+            ]}
+        status_key = "deployments/" + str(pending["id"]) + "/statuses?per_page=100"
+        self.api.data[status_key] = [{"state": "in_progress", "log_url": (
+            "https://github.com/" + gate.REPO + "/actions/runs/" + str(self.rid) + "/job/500")}]
         self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
-        jobs[1]["conclusion"] = "cancelled"
+        for wrong in ("success", "failure"):
+            with patch.dict(self.api.data, {status_key: [{**self.api.data[status_key][0], "state": wrong}]}):
+                with self.assertRaises(ValueError):
+                    gate.runtime_context(self.api, self.env)
+        pending["sha"] = "e" * 40
         with self.assertRaises(ValueError):
             gate.runtime_context(self.api, self.env)
 
@@ -162,6 +223,110 @@ class PublicOneOffTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.verify_release_inputs(api, stock, archive, output)
             self.assertFalse(output.exists())
+
+
+class TransportTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Normal checkout uses the adjacent stock script. Standalone delivery
+        # can point to the same byte-pinned public file without a full checkout.
+        p = Path(os.environ.get("HUMANIZER_PAGES_STOCK", P.with_name("release_bundle.py")))
+        if hashlib.sha256(p.read_bytes()).hexdigest() != gate.STOCK_SHA:
+            raise AssertionError("wrong stock verifier")
+        spec = importlib.util.spec_from_file_location("pages_stock", p)
+        cls.stock = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.stock)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.original = self.root / "artifact.tar"
+        self.files = {"check/p%d.txt" % i: ("file-%d" % i).encode() for i in range(15)}
+        self.files["index.html"] = b"index"
+        with tarfile.open(self.original, "w", format=tarfile.USTAR_FORMAT) as t:
+            for name, raw in self.files.items():
+                self._file(t, name, raw)
+        digest = self.stock.sha(self.original.read_bytes())
+        self.pin = patch.object(gate, "PAGES_TAR", digest)
+        self.pin.start()
+        self.addCleanup(self.pin.stop)
+
+    @staticmethod
+    def _file(t, name, raw):
+        m = tarfile.TarInfo(name)
+        m.size = len(raw)
+        t.addfile(m, io.BytesIO(raw))
+
+    def transport(self, *, wrong=None, extra=None, duplicate=False, link=False,
+                  bare_name=False, missing=False):
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as t:
+            for d in (".", "./check") + (("./unwanted",) if extra == "directory" else ()):
+                m = tarfile.TarInfo(d)
+                m.type = tarfile.DIRTYPE
+                t.addfile(m)
+            for i, (name, raw) in enumerate(self.files.items()):
+                if missing and i == 0:
+                    continue
+                path = ("" if bare_name and i == 0 else "./") + name
+                if link and i == 0:
+                    m = tarfile.TarInfo(path)
+                    m.type = tarfile.SYMTYPE
+                    m.linkname = "index.html"
+                    t.addfile(m)
+                else:
+                    self._file(t, path, b"changed" if wrong and i == 0 else raw)
+                if duplicate and i == 0:
+                    self._file(t, path, raw)
+            if extra == "file":
+                self._file(t, "./extra", b"surprise")
+            if extra == "traversal":
+                self._file(t, "./../escape", b"surprise")
+        return stream.getvalue()
+
+    def test_safe_extract_and_exact_normalized_contents(self):
+        dest = self.root / "site"
+        expected = gate.extract_web_tree(self.stock, self.original, dest)
+        self.assertEqual(len(expected), 16)
+        self.assertEqual(self.stock.tree_records(dest), expected)
+        self.assertEqual(gate.verify_transport_tar(self.stock, self.transport(), self.original), expected)
+        with self.assertRaises(ValueError):
+            gate.extract_web_tree(self.stock, self.original, dest)
+
+    def test_transport_red_cases_including_hidden_trailing_tar(self):
+        good = self.transport()
+        cases = [self.transport(wrong=True), self.transport(missing=True),
+                 self.transport(duplicate=True), self.transport(extra="directory"),
+                 self.transport(extra="file"), self.transport(extra="traversal"),
+                 self.transport(link=True), self.transport(bare_name=True),
+                 good + good, good + b"X"]
+        for i, raw in enumerate(cases):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                gate.verify_transport_tar(self.stock, raw, self.original)
+
+    def test_uploaded_artifact_requires_default_compressed_transport(self):
+        rid, head = 5, "c" * 40
+        n = "pages-v462-public-only-5-1"
+        for method in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED):
+            target = self.root / str(method)
+            target.mkdir()
+            payload = io.BytesIO()
+            with zipfile.ZipFile(payload, "w", compression=method) as z:
+                z.writestr("artifact.tar", self.transport())
+            raw = payload.getvalue()
+            meta = {"id": 222, "name": n, "expired": False,
+                    "workflow_run": {"id": rid, "repository_id": gate.REPO_ID,
+                        "head_repository_id": gate.REPO_ID, "head_branch": "main", "head_sha": head},
+                    "digest": "sha256:" + self.stock.sha(raw), "size_in_bytes": len(raw)}
+            api = FakeAPI({"actions/runs/5/artifacts?per_page=100": {"total_count": 1, "artifacts": [meta]},
+                           "actions/artifacts/222": meta})
+            with patch.object(gate, "download", lambda aid, dst: dst.write_bytes(raw)):
+                if method == zipfile.ZIP_DEFLATED:
+                    gate.uploaded_tar(api, self.stock, rid, head, target, self.original)
+                else:
+                    with self.assertRaises(ValueError):
+                        gate.uploaded_tar(api, self.stock, rid, head, target, self.original)
 
 
 if __name__ == "__main__":

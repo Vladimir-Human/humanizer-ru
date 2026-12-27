@@ -10,6 +10,8 @@ DEPENDS: byte-pinned M-RC-BUNDLE public functions and read-only GitHub API.
 END_MODULE_CONTRACT
 """
 import hashlib
+import io
+import tarfile
 import importlib.util
 import json
 import os
@@ -34,6 +36,14 @@ ARCHIVE = "b0e0de3f10dd60a98a7622b0b0cdbdc180ddf93564c8542b27688a4b5e1f812a"
 PAGES_TAR = "afd28d6500d181a016a07ed9b4564d4434d7de107008ce3425ca506258eea229"
 STOCK_SHA = "e559eabb19fdf67fec52ca1daa642897957a10850e7dfe5cd5f53b1372baaba4"
 ACTIVITY = 56999598926
+FAILED_RUN = 52183241964
+FAILED_HEAD = "4f43d2884b316f8a470c07ffb08b04c7e9139600"
+FAILED_WORKFLOW = 470851024
+FAILED_ADMIT_JOB = 161365422939
+FAILED_DEPLOY_JOB = 161365553337
+FAILED_DEPLOYMENT = 8889866110
+FAILED_STATUS = 25970593851
+UPLOAD_PAGES_ACTION = "7b1f4a764d45c48632c6b24a0339c27f5614fb0b"
 NOTICE = "ARCHIVE QUALITY NOT VERIFIED — Pages v4.6.2 only (public evidence)."
 
 
@@ -182,26 +192,97 @@ def runtime_context(api, env):
          and branches["branch_policies"][0]["name"] == "main"
          and branches["branch_policies"][0]["type"] == "branch"
          and api("pages")["build_type"] == "workflow", "Pages/branch policy changed")
-    # One successful publication only. Never retry a previous uncertain deploy.
+    # Exactly one recovery dispatch after the recorded terminal failure. No
+    # ambiguous result, earlier success, other prior attempt or later retry.
+    need(rid != FAILED_RUN and row["head_sha"] != FAILED_HEAD
+         and row["workflow_id"] == FAILED_WORKFLOW, "fresh recovery revision required")
     history = api("actions/workflows/pages-v462-public-once.yml/runs?branch=main&event=workflow_dispatch&per_page=100")
     rows = history["workflow_runs"]
-    need(history["total_count"] == len(rows)
-         and len({x["id"] for x in rows}) == len(rows)
-         and sum(x["id"] == rid for x in rows) == 1, "incomplete dispatch history")
-    for old in rows:
-        need(type(old["id"]) is int and old["workflow_id"] == row["workflow_id"], "dispatch history identity")
-        if old["id"] >= rid:
-            continue
-        need(old["run_attempt"] == 1 and old["status"] == "completed"
-             and old["conclusion"] == "failure", "prior dispatch outcome unsafe")
-        old_jobs = api("actions/runs/" + str(old["id"]) + "/attempts/1/jobs?per_page=100")
-        j = old_jobs["jobs"]
-        need(old_jobs["total_count"] == len(j) == 2
-             and {x["name"] for x in j} == {"admit", "deploy"}
-             and all(x["run_id"] == old["id"] and x["status"] == "completed" for x in j)
-             and {x["name"]: x["conclusion"] for x in j}
-             == {"admit": "failure", "deploy": "skipped"}, "prior deployment not ruled out")
+    need(history["total_count"] == len(rows) == 2
+         and {x["id"] for x in rows} == {FAILED_RUN, rid}
+         and all(x["workflow_id"] == FAILED_WORKFLOW for x in rows), "unexpected dispatch history")
+    prior = next(x for x in rows if x["id"] == FAILED_RUN)
+    need(prior["head_sha"] == FAILED_HEAD and prior["status"] == "completed"
+         and prior["run_attempt"] == 1 and prior["conclusion"] == "failure",
+         "recorded prior dispatch changed")
+    verify_prior_failure(api)
+    no_intervening_deployment(api, rid, row["head_sha"])
     return rid
+
+
+def verify_prior_failure(api):
+    """The sole retry exception: an exact failed attempt proven terminal by both APIs."""
+    prior = api("actions/runs/" + str(FAILED_RUN))
+    need(prior["id"] == FAILED_RUN and prior["workflow_id"] == FAILED_WORKFLOW
+         and prior["path"] == WORKFLOW and prior["head_sha"] == FAILED_HEAD
+         and prior["head_branch"] == "main" and prior["event"] == "workflow_dispatch"
+         and prior["repository"]["id"] == prior["head_repository"]["id"] == REPO_ID
+         and prior["actor"]["id"] == prior["triggering_actor"]["id"] == OWNER_ID
+         and prior["status"] == "completed" and prior["run_attempt"] == 1
+         and prior["conclusion"] == "failure", "wrong failed run")
+    jobs = api("actions/runs/" + str(FAILED_RUN) + "/attempts/1/jobs?per_page=100")
+    rows = jobs["jobs"]
+    need(jobs["total_count"] == len(rows) == 2
+         and {j["name"] for j in rows} == {"admit", "deploy"}
+         and all(j["run_id"] == FAILED_RUN and j["status"] == "completed" for j in rows),
+         "wrong failed jobs")
+    admit = next(j for j in rows if j["name"] == "admit")
+    deploy = next(j for j in rows if j["name"] == "deploy")
+    need(admit["id"] == FAILED_ADMIT_JOB and admit["conclusion"] == "success"
+         and deploy["id"] == FAILED_DEPLOY_JOB and deploy["conclusion"] == "failure",
+         "failed job identity")
+    checks = {s["name"]: s["conclusion"] for s in deploy["steps"]}
+    need(checks.get("Recheck after manual approval — ARCHIVE QUALITY NOT VERIFIED") == "success"
+         and checks.get("Run actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346") == "failure",
+         "failure not in Pages deployment")
+    deployments = api("deployments?sha=" + FAILED_HEAD + "&environment=github-pages&per_page=100")
+    need(isinstance(deployments, list) and len(deployments) == 1
+         and deployments[0]["id"] == FAILED_DEPLOYMENT, "ambiguous earlier deployment")
+    d = api("deployments/" + str(FAILED_DEPLOYMENT))
+    need(d["id"] == FAILED_DEPLOYMENT and d["sha"] == FAILED_HEAD and d["ref"] == "main"
+         and d["task"] == "deploy" and d["environment"] == "github-pages"
+         and d["creator"]["id"] == OWNER_ID
+         and d["performed_via_github_app"]["id"] == 15368, "wrong earlier deployment")
+    statuses = api("deployments/" + str(FAILED_DEPLOYMENT) + "/statuses?per_page=100")
+    log = ("https://github.com/" + REPO + "/actions/runs/" + str(FAILED_RUN)
+           + "/job/" + str(FAILED_DEPLOY_JOB))
+    need(isinstance(statuses, list) and 0 < len(statuses) < 100
+         and statuses[0]["id"] == FAILED_STATUS and statuses[0]["state"] == "failure"
+         and all(x["log_url"] == log and x["state"] in
+                 {"failure", "waiting", "queued", "in_progress"} for x in statuses)
+         and api("pages/deployments/" + FAILED_HEAD)["status"] == "deployment_failed",
+         "earlier deployment not demonstrably terminal failure")
+
+
+def no_intervening_deployment(api, rid, head):
+    entries = api("deployments?environment=github-pages&per_page=100")
+    need(isinstance(entries, list) and 0 < len(entries) <= 100
+         and all(type(x["id"]) is int for x in entries)
+         and all(a["id"] > b["id"] for a, b in zip(entries, entries[1:]))
+         and sum(x["id"] == FAILED_DEPLOYMENT for x in entries) == 1,
+         "deployment history unavailable")
+    # The exact anchor is present in the newest-first page. Older entries
+    # beyond that anchor are irrelevant, even if there are further pages.
+    start = next(i for i, x in enumerate(entries) if x["id"] == FAILED_DEPLOYMENT)
+    newer = entries[:start]
+    if not newer:
+        return
+    # After approval GitHub itself created the *current* deployment record;
+    # allow only that exact run's still-pending environment record.
+    need(len(newer) == 1 and newer[0]["sha"] == head
+         and newer[0]["environment"] == "github-pages" and newer[0]["ref"] == "main"
+         and newer[0]["task"] == "deploy" and newer[0]["creator"]["id"] == OWNER_ID,
+         "intervening Pages deployment")
+    jobs = api("actions/runs/" + str(rid) + "/attempts/1/jobs?per_page=100")
+    deploy = [j for j in jobs["jobs"] if j["name"] == "deploy" and j["run_id"] == rid]
+    need(jobs["total_count"] == len(jobs["jobs"]) == 2 and len(deploy) == 1
+         and deploy[0]["status"] in {"queued", "in_progress"}, "current deploy job not pending")
+    log = ("https://github.com/" + REPO + "/actions/runs/" + str(rid)
+           + "/job/" + str(deploy[0]["id"]))
+    states = api("deployments/" + str(newer[0]["id"]) + "/statuses?per_page=100")
+    need(isinstance(states, list) and 0 < len(states) < 100
+         and all(x["log_url"] == log and x["state"] in {"waiting", "queued", "in_progress"}
+                 for x in states), "current deployment already terminal or unrelated")
 
 
 def approved_environment(api, rid):
@@ -216,7 +297,77 @@ def approved_environment(api, rid):
          and matching[0]["user"]["id"] == OWNER_ID, "actual owner approval missing")
 
 
-def uploaded_tar(api, stock, rid, head, temp):
+def release_inventory(stock, original):
+    """Verify the release tar itself and get stock-verified exact member records."""
+    need(original.is_file() and not original.is_symlink()
+         and 0 < original.stat().st_size <= stock.LIMIT
+         and stock.sha(original.read_bytes()) == PAGES_TAR, "original Pages tar changed")
+    members = stock.inspect_asset(original)["members"]
+    need(len(members) == 16, "original member count")
+    return members
+
+
+def extract_web_tree(stock, original, dest):
+    """Never extractall: open only the exact already verified regular file entries."""
+    expected = release_inventory(stock, original)
+    need(not dest.exists() and not dest.is_symlink(), "new transport input tree required")
+    dest.mkdir(mode=0o755)
+    dest.chmod(0o755)
+    with tarfile.open(original, "r:") as t:
+        for m in t:
+            need(m.isreg() and not m.sparse and not m.linkname and m.name in expected,
+                 "unsafe original member")
+            # Stock inspect has validated Windows-safe, collision-free relative names.
+            name = stock.safe(m.name)
+            f = dest.joinpath(*name.split("/"))
+            need(dest.resolve() in f.resolve().parents, "extraction escape")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            for d in f.parents:
+                if d == dest:
+                    break
+                d.chmod(0o755)
+            raw = t.extractfile(m).read()
+            need(len(raw) == expected[name]["bytes"] and stock.sha(raw) == expected[name]["sha256"],
+                 "source member changed")
+            with f.open("xb") as handle:
+                handle.write(raw)
+            f.chmod(0o644)
+    need(stock.tree_records(dest) == expected, "transport input tree differs")
+    return expected
+
+
+def verify_transport_tar(stock, raw, original):
+    """Verify official GNU tar '.' envelope by normalized path and content only."""
+    expected = release_inventory(stock, original)
+    need(0 < len(raw) <= stock.LIMIT, "transport tar size")
+    parents = {"."}
+    for n in expected:
+        parts = n.split("/")
+        parents.update("/".join(parts[:i]) for i in range(1, len(parts)))
+    seen_dirs = set()
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as t:
+        def entries():
+            for m in t:
+                need(not m.sparse and not m.linkname and not m.pax_headers, "transport links or extended attributes")
+                if m.isdir():
+                    n = "." if m.name in (".", "./") else (
+                        m.name[2:] if m.name.startswith("./") else "")
+                    need(n in parents and n not in seen_dirs and m.size == 0, "unsafe transport directory")
+                    seen_dirs.add(n)
+                    continue
+                need(m.isreg() and m.name.startswith("./"), "transport must contain regular ./ paths")
+                n = stock.safe(m.name[2:])
+                need(n in expected, "unexpected file in transport")
+                yield n, m.size, lambda i=m: t.extractfile(i).read()
+        actual = stock.records(entries())
+        tail = raw[t.offset:]
+        need(len(raw) % 512 == 0 and len(tail) >= 1024 and not any(tail),
+             "transport trailing data or missing end markers")
+    need(seen_dirs == parents and actual == expected, "transport normalized content differs")
+    return actual
+
+
+def uploaded_tar(api, stock, rid, head, temp, original):
     """After manual environment approval, verify immutable one-file upload."""
     name = "pages-v462-public-only-" + str(rid) + "-1"
     rows = api("actions/runs/" + str(rid) + "/artifacts?per_page=100")
@@ -239,10 +390,12 @@ def uploaded_tar(api, stock, rid, head, temp):
          and "sha256:" + stock.sha(zpath.read_bytes()) == meta["digest"], "upload ZIP integrity")
     with zipfile.ZipFile(zpath) as z:
         need(z.namelist() == ["artifact.tar"], "upload contains unexpected entries")
+        need(z.infolist()[0].compress_type == zipfile.ZIP_DEFLATED, "official compressed transport required")
         [(label, size, reader)] = list(stock.zip_entries(z))
         need(label == "artifact.tar" and 0 < size <= stock.LIMIT, "uploaded member")
         raw = reader()
-        need(len(raw) == size and stock.sha(raw) == PAGES_TAR, "upload differs from pinned tar")
+        need(len(raw) == size, "transport ZIP member size")
+        verify_transport_tar(stock, raw, original)
 
 
 def main(argv):
@@ -259,14 +412,19 @@ def main(argv):
             dest = (Path(os.environ["RUNNER_TEMP"]) / "v462-pages-verified"
                     if argv[0] == "admit" else t / "rechecked")
             verify_release_inputs(read_api, stock, archive, dest)
-            if argv[0] == "recheck":
+            if argv[0] == "admit":
+                extract_web_tree(stock, dest / "artifact.tar",
+                                 Path(os.environ["RUNNER_TEMP"]) / "v462-pages-tree")
+            else:
                 approved_environment(read_api, rid)
-                uploaded_tar(read_api, stock, rid, os.environ["GITHUB_SHA"], t)
+                uploaded_tar(read_api, stock, rid, os.environ["GITHUB_SHA"], t, dest / "artifact.tar")
             need(runtime_context(read_api, os.environ) == rid, "workflow changed")
             if argv[0] == "recheck":
                 approved_environment(read_api, rid)
                 verify_metadata(read_api, stock)
         line = NOTICE + " Verified immutable public CI and all eight release assets."
+        if argv[0] == "recheck":
+            line += " All 16 website member paths and hashes match the original release tar; only the Pages transport envelope changed."
         print(line)
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf8") as f:
             f.write("## " + NOTICE + "\n\n" + line + " No protected review is asserted.\n")

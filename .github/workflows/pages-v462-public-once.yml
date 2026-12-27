@@ -9,7 +9,7 @@ jobs:
   admit:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {contents: read, actions: read, statuses: read, pages: read}
+    permissions: {contents: read, actions: read, statuses: read, deployments: read, pages: read}
     steps:
       - name: Require owner dispatch from protected main (first attempt)
         shell: bash
@@ -26,19 +26,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B scripts/pages_v462_public_once.py admit
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
           name: pages-v462-public-only-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/v462-pages-verified/artifact.tar
-          if-no-files-found: error
-          compression-level: 0
+          path: ${{ runner.temp }}/v462-pages-tree
           retention-days: 1
   deploy:
     if: github.repository == 'Vladimir-Human/humanizer-ru' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
     needs: admit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {contents: read, actions: read, statuses: read, pages: write, id-token: write}
+    permissions: {contents: read, actions: read, statuses: read, deployments: read, pages: write, id-token: write}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
