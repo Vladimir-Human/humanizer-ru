@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,12 +234,19 @@ class Batch(unittest.TestCase):
         # history to pre-commit would lazily fetch excluded archive blobs.
         # Export the exact committed package inputs into a complete local origin.
         origin = self.repo.parent / "hook origin"
-        archive = self.repo.parent / "hook.zip"
-        self.git("archive", "--format=zip", "--output", archive, sha, "--",
-                 ".pre-commit-hooks.yaml", "pyproject.toml", "README.en.md", "LICENSE",
-                 "packaging", "skills", "prompt", cwd=ROOT)
-        with zipfile.ZipFile(archive) as bundle:
-            bundle.extractall(origin)
+        # git archive can prefetch unrelated missing blobs in a partial clone.
+        # Read only selected tree entries by object ID, without archive filters.
+        entries = self.git("ls-tree", "-rz", sha, "--", ".pre-commit-hooks.yaml",
+                           "pyproject.toml", "README.en.md", "LICENSE",
+                           "packaging", "skills", "prompt", cwd=ROOT)
+        for entry in entries.rstrip(b"\0").split(b"\0"):
+            meta, name = entry.split(b"\t", 1)
+            mode, kind, oid = meta.split()
+            self.assertIn(mode, (b"100644", b"100755"))
+            self.assertEqual(kind, b"blob")
+            target = origin / name.decode("utf-8")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(self.git("cat-file", "blob", oid.decode("ascii"), cwd=ROOT))
         self.git("init", "-q", cwd=origin)
         self.git("-c", "core.autocrlf=false", "add", "--all", cwd=origin)
         self.git("-c", "user.name=Integration fixture", "-c", "user.email=fixture@invalid.example",
