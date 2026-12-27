@@ -43,18 +43,31 @@ FAILED_ADMIT_JOB = 161365422939
 FAILED_DEPLOY_JOB = 161365553337
 FAILED_DEPLOYMENT = 8889866110
 FAILED_STATUS = 25970593851
+# Before the second dispatch the Pages API explicitly returned deployment_failed
+# for FAILED_HEAD. It is a volatile status endpoint and can then return blank
+# after another environment deployment. The exact durable GitHub records remain.
+PREDEPLOY_RUN = 52184394743
+PREDEPLOY_HEAD = "694f3d23eaf2d69cec25287fc74198a884f44107"
+PREDEPLOY_ADMIT_JOB = 161369156552
+PREDEPLOY_JOB = 161369342105
+PREDEPLOY_DEPLOYMENT = 8890003733
+PREDEPLOY_STATUS = 25971041607
 UPLOAD_PAGES_ACTION = "7b1f4a764d45c48632c6b24a0339c27f5614fb0b"
 NOTICE = "ARCHIVE QUALITY NOT VERIFIED — Pages v4.6.2 only (public evidence)."
 
 
+class GateError(ValueError):
+    """A source-controlled public diagnostic, not an arbitrary API exception."""
+
+
 def need(condition, label):
     if not condition:
-        raise ValueError(label)
+        raise GateError(label)
 
 
 def read_api(route):
     data = subprocess.check_output(
-        ["gh", "api", "repos/" + REPO + "/" + route], timeout=60)
+        ["gh", "api", "repos/" + REPO + "/" + route], stderr=subprocess.DEVNULL, timeout=60)
     return json.loads(data)
 
 
@@ -62,7 +75,7 @@ def download(artifact, dest):
     need(type(artifact) is int and artifact > 0, "artifact id")
     with dest.open("xb") as out:
         subprocess.run(["gh", "api", "repos/" + REPO + "/actions/artifacts/"
-                        + str(artifact) + "/zip"], stdout=out, check=True, timeout=180)
+                        + str(artifact) + "/zip"], stdout=out, stderr=subprocess.DEVNULL, check=True, timeout=180)
 
 
 def stock_module():
@@ -192,20 +205,22 @@ def runtime_context(api, env):
          and branches["branch_policies"][0]["name"] == "main"
          and branches["branch_policies"][0]["type"] == "branch"
          and api("pages")["build_type"] == "workflow", "Pages/branch policy changed")
-    # Exactly one recovery dispatch after the recorded terminal failure. No
-    # ambiguous result, earlier success, other prior attempt or later retry.
-    need(rid != FAILED_RUN and row["head_sha"] != FAILED_HEAD
-         and row["workflow_id"] == FAILED_WORKFLOW, "fresh recovery revision required")
+    # Exactly the two documented failures, then one fresh final attempt only.
+    need(rid not in {FAILED_RUN, PREDEPLOY_RUN}
+         and row["head_sha"] not in {FAILED_HEAD, PREDEPLOY_HEAD}
+         and row["workflow_id"] == FAILED_WORKFLOW, "fresh final recovery revision required")
     history = api("actions/workflows/pages-v462-public-once.yml/runs?branch=main&event=workflow_dispatch&per_page=100")
     rows = history["workflow_runs"]
-    need(history["total_count"] == len(rows) == 2
-         and {x["id"] for x in rows} == {FAILED_RUN, rid}
+    need(history["total_count"] == len(rows) == 3
+         and {x["id"] for x in rows} == {FAILED_RUN, PREDEPLOY_RUN, rid}
          and all(x["workflow_id"] == FAILED_WORKFLOW for x in rows), "unexpected dispatch history")
-    prior = next(x for x in rows if x["id"] == FAILED_RUN)
-    need(prior["head_sha"] == FAILED_HEAD and prior["status"] == "completed"
-         and prior["run_attempt"] == 1 and prior["conclusion"] == "failure",
-         "recorded prior dispatch changed")
+    for old_run, old_head in ((FAILED_RUN, FAILED_HEAD), (PREDEPLOY_RUN, PREDEPLOY_HEAD)):
+        prior = next(x for x in rows if x["id"] == old_run)
+        need(prior["head_sha"] == old_head and prior["status"] == "completed"
+             and prior["run_attempt"] == 1 and prior["conclusion"] == "failure",
+             "recorded prior dispatch changed")
     verify_prior_failure(api)
+    verify_predeploy_failure(api)
     no_intervening_deployment(api, rid, row["head_sha"])
     return rid
 
@@ -249,9 +264,59 @@ def verify_prior_failure(api):
     need(isinstance(statuses, list) and 0 < len(statuses) < 100
          and statuses[0]["id"] == FAILED_STATUS and statuses[0]["state"] == "failure"
          and all(x["log_url"] == log and x["state"] in
+                 {"failure", "waiting", "queued", "in_progress"} for x in statuses),
+         "earlier durable deployment not demonstrably terminal failure")
+    # Blank is accepted ONLY for this exact old deployment whose nonempty
+    # terminal Pages state was explicitly verified before the second dispatch.
+    # The durable run, job, deployment and terminal status above are mandatory;
+    # a blank status is not itself proof of failure.
+    need(api("pages/deployments/" + FAILED_HEAD)["status"] in {"deployment_failed", ""},
+         "earlier Pages status contradicts documented terminal failure")
+
+
+def verify_predeploy_failure(api):
+    """Second attempt failed before deploy-pages, an exact separately proven case."""
+    prior = api("actions/runs/" + str(PREDEPLOY_RUN))
+    need(prior["id"] == PREDEPLOY_RUN and prior["workflow_id"] == FAILED_WORKFLOW
+         and prior["path"] == WORKFLOW and prior["head_sha"] == PREDEPLOY_HEAD
+         and prior["head_branch"] == "main" and prior["event"] == "workflow_dispatch"
+         and prior["repository"]["id"] == prior["head_repository"]["id"] == REPO_ID
+         and prior["actor"]["id"] == prior["triggering_actor"]["id"] == OWNER_ID
+         and prior["status"] == "completed" and prior["run_attempt"] == 1
+         and prior["conclusion"] == "failure", "wrong predeploy run")
+    jobs = api("actions/runs/" + str(PREDEPLOY_RUN) + "/attempts/1/jobs?per_page=100")
+    rows = jobs["jobs"]
+    need(jobs["total_count"] == len(rows) == 2
+         and {j["name"] for j in rows} == {"admit", "deploy"}
+         and all(j["run_id"] == PREDEPLOY_RUN and j["status"] == "completed" for j in rows),
+         "wrong predeploy jobs")
+    admit = next(j for j in rows if j["name"] == "admit")
+    deploy = next(j for j in rows if j["name"] == "deploy")
+    need(admit["id"] == PREDEPLOY_ADMIT_JOB and admit["conclusion"] == "success"
+         and deploy["id"] == PREDEPLOY_JOB and deploy["conclusion"] == "failure", "predeploy job identity")
+    checks = {s["name"]: s["conclusion"] for s in deploy["steps"]}
+    uploads = {s["name"]: s["conclusion"] for s in admit["steps"]}
+    need(uploads.get("Run actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b") == "success"
+         and checks.get("Recheck after manual approval — ARCHIVE QUALITY NOT VERIFIED") == "failure"
+         and checks.get("Run actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346") == "skipped",
+         "second attempt may have actually deployed")
+    deployments = api("deployments?sha=" + PREDEPLOY_HEAD + "&environment=github-pages&per_page=100")
+    need(isinstance(deployments, list) and len(deployments) == 1
+         and deployments[0]["id"] == PREDEPLOY_DEPLOYMENT, "ambiguous predeploy record")
+    d = api("deployments/" + str(PREDEPLOY_DEPLOYMENT))
+    need(d["id"] == PREDEPLOY_DEPLOYMENT and d["sha"] == PREDEPLOY_HEAD and d["ref"] == "main"
+         and d["task"] == "deploy" and d["environment"] == "github-pages"
+         and d["creator"]["id"] == OWNER_ID
+         and d["performed_via_github_app"]["id"] == 15368, "wrong predeploy deployment")
+    statuses = api("deployments/" + str(PREDEPLOY_DEPLOYMENT) + "/statuses?per_page=100")
+    log = ("https://github.com/" + REPO + "/actions/runs/" + str(PREDEPLOY_RUN)
+           + "/job/" + str(PREDEPLOY_JOB))
+    need(isinstance(statuses, list) and 0 < len(statuses) < 100
+         and statuses[0]["id"] == PREDEPLOY_STATUS and statuses[0]["state"] == "failure"
+         and all(x["log_url"] == log and x["state"] in
                  {"failure", "waiting", "queued", "in_progress"} for x in statuses)
-         and api("pages/deployments/" + FAILED_HEAD)["status"] == "deployment_failed",
-         "earlier deployment not demonstrably terminal failure")
+         and api("pages/deployments/" + PREDEPLOY_HEAD)["status"] == "",
+         "second predeploy terminal proof missing or contradictory")
 
 
 def no_intervening_deployment(api, rid, head):
@@ -259,11 +324,14 @@ def no_intervening_deployment(api, rid, head):
     need(isinstance(entries, list) and 0 < len(entries) <= 100
          and all(type(x["id"]) is int for x in entries)
          and all(a["id"] > b["id"] for a, b in zip(entries, entries[1:]))
-         and sum(x["id"] == FAILED_DEPLOYMENT for x in entries) == 1,
+         and sum(x["id"] == FAILED_DEPLOYMENT for x in entries) == 1
+         and sum(x["id"] == PREDEPLOY_DEPLOYMENT for x in entries) == 1,
          "deployment history unavailable")
     # The exact anchor is present in the newest-first page. Older entries
     # beyond that anchor are irrelevant, even if there are further pages.
-    start = next(i for i, x in enumerate(entries) if x["id"] == FAILED_DEPLOYMENT)
+    start = next(i for i, x in enumerate(entries) if x["id"] == PREDEPLOY_DEPLOYMENT)
+    need(start + 1 < len(entries) and entries[start + 1]["id"] == FAILED_DEPLOYMENT,
+         "another deployment between known failures")
     newer = entries[:start]
     if not newer:
         return
@@ -399,29 +467,42 @@ def uploaded_tar(api, stock, rid, head, temp, original):
 
 
 def main(argv):
+    stage = "entry"
     try:
         need(sys.flags.isolated and len(argv) == 1 and argv[0] in ("admit", "recheck"), "fixed entry point")
+        stage = "runtime-context"
         rid = runtime_context(read_api, os.environ)
+        stage = "stock-verifier"
         stock = stock_module()
+        stage = "public-metadata"
         _, meta = verify_metadata(read_api, stock)
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
             archive = t / "ci.zip"
+            stage = "source-download"
             download(int(ARTIFACT), archive)
             need(archive.stat().st_size == meta["size_in_bytes"], "download size")
             dest = (Path(os.environ["RUNNER_TEMP"]) / "v462-pages-verified"
                     if argv[0] == "admit" else t / "rechecked")
+            stage = "public-bundle"
             verify_release_inputs(read_api, stock, archive, dest)
             if argv[0] == "admit":
+                stage = "transport-tree"
                 extract_web_tree(stock, dest / "artifact.tar",
                                  Path(os.environ["RUNNER_TEMP"]) / "v462-pages-tree")
             else:
+                stage = "owner-approval"
                 approved_environment(read_api, rid)
+                stage = "transport-upload"
                 uploaded_tar(read_api, stock, rid, os.environ["GITHUB_SHA"], t, dest / "artifact.tar")
+            stage = "runtime-recheck"
             need(runtime_context(read_api, os.environ) == rid, "workflow changed")
             if argv[0] == "recheck":
+                stage = "approval-recheck"
                 approved_environment(read_api, rid)
+                stage = "metadata-recheck"
                 verify_metadata(read_api, stock)
+        stage = "public-summary"
         line = NOTICE + " Verified immutable public CI and all eight release assets."
         if argv[0] == "recheck":
             line += " All 16 website member paths and hashes match the original release tar; only the Pages transport envelope changed."
@@ -429,8 +510,13 @@ def main(argv):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf8") as f:
             f.write("## " + NOTICE + "\n\n" + line + " No protected review is asserted.\n")
         return 0
+    except GateError as exc:
+        # Every label originates at a fixed need(..., "literal") call above.
+        print("Public-only Pages gate failed closed [" + stage + "]: " + str(exc), file=sys.stderr)
+        return 2
     except (Exception, SystemExit):
-        print("Public-only Pages gate failed closed; no archive quality claim.", file=sys.stderr)
+        print("Public-only Pages gate failed closed [" + stage + "]: public input or API unavailable.",
+              file=sys.stderr)
         return 2
 
 

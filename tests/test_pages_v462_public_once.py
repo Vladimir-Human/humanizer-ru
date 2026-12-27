@@ -28,7 +28,7 @@ class FakeAPI:
 
 class PublicOneOffTest(unittest.TestCase):
     def setUp(self):
-        self.rid = gate.FAILED_RUN + 1
+        self.rid = gate.PREDEPLOY_RUN + 1
         self.head = "c" * 40
         self.env = dict(GITHUB_REPOSITORY=gate.REPO, GITHUB_REF="refs/heads/main",
                         GITHUB_REF_PROTECTED="true", GITHUB_EVENT_NAME="workflow_dispatch",
@@ -50,6 +50,14 @@ class PublicOneOffTest(unittest.TestCase):
         failed_deploy = {"id": gate.FAILED_DEPLOYMENT, "sha": gate.FAILED_HEAD,
             "environment": "github-pages", "ref": "main", "task": "deploy", "creator": owner,
             "performed_via_github_app": {"id": 15368}}
+        second = {**prior, "id": gate.PREDEPLOY_RUN, "head_sha": gate.PREDEPLOY_HEAD}
+        second_deploy = {**failed_deploy, "id": gate.PREDEPLOY_DEPLOYMENT, "sha": gate.PREDEPLOY_HEAD}
+        self.second_route = "actions/runs/" + str(gate.PREDEPLOY_RUN)
+        self.second_jobs = self.second_route + "/attempts/1/jobs?per_page=100"
+        self.second_status = "deployments/" + str(gate.PREDEPLOY_DEPLOYMENT) + "/statuses?per_page=100"
+        self.second_pages = "pages/deployments/" + gate.PREDEPLOY_HEAD
+        second_log = ("https://github.com/" + gate.REPO + "/actions/runs/" + str(gate.PREDEPLOY_RUN)
+                      + "/job/" + str(gate.PREDEPLOY_JOB))
         self.run_route = "actions/runs/" + str(self.rid)
         self.history = "actions/workflows/pages-v462-public-once.yml/runs?branch=main&event=workflow_dispatch&per_page=100"
         self.approvals = self.run_route + "/approvals"
@@ -64,7 +72,23 @@ class PublicOneOffTest(unittest.TestCase):
             "environments/github-pages/deployment-branch-policies":
                 {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]},
             "pages": {"build_type": "workflow"},
-            self.history: {"total_count": 2, "workflow_runs": [prior, row]},
+            self.history: {"total_count": 3, "workflow_runs": [prior, second, row]},
+            self.second_route: second,
+            self.second_jobs: {"total_count": 2, "jobs": [
+                {"name": "admit", "id": gate.PREDEPLOY_ADMIT_JOB, "run_id": gate.PREDEPLOY_RUN,
+                 "status": "completed", "conclusion": "success", "steps": [
+                    {"name": "Run actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b", "conclusion": "success"},
+                 ]},
+                {"name": "deploy", "id": gate.PREDEPLOY_JOB, "run_id": gate.PREDEPLOY_RUN,
+                 "status": "completed", "conclusion": "failure", "steps": [
+                    {"name": "Recheck after manual approval — ARCHIVE QUALITY NOT VERIFIED", "conclusion": "failure"},
+                    {"name": "Run actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346", "conclusion": "skipped"},
+                 ]},
+            ]},
+            "deployments?sha=" + gate.PREDEPLOY_HEAD + "&environment=github-pages&per_page=100": [second_deploy],
+            "deployments/" + str(gate.PREDEPLOY_DEPLOYMENT): second_deploy,
+            self.second_status: [{"id": gate.PREDEPLOY_STATUS, "state": "failure", "log_url": second_log}],
+            self.second_pages: {"status": ""},
             self.prior_route: prior,
             self.prior_jobs: {"total_count": 2, "jobs": [
                 {"name": "admit", "id": gate.FAILED_ADMIT_JOB, "run_id": gate.FAILED_RUN,
@@ -79,7 +103,7 @@ class PublicOneOffTest(unittest.TestCase):
             "deployments/" + str(gate.FAILED_DEPLOYMENT): failed_deploy,
             self.status_route: [{"id": gate.FAILED_STATUS, "state": "failure", "log_url": old_log}],
             self.pages_route: {"status": "deployment_failed"},
-            "deployments?environment=github-pages&per_page=100": [failed_deploy],
+            "deployments?environment=github-pages&per_page=100": [second_deploy, failed_deploy],
             self.approvals: [{"state": "approved", "user": owner,
                               "environments": [{"id": 4, "name": "github-pages"}]}],
         })
@@ -120,9 +144,10 @@ class PublicOneOffTest(unittest.TestCase):
     def test_no_repeat_after_success_or_uncertain_deploy(self):
         prior = self.api.data[self.prior_route]
         current = self.api.data[self.run_route]
+        second = self.api.data[self.second_route]
         self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
         for k, new in (
-            (self.history, {"total_count": 3, "workflow_runs": [prior, current, {**current, "id": self.rid + 1}]}),
+            (self.history, {"total_count": 4, "workflow_runs": [prior, second, current, {**current, "id": self.rid + 1}]}),
             (self.history, {"total_count": 1, "workflow_runs": [current]}),
             (self.prior_route, {**prior, "head_sha": "e" * 40}),
             (self.prior_route, {**prior, "conclusion": "success"}),
@@ -136,8 +161,8 @@ class PublicOneOffTest(unittest.TestCase):
 
     def test_full_newest_first_page_with_exact_anchor(self):
         key = "deployments?environment=github-pages&per_page=100"
-        prior = self.api.data[key][0]
-        self.api.data[key] = [prior] + [{"id": prior["id"] - i} for i in range(1, 100)]
+        second, prior = self.api.data[key]
+        self.api.data[key] = [second, prior] + [{"id": prior["id"] - i} for i in range(1, 99)]
         self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
         self.api.data[key].reverse()
         with self.assertRaises(ValueError):
@@ -145,9 +170,9 @@ class PublicOneOffTest(unittest.TestCase):
 
     def test_current_pending_deployment_not_confused_with_intervening(self):
         key = "deployments?environment=github-pages&per_page=100"
-        prior = self.api.data[key][0]
-        pending = {**prior, "id": gate.FAILED_DEPLOYMENT + 1, "sha": self.head}
-        self.api.data[key] = [pending, prior]
+        second, prior = self.api.data[key]
+        pending = {**second, "id": gate.PREDEPLOY_DEPLOYMENT + 1, "sha": self.head}
+        self.api.data[key] = [pending, second, prior]
         self.api.data["actions/runs/" + str(self.rid) + "/attempts/1/jobs?per_page=100"] = {
             "total_count": 2, "jobs": [
                 {"name": "admit", "run_id": self.rid, "id": 499, "status": "completed"},
@@ -164,6 +189,57 @@ class PublicOneOffTest(unittest.TestCase):
         pending["sha"] = "e" * 40
         with self.assertRaises(ValueError):
             gate.runtime_context(self.api, self.env)
+
+    def test_volatile_old_pages_status_only_with_durable_failure(self):
+        # Red reproduction: the previously nonempty Pages endpoint goes blank
+        # after the second environment deployment. Durable failure remains real.
+        self.api.data[self.pages_route] = {"status": ""}
+        self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
+        with patch.dict(self.api.data, {self.status_route:
+                                        [{**self.api.data[self.status_route][0], "state": "success"}]}):
+            with self.assertRaises(ValueError):
+                gate.runtime_context(self.api, self.env)
+        for bad in ("deployment_succeeded", "deployment_in_progress", None):
+            with patch.dict(self.api.data, {self.pages_route: {"status": bad}}):
+                with self.assertRaises(ValueError):
+                    gate.runtime_context(self.api, self.env)
+
+    def test_second_must_have_skipped_actual_deploy(self):
+        jobs = self.api.data[self.second_jobs]["jobs"]
+        self.assertEqual(gate.runtime_context(self.api, self.env), self.rid)
+        for value in ("success", "failure"):
+            altered = copy.deepcopy(jobs)
+            altered[1]["steps"][1]["conclusion"] = value
+            with patch.dict(self.api.data, {self.second_jobs: {"total_count": 2, "jobs": altered}}):
+                with self.assertRaises(ValueError):
+                    gate.runtime_context(self.api, self.env)
+        for route, value in (
+            (self.second_pages, {"status": "deployment_failed"}),
+            (self.second_status, [{**self.api.data[self.second_status][0], "id": 1}]),
+            (self.second_route, {**self.api.data[self.second_route], "conclusion": "success"}),
+        ):
+            with patch.dict(self.api.data, {route: value}):
+                with self.assertRaises(ValueError):
+                    gate.runtime_context(self.api, self.env)
+
+    def test_two_known_environment_records_must_be_contiguous(self):
+        key = "deployments?environment=github-pages&per_page=100"
+        second, prior = self.api.data[key]
+        self.api.data[key] = [second, {"id": prior["id"]+1}, prior]
+        with self.assertRaises(ValueError):
+            gate.runtime_context(self.api, self.env)
+
+    def test_failure_diagnostics_never_emit_dynamic_exception(self):
+        with patch.object(gate.sys, "flags", SimpleNamespace(isolated=1)):
+            with patch.object(gate, "runtime_context", side_effect=RuntimeError("not a public label")):
+                with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(gate.main(["admit"]), 2)
+                    self.assertIn("runtime-context", stderr.getvalue())
+                    self.assertNotIn("not a public label", stderr.getvalue())
+            with patch.object(gate, "runtime_context", side_effect=gate.GateError("workflow context")):
+                with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(gate.main(["admit"]), 2)
+                    self.assertIn("workflow context", stderr.getvalue())
 
     def public_fixture(self):
         repo = self.api.data[self.run_route]["repository"]
