@@ -4718,6 +4718,15 @@
         // могу…"): their values are not facts of the text, but they are not errors either.
         let [service_spans, tail_spans, offers] = _service_regions(before, _norm(lower(after)));
 
+        const uncertain = new Map();
+        if (offers.length) {
+            const [start, end, arg] = offers[0]; // tail-first
+            const prefix = strip(rstrip(slice(before, 0, start)).replace(/(?:^|\n)[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*$/u, ""));
+            if (prefix && prefix === strip(after) && fullmatch(r`[.!?…]?\s*`, slice(before, end))) {
+                const m = fullmatch(r`\s*(?:(?:ещ[её]\s+один\s+)?(?:вариант|текст|пост|письмо|объявление|его|версию)\s+)?(?:в|до|на)\s+([0-9]{1,6})\s+(?:знак(?:а|ов)?|символ(?:а|ов)?|слов(?:о|а)?|строк(?:у|и)?)`, slice(before, arg, end), "i");
+                if (m) uncertain.set(arg + m.start(1), strip(m.group()));
+            }
+        }
         function is_counter(text, f) {
             return f.kind === "number" && !f.unit && Boolean(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)));
         }
@@ -4838,7 +4847,6 @@
             return group.get(key);
         }
         // An appended count of variants is neither a length note nor certainly the author's.
-        const uncertain = new Map();
         for (const [, end] of offers) {
             const tally = SERVICE_TALLY_RX.match(before, end);
             if (tally) uncertain.set(tally.start(tally.group(2) ? 2 : 3), tally.group(1));

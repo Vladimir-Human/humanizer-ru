@@ -1314,6 +1314,9 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     def sent_of(pos: int) -> int:
         return max(0, bisect.bisect_right(facts.starts, pos) - 1)
 
+    def add_fact(kind, value, raw, pos, hedge="", unit="", speech=False):
+        facts.items.append(Fact(kind, value, raw, sent_of(pos), pos, hedge, unit, speech))
+
     def free(a: int, b: int) -> bool:
         if prior_taken:
             i = bisect.bisect_right(prior_starts, a) - 1
@@ -1357,20 +1360,20 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     if "://" in text or "w." in text or "W." in text:
         for m in re.finditer(URL_RX, text):
             url = _fact_url(m)
-            facts.items.append(Fact("url", _url_key(url), url, sent_of(m.start()), m.start()))
+            add_fact("url", _url_key(url), url, m.start())
             take(m.start(), m.start() + len(url))
         flush_taken()
     if "@" in text:
         for m in re.finditer(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text):
             if free(m.start(), m.end()):
-                facts.items.append(Fact("email", m.group().lower(), m.group(), sent_of(m.start()), m.start()))
+                add_fact("email", m.group().lower(), m.group(), m.start())
                 take(m.start(), m.end())
         flush_taken()
     if has_cyr:
         for m in ACCT_FIELD_RX.finditer(text):
             pos = m.start(1)
             if free(pos, m.end()) and not (_match_unit(text, m.end()) or SCALE_RX.match(text, m.end())):
-                facts.items.append(Fact("number", _canon_num(m.group(1)), m.group(1), sent_of(pos), pos))
+                add_fact("number", _canon_num(m.group(1)), m.group(1), pos)
                 take(pos, m.end())
         flush_taken()
     if "+" in text or "8" in text:
@@ -1381,7 +1384,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if free(m.start(), m.end()) and 10 <= len(digits) <= 15:
                 if len(digits) == 11 and digits[0] == "8":
                     digits = "7" + digits[1:]
-                facts.items.append(Fact("phone", digits, m.group(), sent_of(m.start()), m.start()))
+                add_fact("phone", digits, m.group(), m.start())
                 take(m.start(), m.end())
         flush_taken()
     nbsp_spans: List[Tuple[int, int]] = []
@@ -1409,7 +1412,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                     and _calendar_day(int(parts[0]), int(parts[1]), parts[2])):
                 continue
             if free(m.start(), m.end()):
-                facts.items.append(Fact("number", m.group(1), m.group(), sent_of(m.start()), m.start()))
+                add_fact("number", m.group(1), m.group(), m.start())
                 take(m.start(), m.end())
         flush_taken()
     if has_cyr:
@@ -1429,8 +1432,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             bound_range = m.group(2) and re.search(r"\b(?:по|до)\b", norm_text[m.end(1):m.start(2)], re.I)
             for index, day in enumerate(days):
                 hedge_pos = m.start(2) if index and bound_range else m.start()
-                facts.items.append(Fact("date", "%02d.%02d" % (day, month), text[m.start():end],
-                                        sent_of(m.start()), m.start(), hedge_before(hedge_pos)))
+                add_fact("date", "%02d.%02d" % (day, month), text[m.start():end], m.start(), hedge_before(hedge_pos))
             if year:
                 facts.calendar_years[m.start(4)] = (m.start(), year)
                 facts.items.append(Fact("number", year, year, sent_of(m.start()), m.start(4)))
@@ -1441,8 +1443,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if free(m.start(), m.end()):
                 d_num, m_num = int(m.group(1)), int(m.group(2))
                 if _calendar_day(d_num, m_num, m.group(3)):
-                    facts.items.append(Fact("date", "%02d.%02d" % (d_num, m_num),
-                                            m.group(), sent_of(m.start()), m.start(), hedge_before(m.start())))
+                    add_fact("date", "%02d.%02d" % (d_num, m_num), m.group(), m.start(), hedge_before(m.start()))
                     year = m.group(3) if len(m.group(3)) == 4 else "20" + m.group(3)
                     facts.calendar_years[m.start(3)] = (m.start(), year)
                     facts.items.append(Fact("number", year, m.group(3), sent_of(m.start()), m.start(3)))
@@ -1462,7 +1463,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             h += 12
         p, end = m.start(), end or m.end()
         v = str(h) if mm == "00" else "%d:%s" % (h, mm)
-        facts.items.append(Fact("number", v, text[p:end], sent_of(p), p, hedge_before(p), unit))
+        add_fact("number", v, text[p:end], p, hedge_before(p), unit)
         take(p, end)
 
     if ":" in text or "." in text:
@@ -1504,7 +1505,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
     def _add_ratio(a_raw: str, b_raw: str, raw: str, pos: int) -> None:
         va, vb = _canon_num(a_raw), _canon_num(b_raw)
         if va != vb:
-            facts.items.append(Fact("ratio", "%s:%s" % (va, vb), raw, sent_of(pos), pos))
+            add_fact("ratio", "%s:%s" % (va, vb), raw, pos)
 
     if ":" in prose_text:
         for m in RATIO_COLON_RX.finditer(prose_text):
@@ -1522,7 +1523,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
         for m in WEEKDAY_RX.finditer(prose_text):
             if free(m.start(), m.end()):
                 day = WEEKDAY_NUM[_norm(m.group(1).lower())]
-                facts.items.append(Fact("date", "день недели %d" % day, m.group(), sent_of(m.start()), m.start()))
+                add_fact("date", "день недели %d" % day, m.group(), m.start())
                 seen_wk_pos.add(m.start())
         for m in WEEKDAY_WED_RX.finditer(prose_text):
             g = next(k for k in (1, 2, 3, 4) if m.group(k) is not None)
@@ -1534,21 +1535,19 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                             prose_text, m.start(), we, not modifier):
                         continue
                 seen_wk_pos.add(ws)
-                facts.items.append(Fact("date", "день недели 3", m.group(g), sent_of(ws), ws))
+                add_fact("date", "день недели 3", m.group(g), ws)
         for m in WEEKDAY_RANGE_RX.finditer(prose_text):
             for g in (1, 2):
                 ws, we = m.start(g), m.end(g)
                 if ws not in seen_wk_pos and free(ws, we):
                     seen_wk_pos.add(ws)
-                    facts.items.append(Fact("date", "день недели %d" % WEEKDAY_ABBR[m.group(g).lower()], m.group(g),
-                                            sent_of(ws), ws))
+                    add_fact("date", "день недели %d" % WEEKDAY_ABBR[m.group(g).lower()], m.group(g), ws)
         for rx in (WEEKDAY_DATE_RX, WEEKDAY_PREP_RX):
             for m in rx.finditer(prose_text):
                 ws, we = m.start(1), m.end(1)
                 if ws not in seen_wk_pos and free(ws, we):
                     seen_wk_pos.add(ws)
-                    facts.items.append(Fact("date", "день недели %d" % WEEKDAY_ABBR[m.group(1).lower()],
-                                            m.group(1), sent_of(ws), ws))
+                    add_fact("date", "день недели %d" % WEEKDAY_ABBR[m.group(1).lower()], m.group(1), ws)
         for m in MONTH_ANY_RX.finditer(text):
             if m.group()[0].isupper():
                 k = m.start() - 1
@@ -1558,7 +1557,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                     continue
             if free(m.start(), m.end()):
                 month = MONTH_ANY_NUM[next(g for g in m.groups() if g).lower()]
-                facts.items.append(Fact("month", str(month), m.group(), sent_of(m.start()), m.start()))
+                add_fact("month", str(month), m.group(), m.start())
     # END_BLOCK_DATES_TIMES
 
     # START_BLOCK_NUMBERS
@@ -4005,6 +4004,15 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     # START_BLOCK_SERVICE
     service_spans, tail_spans, offers = _service_regions(before, _norm(after.lower()))
 
+    uncertain = {}
+    if offers:
+        start, end, arg = offers[0]  # tail-first
+        prefix = re.sub(r"(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*\Z", "", before[:start].rstrip()).strip()
+        if prefix and prefix == after.strip() and re.fullmatch(r"[.!?…]?\s*", before[end:]):
+            m = re.fullmatch(r"\s*(?:(?:ещ[её]\s+один\s+)?(?:вариант|текст|пост|письмо|объявление|его|версию)\s+)?(?:в|до|на)\s+([0-9]{1,6})\s+(?:знак(?:а|ов)?|символ(?:а|ов)?|слов(?:о|а)?|строк(?:у|и)?)", before[arg:end], re.I)
+            if m:
+                uncertain[arg + m.start(1)] = m[0].strip()
+
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
@@ -4042,24 +4050,24 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                        "detail": "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."})
     service_groups, service_items, svc_exact, svc_spelt = {}, {}, {}, {}
 
-    def _svc_name_key(word: str) -> str:
+    def name_key(word: str, exact, spelt) -> str:
         key = _norm(word.lower())
-        hit = svc_exact.get(key)
+        hit = exact.get(key)
         if hit is not None:
             return hit
         bks = _name_keys(key)
         for bk in bks:
-            for k in svc_spelt.get(bk, ()):
+            for k in spelt.get(bk, ()):
                 if _same_name_case_fleeting(k, key):
-                    svc_exact[key] = k
+                    exact[key] = k
                     return k
-        svc_exact[key] = key
+        exact[key] = key
         for bk in bks:
-            svc_spelt.setdefault(bk, []).append(key)
+            spelt.setdefault(bk, []).append(key)
         return key
 
     def group_key(kind: str, f: Fact) -> str:
-        return _svc_name_key(f.value) if kind == "name" else f.value
+        return name_key(f.value, svc_exact, svc_spelt) if kind == "name" else f.value
 
     for kind in ("number", "date", "month", "name", "quote"):
         by_value = {}
@@ -4080,7 +4088,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    uncertain = {}
     for _, end, _ in offers:
         tally = SERVICE_TALLY_RX.match(before, end)
         if tally:
@@ -4636,20 +4643,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     people, spelt_exact, spelt = [], {}, {}
 
     def stem_key(word: str) -> str:
-        key = _norm(word.lower())
-        hit = spelt_exact.get(key)
-        if hit is not None:
-            return hit
-        bks = _name_keys(key)
-        for bk in bks:
-            for k in spelt.get(bk, ()):
-                if _same_name_case_fleeting(k, key):
-                    spelt_exact[key] = k
-                    return k
-        spelt_exact[key] = key
-        for bk in bks:
-            spelt.setdefault(bk, []).append(key)
-        return key
+        return name_key(word, spelt_exact, spelt)
 
     number_at = {}
 

@@ -286,6 +286,15 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     # START_BLOCK_SERVICE
     service_spans, tail_spans, offers = _service_regions(before, _norm(after.lower()))
 
+    uncertain = {}
+    if offers:
+        start, end, arg = offers[0]  # tail-first
+        prefix = re.sub(r"(?m)^[ \t]*(?:-{3,}|_{3,}|\*{3,})[ \t]*\Z", "", before[:start].rstrip()).strip()
+        if prefix and prefix == after.strip() and re.fullmatch(r"[.!?…]?\s*", before[end:]):
+            m = re.fullmatch(r"\s*(?:(?:ещ[её]\s+один\s+)?(?:вариант|текст|пост|письмо|объявление|его|версию)\s+)?(?:в|до|на)\s+([0-9]{1,6})\s+(?:знак(?:а|ов)?|символ(?:а|ов)?|слов(?:о|а)?|строк(?:у|и)?)", before[arg:end], re.I)
+            if m:
+                uncertain[arg + m.start(1)] = m[0].strip()
+
     def is_counter(text: str, f: Fact) -> bool:
         return f.kind == "number" and not f.unit and bool(SERVICE_COUNTER_RX.match(text, f.pos + len(f.raw)))
 
@@ -323,24 +332,24 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                        "detail": "Словесные номера дополняют сквозную нумерацию: годы и числа по годам совпадают."})
     service_groups, service_items, svc_exact, svc_spelt = {}, {}, {}, {}
 
-    def _svc_name_key(word: str) -> str:
+    def name_key(word: str, exact, spelt) -> str:
         key = _norm(word.lower())
-        hit = svc_exact.get(key)
+        hit = exact.get(key)
         if hit is not None:
             return hit
         bks = _name_keys(key)
         for bk in bks:
-            for k in svc_spelt.get(bk, ()):
+            for k in spelt.get(bk, ()):
                 if _same_name_case_fleeting(k, key):
-                    svc_exact[key] = k
+                    exact[key] = k
                     return k
-        svc_exact[key] = key
+        exact[key] = key
         for bk in bks:
-            svc_spelt.setdefault(bk, []).append(key)
+            spelt.setdefault(bk, []).append(key)
         return key
 
     def group_key(kind: str, f: Fact) -> str:
-        return _svc_name_key(f.value) if kind == "name" else f.value
+        return name_key(f.value, svc_exact, svc_spelt) if kind == "name" else f.value
 
     for kind in ("number", "date", "month", "name", "quote"):
         by_value = {}
@@ -361,7 +370,6 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
             got = service_groups[key] = service_only(kind, service_items[kind].get(key[1], []))
         return got
 
-    uncertain = {}
     for _, end, _ in offers:
         tally = SERVICE_TALLY_RX.match(before, end)
         if tally:
@@ -917,20 +925,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     people, spelt_exact, spelt = [], {}, {}
 
     def stem_key(word: str) -> str:
-        key = _norm(word.lower())
-        hit = spelt_exact.get(key)
-        if hit is not None:
-            return hit
-        bks = _name_keys(key)
-        for bk in bks:
-            for k in spelt.get(bk, ()):
-                if _same_name_case_fleeting(k, key):
-                    spelt_exact[key] = k
-                    return k
-        spelt_exact[key] = key
-        for bk in bks:
-            spelt.setdefault(bk, []).append(key)
-        return key
+        return name_key(word, spelt_exact, spelt)
 
     number_at = {}
 
