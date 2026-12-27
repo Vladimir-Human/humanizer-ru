@@ -340,14 +340,30 @@
             this.fullRx = new RegExp(`(?:${translated.source})(?![\\s\\S])`, translated.flags + "y");
         }
         finditer(text) {
-            this.findRx.lastIndex = 0;
-            const view = text_view(text);
-            return Array.from(text.matchAll(this.findRx), raw => new Match(raw, view));
+            const rx = this.findRx, view = text_view(text), out = [];
+            rx.lastIndex = 0;
+            let raw;
+            while ((raw = rx.exec(text))) {
+                out.push(new Match(raw, view));
+                // Same Unicode AdvanceStringIndex as global matchAll for empty matches.
+                if (!raw[0]) rx.lastIndex += text.codePointAt(rx.lastIndex) > 0xffff ? 2 : 1;
+            }
+            return out;
         }
         findall(text) {
+            // findall consumes captures only; unlike Match it never reads indices.
             this.findRx.lastIndex = 0;
-            return Array.from(text.matchAll(this.findRx), raw => raw.length === 1 ? raw[0] :
-                raw.length === 2 ? (raw[1] || "") : raw.slice(1).map(value => value || ""));
+            const rx = this.valuesRx || (this.valuesRx = new RegExp(
+                this.findRx.source, this.findRx.flags.replace("d", "")));
+            const out = [];
+            rx.lastIndex = 0;
+            let raw;
+            while ((raw = rx.exec(text))) {
+                out.push(raw.length === 1 ? raw[0] : raw.length === 2 ? (raw[1] || "") :
+                    raw.slice(1).map(value => value || ""));
+                if (!raw[0]) rx.lastIndex += text.codePointAt(rx.lastIndex) > 0xffff ? 2 : 1;
+            }
+            return out;
         }
         search(text, pos = 0) {
             const view = text_view(text);
@@ -367,6 +383,12 @@
             return raw ? new Match(raw, text_view(text)) : null;
         }
         sub(replacement, text) {
+            // Constant replacements with no astral view need no span conversion.
+            // A translated zero-width anchor can land inside a surrogate pair:
+            // preserve the mapped code-point replacement when a view exists.
+            // Use a callback for literal dollars (JS replacement syntax differs).
+            if (typeof replacement === "string" && !text_view(text))
+                return text.replace(this.findRx, replacement.includes("$") ? () => replacement : replacement);
             const matches = this.finditer(text);
             if (!matches.length) return text;
             const parts = [];
@@ -1506,6 +1528,8 @@
         return 1 <= int(value) && int(value) <= 12 && char(text, start) !== "0" ? "время?" : "время";
     }
     function _canon_num(raw, scale = 1) {
+        // A canonical unsigned ASCII integer with no scale is already in output form.
+        if (scale === 1 && /^(?:0|[1-9][0-9]*)(?![\s\S])/u.test(raw)) return raw;
         // Shift the decimal point on the matched digits. Long unsigned IDs keep every zero.
         let s = len(raw) >= 5 ? SEP_STRIP_RX.sub("", raw) : raw;
         const shift = String(scale).length - 1;
