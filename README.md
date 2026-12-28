@@ -5,8 +5,6 @@
 
 [Проверить стиль](https://vladimir-human.github.io/humanizer-ru/check/) · [Сверить факты](https://vladimir-human.github.io/humanizer-ru/sverka/) · [Взять промпт для чата](https://vladimir-human.github.io/humanizer-ru/sverka/#step1) · [Установить навык](#установка) · [English](README.en.md)
 
-> **GitHub Pages 4.6.2: ARCHIVE QUALITY NOT VERIFIED.** Для разового обновления сайта разрешены публичные проверки без подтверждения качества на закрытом архиве. [Условия исключения](docs/pages-v462-public-once.md).
-
 ## Пример
 
 > Было: Если бюджет согласуют, осуществят оптимизацию маршрутов.
