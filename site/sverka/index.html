@@ -16,7 +16,8 @@ LINKS: M-SITE-SVERKA; R-SITE-FACTS; R-NOTES-NOT-TEXT; R-PORTABLE-PROMPT; R-DETEC
 END_MODULE_CONTRACT
 START_MODULE_MAP
 HTML: Top studio nav header landmark, step 01 (prompt), step 02 (two texts, opt-in starter example
-      with non-destructive confirm, demo trigger with draft restore, opt-in local combined
+      with non-destructive confirm, opt-in decision exercise with a separate answer,
+      demo trigger with draft restore, opt-in local combined
       prompt+text copy with preview), step 03 (honest structured verdict, found vs manual-check
       sections, expandable reversible diff with keyboard nav, cut-notes preview, fix preview/copy,
       clean copy), and footer landmark.
@@ -245,6 +246,21 @@ END_MODULE_MAP
             <button id="cancel-starter-replace" class="quiet compact" type="button">Оставить мой текст</button>
           </div>
         </div>
+      </details>
+
+      <details id="self-check" class="starter-example">
+        <summary>Проверить себя: изменился ли вывод?</summary>
+        <p>Раньше покупатели возвращали 40% заказов. Цель магазина — не больше 25%. Можно ли написать «Цель достигнута»? Решите отдельно для каждой версии.</p>
+        <div class="starter-grid">
+          <div class="starter-card"><strong>До правки</strong><p>Доля возвратов снизилась на 20%.</p></div>
+          <div class="starter-card"><strong>После</strong><p>Доля возвратов снизилась до 20%.</p></div>
+        </div>
+        <details>
+          <summary>Показать разбор</summary>
+          <p><strong>По исходнику — нет.</strong> Доля уменьшилась на пятую часть от прежних 40%: осталось 32% (40 × 0,8). Это выше цели.</p>
+          <p><strong>По правке — да.</strong> В ней 20% уже итог. Одно слово изменило вывод. Если бы начали с 25%, в обоих случаях получилось бы 20%.</p>
+        </details>
+        <p class="hint">Теперь возьмите свой текст. Не глядя на правку, запишите, что следует из исходника. При каком условии новая фраза приведёт к другому решению?</p>
       </details>
 
       <label for="before">До правки <span class="hint">— исходный текст</span></label>

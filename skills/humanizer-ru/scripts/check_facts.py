@@ -2,16 +2,16 @@
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
 # PURPOSE: Detect loss, addition, rebinding or reversal in Russian edits.
-# SCOPE: Offline heuristic for values, names, dates, times, speech, links, code,
-# conditions, bindings and service text. Receipts count source items, not proven
-# matches; unresolved checks block ready notes.
+# SCOPE: Offline values (incl. percent roles and units), names, dates, times,
+# speech, links, code, conditions, bindings and service text. Receipts count
+# source items, not matches; unresolved checks block ready notes.
 # DEPENDS: Python 3.8+ stdlib.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
 # Numbers/time: _canon_num, _ordinal, _calendar_day, _pair_short_dates, _align_hours.
-# extract / _quotes: positioned facts and speech. _term_changes: units and zones.
+# extract / _quotes: facts. _percent_links: change vs level. _term_changes: terms.
 # clause_spans / _link_changes / _binding_checks: relationships, including repeats.
 # compare / _service_regions: errors, checks, service items, source counts.
 # render / receipt / receipt_hint: output. main: CLI, exits 0/1/2.
@@ -43,7 +43,9 @@ if hasattr(sys.stderr, "reconfigure"):
 
 # START_BLOCK_LEXICON
 SEP = " \u00a0\u202f"
-_UNIT_ROWS = """%|%,процент,процента,процентов,процентам,процентами
+_UNIT_ROWS = """%|%,процент,процента,процентов,процентам,процентами,процентах
+п.п.|п.п.,п. п.,процентный пункт,процентного пункта,процентных пункта,процентных пунктов,процентных пунктах
+балл|балл+,баллу,баллам,баллами,баллах
 ₽|₽,р.,руб.,руб,rub,rur,рубль,рубля,рублей,рублю,рублями,рублях
 $|$,usd,долл.,долл,доллар,доллара,долларов,доллару,долларом,долларами,долларах
 €|€,eur,евро
@@ -52,10 +54,10 @@ $|$,usd,долл.,долл,доллар,доллара,долларов,долл
 ¥|¥
 JPY|jpy,иена,иены,иен,иене,иену,иеной,иенами,иенах,йена,йены,йен,йене,йену,йеной,йенами,йенах
 CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
-кг|кг,килограмм,килограмма,килограммов
-г|г,грамм,грамма,граммов
-мг|мг,миллиграмм,миллиграмма,миллиграммов
-мкг|мкг,микрограмм,микрограмма,микрограммов
+кг|кг,килограмм+
+г|г,грамм+
+мг|мг,миллиграмм+
+мкг|мкг,микрограмм+
 т|тонна,тонны,тонн,тонне,тонну,тонной,тоннами,тоннах
 км/ч|км/ч,километров в час,километра в час,километр в час
 км/с|км/с,километров в секунду,километра в секунду,километр в секунду
@@ -63,27 +65,27 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 м/мин|м/мин,метров в минуту,метра в минуту,метр в минуту
 об/мин|об/мин,оборотов в минуту,оборота в минуту,оборот в минуту,rpm
 км²|км²,кв. км,кв.км,квадратных километров,квадратных километра
-км|км,километр,километра,километров,километрах
+км|км,километр+,километрах
 м²|м²,кв. м,кв.м,кв. м.,кв.м.,квадратных метров,квадратных метра,квадратный метр
 м³|м³,куб. м,куб.м,кубометр,кубометра,кубометров,кубических метров,кубических метра,кубический метр
 см²|см²,кв. см,кв.см,квадратных сантиметров,квадратных сантиметра
 см³|см³,куб. см,куб.см,кубических сантиметров,кубических сантиметра
 мм²|мм²,кв. мм,кв.мм
-м|м,метр,метра,метров,метрах
+м|м,метр+,метрах
 верста|верста,верст,вёрст,версты,верстах,вёрстах
-см|см,сантиметр,сантиметра,сантиметров
-мм|мм,миллиметр,миллиметра,миллиметров
-га|га,гектар,гектара,гектаров,гектарах
-л|л,литр,литра,литров
-мл|мл,миллилитр,миллилитра,миллилитров
+см|см,сантиметр+
+мм|мм,миллиметр+
+га|га,гектар+,гектарах
+л|л,литр+
+мл|мл,миллилитр+
 шт|шт,штука,штуки,штук
 кВт·ч|квт·ч,квтч,квт*ч,квт-ч,квт/ч,квт ч,киловатт-час,киловатт-часа,киловатт-часов
 Вт·ч|вт·ч,втч,вт*ч,вт-ч,вт/ч,ватт-час,ватт-часа,ватт-часов
 МВт·ч|мвт·ч,мвтч,мвт*ч,мвт-ч,мвт/ч,мегаватт-час,мегаватт-часа,мегаватт-часов
-ГВт|гвт,гигаватт,гигаватта,гигаваттов
-МВт|мвт,мегаватт,мегаватта,мегаваттов
-кВт|квт,киловатт,киловатта,киловаттов
-Вт|вт,ватт,ватта,ваттов,ваттам,ваттами,ваттах
+ГВт|гвт,гигаватт+
+МВт|мвт,мегаватт+
+кВт|квт,киловатт+
+Вт|вт,ватт+,ваттам,ваттами,ваттах
 л.с.|л.с.,л. с.,лошадиных сил,лошадиные силы,лошадиная сила,лошадиной силы
 ГГц|ггц,гигагерц,гигагерца,гигагерцев
 МГц|мгц,мегагерц,мегагерца,мегагерцев
@@ -91,7 +93,7 @@ CNY|cny,юань,юаня,юаней,юаню,юанем,юанями,юанях
 Гц|гц,герц,герца,герцев
 ккал|ккал,килокалорий,килокалории,килокалория,килокалорию
 {data_units}
-ч|ч,час,часа,часов
+ч|ч,час+
 мин|мин,минута,минуты,минут
 мс|мс,миллисекунда,миллисекунды,миллисекунд
 с|сек,с,секунда,секунды,секунд
@@ -121,7 +123,8 @@ def _data_units():
     return "\n".join(rows)
 
 
-_UNIT_ROWS = _UNIT_ROWS.format(data_units=_data_units())
+# "+" marks a regular noun: грамм, грамма, граммов.
+_UNIT_ROWS = re.sub(r"([а-я]+)\+", r"\1,\1а,\1ов", _UNIT_ROWS.format(data_units=_data_units()))
 UNIT_SYNONYMS = [(tuple(s.split(",")), c) for row in _UNIT_ROWS.splitlines() for c, s in (row.split("|", 1),)]
 UNIT_CANON = {s.lower(): c for syns, c in UNIT_SYNONYMS for s in syns}
 UNIT_RX = re.compile(r"(?:[ \u00a0\u202f]|&nbsp;)?(%s)(?![0-9A-Za-zА-Яа-яЁё²³])" % "|".join(
@@ -150,21 +153,20 @@ PREFIX_CURR_RX = re.compile(r"(?:(?<![\w.,])([+\-−]))?([$€£¥₽])[ \u00a0\
 PREFIX_TIME_CURR_RX = re.compile(r"[$€£¥₽][ \u00a0\u202f]*[+\-−]?$")
 DIM_RX = re.compile(r"[хx]((?:\d{1,3}(?:[%s]\d{3})+|\d+)(?:[.,]\d+)?)" % SEP)
 NAME_RX = re.compile(r"(?<![\w-])([A-ZА-ЯЁ][\w-]*[a-zа-яё][\w-]*|[A-Z]{2,}[\w-]*|[А-ЯЁ]{2,4}(?![\w-]))")
-WORD_NUM = {
-    "ноль": 0, "два": 2, "две": 2, "двух": 2, "трое": 3, "двое": 2, "три": 3, "трех": 3, "двоим": 2, "двоих": 2,
-    "четыре": 4, "четырех": 4, "четверо": 4, "пять": 5, "пяти": 5, "пятеро": 5, "шесть": 6, "шести": 6,
-    "семь": 7, "семи": 7, "восемь": 8, "восьми": 8, "девять": 9, "девяти": 9, "десять": 10, "десяти": 10,
-    "одиннадцать": 11, "двенадцать": 12, "пятнадцать": 15, "двадцать": 20, "двадцати": 20,
-    "тридцать": 30, "тридцати": 30, "сорок": 40, "пятьдесят": 50, "шестьдесят": 60,
-    "сто": 100, "двести": 200, "триста": 300, "полтора": 1.5, "полторы": 1.5, "полутора": 1.5,
-    "половина": 0.5, "половину": 0.5, "одиннадцати": 11, "двенадцати": 12, "тринадцать": 13, "тринадцати": 13,
-    "четырнадцать": 14, "четырнадцати": 14, "пятнадцати": 15, "шестнадцать": 16, "шестнадцати": 16,
-    "семнадцать": 17, "семнадцати": 17, "восемнадцать": 18, "восемнадцати": 18, "девятнадцать": 19,
-    "девятнадцати": 19, "сорока": 40, "пятидесяти": 50, "шестидесяти": 60, "семьдесят": 70, "семидесяти": 70,
-    "восемьдесят": 80, "восьмидесяти": 80, "девяносто": 90, "девяноста": 90, "четыреста": 400,
-    "пятьсот": 500, "шестьсот": 600, "семьсот": 700, "восемьсот": 800, "девятьсот": 900,
-    "вдвое": 2, "втрое": 3, "вчетверо": 4, "впятеро": 5, "вдесятеро": 10,
-}
+_TEENS = "один две три четыр пят шест сем восем девят".split()
+WORD_NUM = {w: n for n, forms in (
+    (0, "ноль"), (2, "два две двух двое двоим двоих вдвое"), (3, "три трех трое втрое"),
+    (4, "четыре четырех четверо вчетверо"), (5, "пять пяти пятеро впятеро"), (6, "шесть шести"), (7, "семь семи"),
+    (8, "восемь восьми"), (9, "девять девяти"), (10, "десять десяти вдесятеро"),
+    (20, "двадцать двадцати"), (30, "тридцать тридцати"), (40, "сорок сорока"),
+    (50, "пятьдесят пятидесяти"), (60, "шестьдесят шестидесяти"), (70, "семьдесят семидесяти"),
+    (80, "восемьдесят восьмидесяти"), (90, "девяносто девяноста"),
+    (1.5, "полтора полторы полутора"), (0.5, "половина половину"),
+) for w in forms.split()}
+for n, stem in enumerate(_TEENS, 11):
+    WORD_NUM[stem + "надцать"] = WORD_NUM[stem + "надцати"] = n
+for n, word in enumerate("сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split(), 1):
+    WORD_NUM[word] = 100 * n
 ONE_FORMS = tuple("один одна одно одну одного одной одному одним одном".split())
 WORD_NO_CONT = frozenset("вдвое втрое вчетверо впятеро вдесятеро двое двоим двоих трое четверо пятеро".split())
 WORD_RX = re.compile(r"(?<![а-яё])(%s)(?![а-яё])" % "|".join(sorted(WORD_NUM, key=len, reverse=True)), re.I)
@@ -212,10 +214,9 @@ MONTH_STEM["май"] = MONTH_STEM["мае"] = 5
 
 def _ordinal_forms() -> dict:
     forms = {}
-    words = ("первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый одиннадцатый "
-             "двенадцатый тринадцатый четырнадцатый пятнадцатый шестнадцатый семнадцатый восемнадцатый "
-             "девятнадцатый двадцатый тридцатый сороковой пятидесятый шестидесятый семидесятый "
-             "восьмидесятый девяностый").split()
+    words = ("первый второй третий четвертый пятый шестой седьмой восьмой девятый десятый".split()
+             + [stem + "надцатый" for stem in _TEENS]
+             + "двадцатый тридцатый сороковой пятидесятый шестидесятый семидесятый восьмидесятый девяностый".split())
     for n, word in zip((*range(1, 20), *range(20, 100, 10)), words):
         tails = ("ьего", "ьему", "ьем", "ьим", "ье") if word == "третий" else ("ого", "ому", "ом", "ым", "ое")
         forms[word] = (n, "й")
@@ -400,21 +401,20 @@ WEEKDAY_DATE_RX = re.compile(
     r"(?:[ \t\u00a0]+(?:%s)|\.\d{1,2}\b)|:[ \t\u00a0]*\d{1,2}[:.]\d{2}))" % MONTHS, re.I)
 WEEKDAY_PREP_RX = re.compile(
     r"(?<![А-Яа-яЁёA-Za-z])(?:[Вв]|[Вв]о|[Сс]|[Сс]о|[Дд]о|[Кк]|[Пп]о)[ \t\u00a0]+(пн|вт|чт|сб|вс|(?:ср|пт)(?!\.))(?![А-Яа-яЁёA-Za-z]|[ \t\u00a0]*[-–—])")
-HEDGE_G1 = tuple("не более,не менее,не свыше,не больше,не меньше,не позже,не позднее,не раньше,не старше,не короче,"
-                 "не дешевле,не моложе,не дольше,не дороже,минимум,максимум,около,примерно,приблизительно,почти,порядка,только,лишь".split(","))
 HEDGE_G2 = tuple("более свыше менее больше меньше короче дольше дешевле дороже старше моложе".split())
+HEDGE_G1 = tuple("не " + w for w in (*HEDGE_G2, "позже", "позднее", "раньше")) + tuple(
+    "минимум максимум около примерно приблизительно почти порядка только лишь".split())
 HEDGE_G3 = tuple("до от после кроме без".split())
 HEDGES = HEDGE_G1 + HEDGE_G2 + HEDGE_G3
 _RANGE_BOUNDS = ("начало диапазона", "конец диапазона")
-HEDGE_SAME = {_RANGE_BOUNDS[0]: "от", _RANGE_BOUNDS[1]: "до",
-              "около": "≈", "примерно": "≈", "приблизительно": "≈", "порядка": "≈",
-              "не менее": "≥", "не меньше": "≥", "минимум": "≥", "не короче": "≥", "не дешевле": "≥", "не моложе": "≥",
-              "не позже за": "≥", "не позднее за": "≥",
-              "не более": "≤", "не больше": "≤", "максимум": "≤", "не старше": "≤", "не свыше": "≤",
-              "не дольше": "≤", "не дороже": "≤", "не раньше за": "≤",
-              "более": ">", "свыше": ">", "больше": ">", "дольше": ">", "дороже": ">", "старше": ">",
-              "менее": "<", "меньше": "<", "короче": "<", "дешевле": "<", "моложе": "<",
-              "не позже": "≤д", "не позднее": "≤д"}
+HEDGE_SAME = {h: cls for cls, forms in (
+    ("от", _RANGE_BOUNDS[0]), ("до", _RANGE_BOUNDS[1]),
+    ("≈", "около,примерно,приблизительно,порядка"),
+    ("≥", "не менее,не меньше,минимум,не короче,не дешевле,не моложе,не позже за,не позднее за"),
+    ("≤", "не более,не больше,максимум,не старше,не свыше,не дольше,не дороже,не раньше за"),
+    (">", "более,свыше,больше,дольше,дороже,старше"),
+    ("<", "менее,меньше,короче,дешевле,моложе"), ("≤д", "не позже,не позднее"),
+) for h in forms.split(",")}
 _HGAP = r"[ \u00a0\u202f*_]"
 _HPREP = r"(?:за|на|в|во|через|к|ко|по|с|со|у|из)"
 _h_alt = lambda hs: "|".join((_HGAP + "+").join(re.escape(p) for p in h.replace("ё", "е").split(" "))
@@ -1102,6 +1102,9 @@ def _match_unit(text: str, pos: int):
     if not um:
         return None
     raw_u = um.group(1)
+    if raw_u.lower().startswith("п.") and re.search(
+            r"\b(?:(?:ст|ч|п|гл)\.|стать[яиею])\s*\d[\d.]*[*_]*$", text[max(0, pos - 40):pos], re.I):
+        return None
     if raw_u.lower() == "с":
         if raw_u != "с":
             return None
@@ -1724,6 +1727,18 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             unit = "год"
         return value, unit, end
 
+    def quantity(p, end, value, unit):
+        if has_cyr:
+            if not unit:
+                label = re.search(rf"\bв[{SEP}](баллах|процентах|процентных[{SEP}]пунктах)"
+                                  rf"[{SEP}]*[:—–-]{_HGAP}*$", text[max(0, p - 48):p], re.I)
+                if label and free(p - len(label[0]), p):
+                    p -= len(label[0])
+                    unit = _canon_unit(label[1])
+            unit = _hour_unit(text, p, end, value, unit)
+        add_fact("number", value, text[p:end], p, hedge_before(p), unit)
+        take(p, end)
+
     for m in NUM_RX.finditer(text):
         digits = m.group()
         num_start = m.start()
@@ -1745,8 +1760,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 if first is None:
                     continue
                 value, unit, end1 = first
-                facts.items.append(Fact("number", value, text[m.start():end1], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), ""))
+                add_fact("number", value, text[m.start():end1], m.start(), hedge_before(m.start()))
                 second = read_number(end + 1, dm.group(1))
                 if second is None:
                     continue
@@ -1763,19 +1777,14 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             value = value[1:] if value.startswith("-") else "-" + value
         if not unit and prefix_unit:
             unit = prefix_unit
-        if has_cyr:
-            unit = _hour_unit(text, num_start, end, value, unit)
-        facts.items.append(Fact("number", value, text[num_start:end], sent_of(num_start),
-                                num_start, hedge_before(num_start), unit))
-        take(num_start, end)
+        quantity(num_start, end, value, unit)
     flush_taken()
     if has_cyr:
         for m in COMPOUND_NUM_RX.finditer(norm_text):
             if free(m.start(), m.end()):
                 v = float(COMPOUND_NUM[m.group(1).lower()])
                 unit = COMPOUND_UNIT[m.group(2).lower()]
-                facts.items.append(Fact("number", _fmt(v), text[m.start():m.end()], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), unit))
+                add_fact("number", _fmt(v), text[m.start():m.end()], m.start(), hedge_before(m.start()), unit)
                 take(m.start(), m.end())
         flush_taken()
         for m in WORD_RX.finditer(norm_text):
@@ -1804,11 +1813,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if um:
                 unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
                 end = um.end()
-            value = _fmt(v)
-            unit = _hour_unit(text, m.start(), end, value, unit)
-            facts.items.append(Fact("number", value, text[m.start():end], sent_of(m.start()),
-                                    m.start(), hedge_before(m.start()), unit))
-            take(m.start(), end)
+            quantity(m.start(), end, _fmt(v), unit)
         flush_taken()
         for m in THOUSAND_RX.finditer(text):
             um = _match_unit(text, m.end())
@@ -1819,8 +1824,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 continue
             unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
             if unit in ("₽", "$", "€", "£", "¥", "JPY", "CNY"):
-                facts.items.append(Fact("number", "1000", text[m.start():um.end()], sent_of(m.start()),
-                                        m.start(), hedge, unit))
+                add_fact("number", "1000", text[m.start():um.end()], m.start(), hedge, unit)
                 take(m.start(), um.end())
         flush_taken()
     if nbsp_spans:
@@ -1898,11 +1902,9 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 polar_li = bool(not contrast and m.group(1) == "не"
                                 and re.match(r"[ \t\u00a0\u202f]+ли(?![а-яё])", low[m.end():m.end() + 8]))
                 neg_kind = "contrast" if contrast else ("polar_li" if polar_li else "")
-                facts.items.append(Fact("negation", m.group(2), m.group(), sent_of(m.start()), m.start(),
-                                        hedge=m.group(1), unit=neg_kind))
+                add_fact("negation", m[2], m[0], m.start(), hedge=m[1], unit=neg_kind)
             else:
-                facts.items.append(Fact("negation", m.group(3), m.group(), sent_of(m.start()), m.start(),
-                                        hedge=m.group(3)))
+                add_fact("negation", m[3], m[0], m.start(), hedge=m[3])
     # END_BLOCK_NEGATIONS
 
     # START_BLOCK_CODE
@@ -3208,7 +3210,8 @@ _MODES["по желанию"] = "allow"
 _ACTION_NOUNS = {"оплата": "оплатить", "возврат": "вернуть", "доставка": "доставить", "обмен": "обменять",
                  "вход": "войти", "проезд": "проехать", "проверка": "проверить", "отправка": "отправить"}
 _INFINITIVE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
-_LINK_SPLIT = re.compile(r"[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
+_PERCENT_SPLIT = re.compile(r"[;!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
+_LINK_SPLIT = re.compile(":|" + _PERCENT_SPLIT.pattern, re.I)
 _LINK_WORDS = re.compile(r"(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]")
 _LINK_LABELS = {"mode": "степень обязательности", "scope": "ограничение", "doubt": "уверенность", "polarity": "отрицание",
                 "command": "{} повелительной формы", "trend": "направление изменения",
@@ -3253,6 +3256,17 @@ def _venue_object(words, verb, place):
         return place == verb + 1 or (place == verb + 2 and words[verb + 1].endswith(("ый", "ий", "ой", "ую", "юю", "ое", "ее")))
     return (verb == place + 1 or (verb == place + 2 and words[place + 1] == "мы")) and (
         words[place].endswith("у") or bool(re.search(r"(?:ыт[аоы]?|ся|сь|ли|ют|ем)$", words[verb])))
+
+
+def _percent_links(text, group):
+    for f in group:
+        if f.unit != "%":
+            continue
+        left = _PERCENT_SPLIT.split(text[max(0, f.pos - 64):f.pos])[-1].lstrip()
+        words = _LINK_WORDS.findall(_norm(left.lower()))
+        if len(words) >= 2 and (words[-1] == "на" or words[-1] == f.hedge == "до") and (
+                _TREND.fullmatch(words[-2]) or words[-2] in ("рост", "снижение", "падение")):
+            yield tuple(words[:-2]), words[-1], left.rstrip("*_") + f.raw
 
 
 def _direction_links(words):
@@ -3673,7 +3687,7 @@ def _hedge_detail(hedge: str, old: List[Fact], new: List[Fact]) -> str:
 
 
 # START_CONTRACT: compare
-# PURPOSE: Compare facts, typed amounts, service prices by currency, speech and editorial notes.
+# PURPOSE: Compare facts, units, percent roles, service prices, speech and notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
@@ -4159,6 +4173,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     one_rx = r"(?<![а-яё])(?:%s)(?![а-яё])" % "|".join(ONE_FORMS)
     one_b, one_a = (re.search(one_rx, _norm(s.lower())) for s in (before, after))
     money = {"₽", "$", "€", "£", "¥", "JPY", "CNY"}
+    scales = {"%", "п.п.", "балл"}
     def frames(fs):
         rows = fs.sentences[:]
         for f in fs.of("number"):
@@ -4225,7 +4240,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if gone is not None:
                     errors.append(finding("lost", label, gone.raw))
                     continue
-                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(kept))))
+                # Count the value, not occurrences of its first scale.
+                f = items[0]
+                m = NUM_RX.search(f.raw) if f.unit in scales else None
+                raw = m[0] if m and _canon_num(m[0]) == value else f.raw
+                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (raw, len(items), len(kept))))
         for value, items in ba.items():
             if value not in bb and not (value == "1" and one_b):
                 errors.append(finding("added", label, items[0].raw))
@@ -4236,12 +4255,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 units_b, units_a = units(items), units(ba[value])
                 currencies = money if len(items) == len(ba[value]) > 1 else {"¥", "JPY", "CNY"}
                 changed = None
-                if (units_b | units_a) & (currencies | {"время"}):
+                if (units_b | units_a) & (currencies | scales | {"время"}):
                     changed = _one_change(items, ba[value], lambda f: f.unit)
                 if changed and all(unit_of(f) in ("время", "ч") for f in changed):
                     checks.extend(_time_change(before, after, *changed, len(items)==len(ba[value])==1))
-                elif changed and all(f.unit in currencies for f in changed):
-                    b, a = _changed_fee(fb, items, fa, ba[value], changed)
+                elif changed and (all(f.unit in scales for f in changed) or all(f.unit in currencies for f in changed)):
+                    b, a = changed if changed[0].unit in scales else _changed_fee(fb, items, fa, ba[value], changed)
                     if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
                         checks.append(finding("unit", "валюта", "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)))
                     else:
@@ -4252,15 +4271,18 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     checks.append(finding("unit", "единица", "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)))
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
+            if kind == "number" and "%" in units_b & units_a:
+                links = _link_changes(_percent_links(before, items), _percent_links(after, ba[value]))
+                for _, old, _, b, a, n in links:
+                    checks.append(finding("hedge", "изменение или итог", f"«{b}» → «{a}»"))
+                    # Only this matched «до» is accounted for.
+                    (was if old == "до" else now)["до"] -= n
             gone = max(0, len(items) - len(ba[value]))
-            lost = set()
-            for cls in {hedge_class(h) for h in was}:
-                need = sum(n for h, n in was.items() if hedge_class(h) == cls)
-                have = sum(n for h, n in now.items() if hedge_class(h) == cls)
+            for h in sorted(set(was - now).difference(_RANGE_BOUNDS)):
+                cls = hedge_class(h)
+                need, have = (sum(n for k, n in counts.items() if hedge_class(k) == cls) for counts in (was, now))
                 if have < need and not (have and need - have <= gone):
-                    lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
-            for h in sorted(lost.difference(_RANGE_BOUNDS)):
-                checks.append(finding("hedge", "оговорка", _hedge_detail(h, items, ba[value])))
+                    checks.append(finding("hedge", "оговорка", _hedge_detail(h, items, ba[value])))
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):

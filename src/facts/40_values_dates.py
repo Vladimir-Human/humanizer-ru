@@ -79,6 +79,9 @@ def _match_unit(text: str, pos: int):
     if not um:
         return None
     raw_u = um.group(1)
+    if raw_u.lower().startswith("п.") and re.search(
+            r"\b(?:(?:ст|ч|п|гл)\.|стать[яиею])\s*\d[\d.]*[*_]*$", text[max(0, pos - 40):pos], re.I):
+        return None
     if raw_u.lower() == "с":
         if raw_u != "с":
             return None

@@ -2,16 +2,16 @@
 # -*- coding: utf-8 -*-
 # START_MODULE_CONTRACT
 # PURPOSE: Detect loss, addition, rebinding or reversal in Russian edits.
-# SCOPE: Offline heuristic for values, names, dates, times, speech, links, code,
-# conditions, bindings and service text. Receipts count source items, not proven
-# matches; unresolved checks block ready notes.
+# SCOPE: Offline values (incl. percent roles and units), names, dates, times,
+# speech, links, code, conditions, bindings and service text. Receipts count
+# source items, not matches; unresolved checks block ready notes.
 # DEPENDS: Python 3.8+ stdlib.
 # LINKS: M-CHECK-FACTS; R-FACTS; R-RECEIPT; R-DETECTOR-RISK; DF-SKILL; V-M-CHECK-FACTS.
 # KEYWORDS: отрицание, только, обязательность, рост, падение, открытие, инициалы, ИНН.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
 # Numbers/time: _canon_num, _ordinal, _calendar_day, _pair_short_dates, _align_hours.
-# extract / _quotes: positioned facts and speech. _term_changes: units and zones.
+# extract / _quotes: facts. _percent_links: change vs level. _term_changes: terms.
 # clause_spans / _link_changes / _binding_checks: relationships, including repeats.
 # compare / _service_regions: errors, checks, service items, source counts.
 # render / receipt / receipt_hint: output. main: CLI, exits 0/1/2.
