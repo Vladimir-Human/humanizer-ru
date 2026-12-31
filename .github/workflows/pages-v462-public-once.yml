@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B scripts/pages_v462_public_once.py admit
-      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
         with:
           name: pages-v462-public-only-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/v462-pages-tree
