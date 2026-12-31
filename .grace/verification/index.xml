@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <verification project="humanizer-ru" method="independent public deterministic and protected offline gates for the candidate; historical model evaluations below are version-specific">
   <entry id="V-M-CHECK-FACTS" module="M-CHECK-FACTS" file="skills/humanizer-ru/scripts/check_facts.py" requirements="R-FACTS; R-DETECTOR-RISK.cure-not-tamper; R-DETECTOR-RISK.structural-rewrite-keeps-facts">
+    <test file="tests/test_links.py" title="LinkTest.test_percent_meaning, LinkTest.test_scale_counts_and_independent_limit, LinkTest.test_site_parity" requirements="R-FACTS.percent-meaning" checks="Bidirectional value and unit evidence, repeats, scale labels before numbers, colons, compound words, legal abbreviations, reordering, full reports and receipts in Python and JavaScript." />
     <test file="tests/test_independent_price.py" requirements="R-FACTS.independent-typed-amount" checks="Public bidirectional typed-collision and currency cases, alias controls, direction-specific receipts, clock/currency uncertainty and full Python/JS reports." />
     <test file="tests/test_independent_price.py" requirements="R-FACTS.same-price-service" title="TypedPriceTest.test_same_price_service" checks="Bidirectional same-price additions and losses, synonyms, questions, repeated and joint prices, structured Python/JS parity including rendered reports and receipts." />
     <test file="tests/test_independent_price.py" requirements="R-FACTS.same-price-service, R-FACTS.independent-typed-amount" title="TypedPriceTest.test_directions_and_full_reports" checks="Equal weights and other currencies alongside service prices, simultaneous additions and losses, evidence for a single change of currency." />
@@ -104,6 +105,7 @@
     <test file="scripts/check_site_facts.py" title="full parity run 2026-11-17 (4.3.0)" checks="4745 pairs (2275 from the tests), 0 mismatches" />
   </entry>
   <entry id="V-M-SITE-SVERKA" module="M-SITE-SVERKA" file="site/sverka/index.html, notes.js, prompt.txt" requirements="R-SITE-FACTS, R-NOTES-NOT-TEXT, R-PORTABLE-PROMPT">
+    <test file="tests/test_editor_ui.py" title="EditorUiBrowserTest.test_sverka_unaided_decision" requirements="R-SITE-FACTS.self-check, R-FACTS.percent-meaning" coverage="Full self-check; partial percent coverage: worked example and score substitution on a mobile viewport." />
     <test file="tests/test_site_ux.py" title="NotesJsExtendedTest and SiteBrowserUxTest (4.4.0)" checks="notes.js handles null/empty/CRLF inputs within linear ReDoS bounds; Playwright checks /sverka/ validation, stale-result banner, prompt-fetch failure fallback, XSS safety, bidirectional sessionStorage handoff with /check/, and 0 external requests; site/sverka/prompt.txt (3995 chars) matches prompt/chat.md" />
     <test file="tests/test_site.py" title="test_notes_js_cuts_like_split_notes_on_every_saved_answer" checks="notes.js and evallib.split_notes give the same text and notes on over 300 saved answers with a --- and seven hand cases (prose notes, a rewritten section, quotes, emoji counted as one character)" />
     <test file="tests/test_repo.py" title="stale prompt.txt" checks="check_repo.py fails when site/sverka/prompt.txt is not the prompt/chat.md body" />
@@ -250,6 +252,10 @@
     <test file="tests/test_public_gate.py" requirements="R-RC-DISTRIBUTION.artifacts" coverage="partial: public discovery must reject a missing price or batch-summary case even at the same total count" />
     <test file="tests/test_release_bundle.py" title="Protected evidence contract, pending host" checks="Reject missing/failed/skipped/repeated parity or quality steps, the wrong runner group, changed identity, or an old status with no proof run ID. A green public-only run never closes protected quality coverage." />
     <test file="scripts/release_bundle.py" title="Immutable candidate" checks="Verify exact file set, SHA-256 and full commit, plus required Linux and Windows gates. Reject a modified bundle, replaced tag target, skipped job or wrong SHA; never publish from this verifier." />
+  </entry>
+  <entry id="V-PUBLIC-RELEASE" module="M-RC-BUNDLE M-PAGES-TRANSPORT" file="scripts/release_bundle.py, scripts/pages_transport.py" requirements="R-PUBLIC-RELEASE">
+    <test file="tests/test_public_release.py" requirements="R-PUBLIC-RELEASE.identity, R-PUBLIC-RELEASE.assets" />
+    <test file="tests/test_pages_transport.py" requirements="R-PUBLIC-RELEASE.pages" />
   </entry>
   <entry id="V-VOLNA" module="M-VOLNA" file="font/build.py, site/font/index.html" requirements="R-VOLNA.build, R-VOLNA.shaping, R-VOLNA.preview">
     <test file="font/build.py --check" requirements="R-VOLNA.build" />

@@ -96,6 +96,16 @@ lines. When the script supplies a «Сверка скриптом: …» summary
 to copy it verbatim to the end of its notes unless asked for «только текст» (text only).
 [Examples of what still needs review (Russian)](facts.md).
 
+**Percentages and scores (since 4.7.0).** Each row is a separate `check` example. Even with exit `0`,
+read `checks`: [a change and a final value (Russian)](facts.md#что-делать-с-процентами) can look alike.
+
+| Before | After | Report |
+|---|---|---|
+| Доля выросла на 10%. | Доля выросла до 10%. | `checks`, exit `0`: «изменение или итог». Check the source: did the share rise **by** 10% or **to** 10%? |
+| Оценка: 80 баллов. | Оценка: 80%. | `errors`, exit `1`: a score in points became a percentage. |
+| Ставка выросла на 2 процента. | Ставка выросла на 2 процентных пункта. | `errors`, exit `1`: percent became percentage points. |
+| Ставка выросла на 2 п. п. | Ставка выросла на 2 процентных пункта. | No findings, exit `0`: the edit spells out the abbreviation. |
+
 ## Scripts in the skill folder
 
 You can run the same checks from the repository root with Python 3.8+ and no package installation.

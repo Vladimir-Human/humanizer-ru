@@ -68,7 +68,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: humanizer-462-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          name: humanizer-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.freeze.outputs.manifest }}
           path: ${{ runner.temp }}/candidate/
           if-no-files-found: error
           compression-level: 0
@@ -246,6 +246,9 @@ jobs:
               "test_release_v2.PolicyTests": 21,
               "test_release_v2_adversarial.Adversarial": 12,
               "test_release_bundle.Admission": 10,
+              "test_public_release.PublicAdmission": 6,
+              "test_pages_transport.PagesWorkflow": 1,
+              "test_pages_transport.PagesTransport": 5,
               "test_release_consumer_binding.SmokeBindingTest": 2,
               "test_release_consumer_binding.CheckoutBindingTest": 1,
               "test_repo.RepoTest": 16,
@@ -518,7 +521,7 @@ jobs:
           if hashlib.sha256(m).hexdigest() != os.environ["MANIFEST"]:
               raise SystemExit("SHA манифеста не совпал")
           doc = json.loads(m.decode("utf-8"))
-          if (doc.get("version") != "4.6.2" or doc.get("commit") != os.environ["COMMIT"]
+          if (doc.get("version") != "4.7.0" or doc.get("commit") != os.environ["COMMIT"]
                   or doc.get("base") != os.environ["BASE"] or doc.get("run") != os.environ["RUN_ID"]
                   or doc.get("attempt") != os.environ["ATTEMPT"]):
               raise SystemExit("Манифест комплекта не соответствует ревизии запуска")

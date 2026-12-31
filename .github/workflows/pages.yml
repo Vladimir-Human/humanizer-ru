@@ -1,57 +1,67 @@
-name: Развернуть принятую сборку
+name: Развернуть сайт из опубликованного релиза
 on:
   workflow_dispatch:
-    inputs:
-      run: {description: 'ID принятого push CI', type: string, required: true}
-      sha: {description: 'Полный SHA принятого коммита', type: string, required: true}
-      base: {description: 'Полный SHA базы сравнения', type: string, required: true}
-      artifact: {description: 'ID неизменяемого CI-артефакта', type: string, required: true}
-      manifest: {description: 'SHA-256 принятого manifest.json', type: string, required: true}
-      release: {description: 'ID опубликованного релиза v4.6.2', type: string, required: true}
 permissions: {}
+env:
+  PAGES_NAME: accepted-pages-${{ github.run_id }}-${{ github.run_attempt }}
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
   admit:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions: {contents: read, actions: read, statuses: read}
+    outputs:
+      receipt: ${{ steps.verify.outputs.receipt }}
+      artifact: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {ref: '${{ github.sha }}', persist-credentials: false}
-      - name: Проверить происхождение и байты без запуска кода из комплекта
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/release_bundle.py
+            /scripts/pages_transport.py
+      - name: Проверить публичный комплект и извлечь сайт без пересборки
+        id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          ACCEPT_RUN: ${{ inputs.run }}
-          ACCEPT_SHA: ${{ inputs.sha }}
-          ACCEPT_BASE: ${{ inputs.base }}
-          ACCEPT_ARTIFACT: ${{ inputs.artifact }}
-          ACCEPT_MANIFEST: ${{ inputs.manifest }}
-          ACCEPT_RELEASE: ${{ inputs.release }}
-          ARCHIVE_ATTESTOR_ID: ${{ vars.ARCHIVE_ATTESTOR_ID }}
-          ARCHIVE_ROUTE: ${{ vars.ARCHIVE_ROUTE }}
-          ARCHIVE_POLICY_SHA256: ${{ vars.ARCHIVE_POLICY_SHA256 }}
-        run: python3 -I scripts/release_bundle.py admit "$RUNNER_TEMP/accepted" published
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        run: python3 -I -B scripts/pages_transport.py admit
+      - id: upload
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         with:
-          name: accepted-pages-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/accepted/artifact.tar
-          if-no-files-found: error
-          compression-level: 0
+          name: ${{ env.PAGES_NAME }}
+          path: ${{ runner.temp }}/pages-tree
           retention-days: 1
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     needs: admit
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions: {contents: read, actions: read, pages: write, id-token: write}
+    permissions: {contents: read, actions: read, statuses: read, pages: write, id-token: write}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/release_bundle.py
+            /scripts/pages_transport.py
+      - name: После одобрения снова проверить релиз и все файлы сайта
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_RECEIPT: ${{ needs.admit.outputs.receipt }}
+          PAGES_ARTIFACT: ${{ needs.admit.outputs.artifact }}
+        run: python3 -I -B scripts/pages_transport.py recheck
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
         with:
-          artifact_name: accepted-pages-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact_name: ${{ steps.recheck.outputs.name }}

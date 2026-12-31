@@ -2,6 +2,8 @@
 
 Action проверяет файлы в рабочей копии. Хуки читают версии, подготовленные к коммиту. Ни один из двух способов не исправляет текст. Для одного и того же текста используются те же правила, что и в одиночных командах проверки стиля и следов вставки.
 
+В обоих примерах закреплён тег `v4.7.0`. Чтобы обновиться, подставьте тег [последнего выпуска](https://github.com/Vladimir-Human/humanizer-ru/releases/latest) после `humanizer-ru@` в Action и в поле `rev` у pre-commit.
+
 ## GitHub Actions
 
 Чтобы проверять Markdown при каждом изменении и в запросах на слияние, сохраните пример в `.github/workflows/prose.yml`. В `paths` укажите свои файлы и папки.
@@ -14,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: Vladimir-Human/humanizer-ru@v4.6.1
+      - uses: Vladimir-Human/humanizer-ru@v4.7.0
         with:
           paths: 'README.md docs/**/*.md "О проекте/*.md"'
           max-score: '6.0'
@@ -41,7 +43,7 @@ Action проверяет файлы вашего проекта. Устанав
 ```yaml
 repos:
   - repo: https://github.com/Vladimir-Human/humanizer-ru
-    rev: v4.6.1
+    rev: v4.7.0
     hooks:
       - id: humanizer-ru-lint
       - id: humanizer-ru-clean-paste-check

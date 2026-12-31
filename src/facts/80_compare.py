@@ -1,7 +1,7 @@
 
 
 # START_CONTRACT: compare
-# PURPOSE: Compare facts, typed amounts, service prices by currency, speech and editorial notes.
+# PURPOSE: Compare facts, units, percent roles, service prices, speech and notes.
 # INPUTS: before, after (str).
 # OUTPUTS: errors [{kind, what, detail}], checks [], service [], counts {}.
 # SIDE_EFFECTS: none.
@@ -487,6 +487,7 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
     one_rx = r"(?<![а-яё])(?:%s)(?![а-яё])" % "|".join(ONE_FORMS)
     one_b, one_a = (re.search(one_rx, _norm(s.lower())) for s in (before, after))
     money = {"₽", "$", "€", "£", "¥", "JPY", "CNY"}
+    scales = {"%", "п.п.", "балл"}
     def frames(fs):
         rows = fs.sentences[:]
         for f in fs.of("number"):
@@ -553,7 +554,11 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 if gone is not None:
                     errors.append(finding("lost", label, gone.raw))
                     continue
-                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (items[0].raw, len(items), len(kept))))
+                # Count the value, not occurrences of its first scale.
+                f = items[0]
+                m = NUM_RX.search(f.raw) if f.unit in scales else None
+                raw = m[0] if m and _canon_num(m[0]) == value else f.raw
+                checks.append(finding("fewer", label, "%s встречается реже (%d → %d)" % (raw, len(items), len(kept))))
         for value, items in ba.items():
             if value not in bb and not (value == "1" and one_b):
                 errors.append(finding("added", label, items[0].raw))
@@ -564,12 +569,12 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                 units_b, units_a = units(items), units(ba[value])
                 currencies = money if len(items) == len(ba[value]) > 1 else {"¥", "JPY", "CNY"}
                 changed = None
-                if (units_b | units_a) & (currencies | {"время"}):
+                if (units_b | units_a) & (currencies | scales | {"время"}):
                     changed = _one_change(items, ba[value], lambda f: f.unit)
                 if changed and all(unit_of(f) in ("время", "ч") for f in changed):
                     checks.extend(_time_change(before, after, *changed, len(items)==len(ba[value])==1))
-                elif changed and all(f.unit in currencies for f in changed):
-                    b, a = _changed_fee(fb, items, fa, ba[value], changed)
+                elif changed and (all(f.unit in scales for f in changed) or all(f.unit in currencies for f in changed)):
+                    b, a = changed if changed[0].unit in scales else _changed_fee(fb, items, fa, ba[value], changed)
                     if "¥" in (b.unit, a.unit) and _units_match(b.unit, a.unit):
                         checks.append(finding("unit", "валюта", "«%s» → «%s»: по знаку ¥ неясно, иены это или юани" % (b.raw, a.raw)))
                     else:
@@ -580,15 +585,18 @@ def _compare_calendar_scoped(before: str, after: str) -> Dict:
                     checks.append(finding("unit", "единица", "%s → %s без единицы" % (items[0].raw, ba[value][0].raw)))
             was = Counter(f.hedge for f in items if f.hedge)
             now = Counter(f.hedge for f in ba[value] if f.hedge)
+            if kind == "number" and "%" in units_b & units_a:
+                links = _link_changes(_percent_links(before, items), _percent_links(after, ba[value]))
+                for _, old, _, b, a, n in links:
+                    checks.append(finding("hedge", "изменение или итог", f"«{b}» → «{a}»"))
+                    # Only this matched «до» is accounted for.
+                    (was if old == "до" else now)["до"] -= n
             gone = max(0, len(items) - len(ba[value]))
-            lost = set()
-            for cls in {hedge_class(h) for h in was}:
-                need = sum(n for h, n in was.items() if hedge_class(h) == cls)
-                have = sum(n for h, n in now.items() if hedge_class(h) == cls)
+            for h in sorted(set(was - now).difference(_RANGE_BOUNDS)):
+                cls = hedge_class(h)
+                need, have = (sum(n for k, n in counts.items() if hedge_class(k) == cls) for counts in (was, now))
                 if have < need and not (have and need - have <= gone):
-                    lost |= {h for h in was if hedge_class(h) == cls and was[h] > now[h]}
-            for h in sorted(lost.difference(_RANGE_BOUNDS)):
-                checks.append(finding("hedge", "оговорка", _hedge_detail(h, items, ba[value])))
+                    checks.append(finding("hedge", "оговорка", _hedge_detail(h, items, ba[value])))
             dirs_b = {hedge_direction(f.hedge) for f in items if f.hedge}
             dirs_a = {hedge_direction(f.hedge) for f in ba[value] if f.hedge}
             for d in sorted(x for x in dirs_b if x):

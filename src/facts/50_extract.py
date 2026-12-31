@@ -450,6 +450,18 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             unit = "год"
         return value, unit, end
 
+    def quantity(p, end, value, unit):
+        if has_cyr:
+            if not unit:
+                label = re.search(rf"\bв[{SEP}](баллах|процентах|процентных[{SEP}]пунктах)"
+                                  rf"[{SEP}]*[:—–-]{_HGAP}*$", text[max(0, p - 48):p], re.I)
+                if label and free(p - len(label[0]), p):
+                    p -= len(label[0])
+                    unit = _canon_unit(label[1])
+            unit = _hour_unit(text, p, end, value, unit)
+        add_fact("number", value, text[p:end], p, hedge_before(p), unit)
+        take(p, end)
+
     for m in NUM_RX.finditer(text):
         digits = m.group()
         num_start = m.start()
@@ -471,8 +483,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 if first is None:
                     continue
                 value, unit, end1 = first
-                facts.items.append(Fact("number", value, text[m.start():end1], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), ""))
+                add_fact("number", value, text[m.start():end1], m.start(), hedge_before(m.start()))
                 second = read_number(end + 1, dm.group(1))
                 if second is None:
                     continue
@@ -489,19 +500,14 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             value = value[1:] if value.startswith("-") else "-" + value
         if not unit and prefix_unit:
             unit = prefix_unit
-        if has_cyr:
-            unit = _hour_unit(text, num_start, end, value, unit)
-        facts.items.append(Fact("number", value, text[num_start:end], sent_of(num_start),
-                                num_start, hedge_before(num_start), unit))
-        take(num_start, end)
+        quantity(num_start, end, value, unit)
     flush_taken()
     if has_cyr:
         for m in COMPOUND_NUM_RX.finditer(norm_text):
             if free(m.start(), m.end()):
                 v = float(COMPOUND_NUM[m.group(1).lower()])
                 unit = COMPOUND_UNIT[m.group(2).lower()]
-                facts.items.append(Fact("number", _fmt(v), text[m.start():m.end()], sent_of(m.start()),
-                                        m.start(), hedge_before(m.start()), unit))
+                add_fact("number", _fmt(v), text[m.start():m.end()], m.start(), hedge_before(m.start()), unit)
                 take(m.start(), m.end())
         flush_taken()
         for m in WORD_RX.finditer(norm_text):
@@ -530,11 +536,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
             if um:
                 unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
                 end = um.end()
-            value = _fmt(v)
-            unit = _hour_unit(text, m.start(), end, value, unit)
-            facts.items.append(Fact("number", value, text[m.start():end], sent_of(m.start()),
-                                    m.start(), hedge_before(m.start()), unit))
-            take(m.start(), end)
+            quantity(m.start(), end, _fmt(v), unit)
         flush_taken()
         for m in THOUSAND_RX.finditer(text):
             um = _match_unit(text, m.end())
@@ -545,8 +547,7 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 continue
             unit = upgrade_pound(_canon_unit(um.group(1)), m.start())
             if unit in ("₽", "$", "€", "£", "¥", "JPY", "CNY"):
-                facts.items.append(Fact("number", "1000", text[m.start():um.end()], sent_of(m.start()),
-                                        m.start(), hedge, unit))
+                add_fact("number", "1000", text[m.start():um.end()], m.start(), hedge, unit)
                 take(m.start(), um.end())
         flush_taken()
     if nbsp_spans:
@@ -624,11 +625,9 @@ def extract(text: str, edited: bool = False, stripped: bool = False) -> Facts:
                 polar_li = bool(not contrast and m.group(1) == "не"
                                 and re.match(r"[ \t\u00a0\u202f]+ли(?![а-яё])", low[m.end():m.end() + 8]))
                 neg_kind = "contrast" if contrast else ("polar_li" if polar_li else "")
-                facts.items.append(Fact("negation", m.group(2), m.group(), sent_of(m.start()), m.start(),
-                                        hedge=m.group(1), unit=neg_kind))
+                add_fact("negation", m[2], m[0], m.start(), hedge=m[1], unit=neg_kind)
             else:
-                facts.items.append(Fact("negation", m.group(3), m.group(), sent_of(m.start()), m.start(),
-                                        hedge=m.group(3)))
+                add_fact("negation", m[3], m[0], m.start(), hedge=m[3])
     # END_BLOCK_NEGATIONS
 
     # START_BLOCK_CODE

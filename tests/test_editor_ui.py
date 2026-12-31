@@ -435,6 +435,45 @@ class EditorUiBrowserTest(unittest.TestCase):
         """)
         return errors
 
+    def test_sverka_unaided_decision(self):
+        # R-SITE-FACTS.self-check: compare the decision before revealing the worked example.
+        with _SiteServer(SITE) as srv:
+            ctx = self._new_context(viewport=(320, 720))
+            try:
+                page = ctx.new_page()
+                errors = self._attach_watchers(page, srv.url(""))
+                page.goto(srv.url("/sverka/"), wait_until="networkidle")
+                ctx.set_offline(True)
+                before, after = "Оценка: 80 баллов.", "Оценка: 80%."
+                page.fill("#before", before)
+                page.fill("#after", after)
+                exercise = page.locator("#self-check")
+                self.assertEqual(exercise.count(), 1)
+                self.assertFalse(exercise.evaluate("node => node.open"))
+                exercise.locator(":scope > summary").press("Enter")
+                self.assertIn("40%", exercise.inner_text())
+                self.assertIn("25%", exercise.inner_text())
+                self.assertNotIn("32%", exercise.inner_text())
+                example = exercise.locator(".starter-card p").all_text_contents()
+                self.assertEqual(len(example), 2)
+                exercise.locator("details > summary").last.press("Space")
+                self.assertIn("32%", exercise.inner_text())
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+                self.assertEqual(page.input_value("#before"), before)
+                self.assertEqual(page.input_value("#after"), after)
+                self.assertTrue(page.locator("#result").is_hidden())
+                page.click("#check-button")
+                self.assertIn("80 баллов → 80%", page.locator("#result-body .errors").inner_text())
+                page.fill("#before", example[0])
+                page.fill("#after", example[1])
+                page.click("#check-button")
+                self.assertTrue(page.locator("#result-body .verdict.warn").is_visible())
+                self.assertIn("изменение или итог", page.locator("#result-body .checks").inner_text())
+                self.assertEqual(page.evaluate("window.__cspViolations"), [])
+                self.assertFalse(any(errors.values()), errors)
+            finally:
+                ctx.close()
+
     def test_sverka_pr2_structured_status_no_render_parser_and_boundaries(self):
         with _SiteServer(SITE) as srv:
             ctx = self._new_context(permissions=["clipboard-read", "clipboard-write"])

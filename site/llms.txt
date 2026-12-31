@@ -6,13 +6,15 @@
 ## Без установки (офлайн в браузере и промпт для чата)
 
 - [Обзор проекта / Project home](https://vladimir-human.github.io/humanizer-ru/): описание, пример «было → стало» и сводка замеров 4.5.0, 4.4.0 и 4.3.0 (`0` внешних сетевых запросов).
-- [Волна / Humanizer Volna](https://vladimir-human.github.io/humanizer-ru/font/): экспериментальный шрифт для вычитки. Подчёркивает 80 русских оборотов при наборе без JavaScript. Доступны TTF и WOFF2 под SIL OFL 1.1. Подсветка не меняет текст и не учитывает контекст.
+- [Волна / Humanizer Volna](https://vladimir-human.github.io/humanizer-ru/font/): экспериментальный шрифт для вычитки. Подчёркивает 80 русских оборотов при наборе без JavaScript. В [исходниках страницы `/font/`](https://github.com/Vladimir-Human/humanizer-ru/tree/main/site/font/) есть TTF и WOFF2 под SIL OFL 1.1. Подсветка не меняет текст и не учитывает контекст.
 - [Проверка стиля и скрытых символов / Style & hidden-character check](https://vladimir-human.github.io/humanizer-ru/check/): подсвечивает штампы, однообразный ритм, цепочки на «-ение/-ость», невидимые символы и латинские или греческие буквы-двойники внутри русских слов (омоглифы); отдельные кнопки убирают следы чата и буквы-двойники (`RuSlop.cleanPaste`) и передают текст на сверку фактов. После загрузки делает `0` сетевых запросов, текст не покидает вкладку.
 - [Сверка фактов до и после / Fact check](https://vladimir-human.github.io/humanizer-ru/sverka/): сравнивает исходник и правку любой модели локально в браузере по правилам `check_facts.py` (числа, валюты, даты, имена, цитаты, ссылки `[14, с. 52]`, отрицания, оговорки и кому какая сумма относится; `0` внешних запросов).
+- [Проценты и баллы](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/facts.md#что-делать-с-процентами): «Доля выросла на 10%» → «Доля выросла до 10%» — повод проверить вручную, где изменение, а где итог. «80 баллов» → «80%» и «2 процента» → «2 процентных пункта» — ошибки в единицах.
+- [Упражнение на шаге 02](https://vladimir-human.github.io/humanizer-ru/sverka/#step2): по желанию откройте «Проверить себя: изменился ли вывод?». Сначала решите задачу отдельно по исходнику и по правке, затем выберите «Показать разбор». Текст в полях не меняется.
 - [Готовый промпт для чата (TXT)](https://vladimir-human.github.io/humanizer-ru/sverka/prompt.txt): сжатая инструкция (до 4000 знаков) для GigaChat, Алисы, DeepSeek, ChatGPT и Claude (текст, вставленный в выбранный вами веб-чат, обрабатывается провайдером этого чата как обычное сообщение).
 - [Промпт для чата в репозитории (Markdown)](https://github.com/Vladimir-Human/humanizer-ru/blob/main/prompt/chat.md): поддерживаемый исходник `prompt/chat.md`.
 
-## Установка в ИИ-агенты (Agent Skills & Plugins, v4.6.2)
+## Установка в ИИ-агенты (Agent Skills & Plugins, v4.7.0)
 
 - Универсальная установка ([Agent Skills](https://agentskills.io) — Claude Code, Codex, Cursor, Gemini CLI): `npx skills add Vladimir-Human/humanizer-ru`. Обновить только этот навык: `npx skills update humanizer-ru`.
 - Claude Code (плагин с автообновлением): в один шаг `/plugin install humanizer-ru --marketplace Vladimir-Human/humanizer-ru` (или в два шага: `/plugin marketplace add Vladimir-Human/humanizer-ru` и `/plugin install humanizer-ru@humanizer-ru`; в официальном каталоге плагинов Claude пакет носит имя `humanizer-russian`, сам навык везде `humanizer-ru`).
@@ -20,12 +22,12 @@
 - Cursor: `npx skills add Vladimir-Human/humanizer-ru -a cursor` или локальным плагином `git clone --depth 1 https://github.com/Vladimir-Human/humanizer-ru ~/.cursor/plugins/local/humanizer-ru` (в PowerShell — `$HOME/.cursor/plugins/local/humanizer-ru`, в `cmd.exe` — `%USERPROFILE%\.cursor\plugins\local\humanizer-ru`).
 - [Claude.ai (ZIP-архив навыка)](https://github.com/Vladimir-Human/humanizer-ru/releases/latest/download/humanizer-ru-skill.zip): загрузите `humanizer-ru-skill.zip` целиком через `Plugins → Add → Upload plugin` или `Customize → Skills → + → Create skill → Upload a skill`.
 - Вручную: скопируйте папку `skills/humanizer-ru` в `~/.claude/skills/` или `~/.agents/skills/`.
-- `pip install humanizer-ru` относится к архивной версии 3, а не к установке навыка. Локальный CLI поставляется отдельно. Для подключения по stdio есть отдельный [MCP-адаптер](https://github.com/Vladimir-Human/humanizer-ru/blob/main/mcp/README.md); сам навык его не запускает.
+- `pip install humanizer-ru` относится к архивной версии 3, а не к установке навыка. Для работы по stdio скачайте CLI и [MCP-адаптер](https://github.com/Vladimir-Human/humanizer-ru/blob/main/mcp/README.md) одной версии из [одного выпуска](https://github.com/Vladimir-Human/humanizer-ru/releases/latest). Сам навык сервер не запускает.
 - [Локальный CLI](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/cli.md) · [проверки в CI и pre-commit](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/ci-usage.md) · [расширение](https://github.com/Vladimir-Human/humanizer-ru/blob/main/extension/README.md). Установка одного компонента не устанавливает остальные.
 
 ## Локальные CLI-скрипты (Python 3.8+ stdlib, 0 dependencies)
 
-- `python skills/humanizer-ru/scripts/check_facts.py before.txt after.txt` сравнивает распознанные значения. Ошибка и предупреждение — разные результаты. Числа в квитанции относятся к исходнику; при ошибке кроме потери квитанции может не быть. [Границы сверки](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/limitations.md).
+- `python skills/humanizer-ru/scripts/check_facts.py before.txt after.txt` сравнивает распознанные значения. В отчёте `--json` ошибки перечислены в `errors`, вопросы для ручной проверки — в `checks`. Счётчики относятся к исходнику. При смене единицы поле `receipt` остаётся пустым. [Границы сверки](https://github.com/Vladimir-Human/humanizer-ru/blob/main/docs/limitations.md).
 - `python skills/humanizer-ru/scripts/clean_paste.py text.txt --in-place` — удаляет метки чата (`contentReference`, `citeturn`, `utm_source` ассистентов), невидимые символы, пустой Брайль `U+2800` и чинит латинские/греческие буквы-двойники внутри русских слов (сохраняет копию `.bak`).
 - `python skills/humanizer-ru/scripts/lint_style.py text.txt` (или `--json`) — ищет штампы и считает метрики ритма, отглагольных цепочек и технической чистоты по единой базе `rules.json`.
 

@@ -5,6 +5,7 @@
 # SCOPE: Public examples and synthetic controls only; no archive, generated oracle or checkout paths.
 # DEPENDS: Python 3.8+ stdlib; Node for the browser engine.
 # LINKS: M-CHECK-FACTS; M-SITE-FACTS; R-FACTS; R-SITE-FACTS; V-M-CHECK-FACTS; V-M-SITE-FACTS.
+# KEYWORDS: изменение, итог, проценты, баллы, единицы.
 # END_MODULE_CONTRACT
 # START_MODULE_MAP
 # WARNINGS / ERRORS / CLEAN: acceptance cases with ordered, independently specified evidence.
@@ -298,7 +299,72 @@ def literal_next_to_instruction():
         yield after, before, "усиление"
 
 
+# R-FACTS.percent-meaning: same digits, different reference or unit.
+# The digit is repeated; the first unit need not be.
+SCALE_REPEATS = (
+    ("Оценка: 13 баллов. Номер 13.", "Оценка: 13 баллов.", "13"),
+    ("Рост на 1,5 п. п. Номер 1,5.", "Рост на 1,5 п. п.", "1,5"),
+    ("Скидка 8%. Номер 8.", "Скидка 8%.", "8"),
+)
+INDEPENDENT_LIMIT = ("Доля выросла на 10%. Скидка до 10%.", "Доля выросла до 10%. Скидка 10%.")
+
+PERCENT_ROLES = (
+    ("Продажи: рост на 10%", "Продажи: рост до 10%"),
+    ("Доля выросла на 80%", "Доля выросла до 80%"),
+    ("Ставка снизилась на 1,5 процента", "Ставка упала до 1.50\u202f%"),
+    ("Число отказов сократилось до 12%", "Число отказов сократилось на 12 %"),
+    ("Рост на 7%", "Рост до 7%"),
+)
+PERCENT_UNITS = (
+    ("в баллах — 80", "80%"),
+    ("в процентах: 2", "2 п.п."),
+    ("80 баллов", "80%"), ("2 процента", "2 процентных пункта"),
+    ("1 п.п.", "1 %"), ("3,5 процентного пункта", "3.50 процента"),
+)
+PERCENT_CONTROLS = (
+    ("Пятипроцентный рост.", "Рост на 5%."),
+    ("Доля сдавших — 80%. Оценка в баллах — 80.", "Доля сдавших в процентах — 80. Оценка — 80 баллов."),
+    ("Продажи: рост на 10%. Доля отказов выросла до 10%.", "Продажи выросли на 10%. Доля отказов: рост до 10%."),
+    ("Оценка в баллах: 75.", "Оценка — 75 баллов."),
+    ("Динамика в процентных пунктах — 7.", "Динамика — 7 п. п."),
+    ("Доля в процентах: 30.", "Доля — 30%."),
+    ("Статус: рост на 10%. Доля: рост до 10%.", "Доля: рост до 10%. Статус: рост на 10%."),
+    ("См. ст. 2 п.п. 1–3.", "См. ст. 2, п.п. 1–3."),
+    ("В статье 5 п. п. 1 и 4 отменены.", "В статье 5 пункты 1 и 4 отменены."),
+    ("Доля рынка выросла на 2 п.п. 1 мая.", "Доля рынка выросла на 2 процентных пункта 1 мая."),
+    ("Больше девяноста баллов набрали четверо, меньше — пятеро.",
+     "Больше 90 баллов набрали 4, меньше — 5."),
+    ("Доля брака снизилась на 10%, доля возвратов — до 10%.",
+     "Доля возвратов снизилась до 10%, доля брака — на 10%."),
+    ("Ставка выросла на 5 процентных пунктов.", "Ставка выросла на 5 п. п."),
+    ("Доля выросла на 2 п.п.", "Доля выросла на 2 п.\u00a0п."),
+    ("Доля выросла на 3%.", "Доля поднялась на 3 процента."),
+    ("Доля выросла с 10% до 12%.", "Доля увеличилась с 10 % до 12 %."),
+)
+
+
+def percent_pairs():
+    for src, dst in PERCENT_ROLES:
+        for left, right in ((src, dst), (dst, src)):
+            yield left + ".", right + ".", "hedge", left, right
+            # Do not pair repeated figures by occurrence order.
+            anchor = "Брак снизился на 80%."
+            yield left + ". " + anchor, anchor + " " + right + ".", "hedge", left, right
+    for src, dst in PERCENT_UNITS:
+        for left, right in ((src, dst), (dst, src)):
+            for prefix in ("Итог: ", "Длина — 80 км. Итог: "):
+                yield prefix + left, prefix + right, "unit", left, right
+
+
 def link_pairs():
+    yield INDEPENDENT_LIMIT
+    for before, after, _ in SCALE_REPEATS:
+        yield before, after
+    for before, after, *_ in percent_pairs():
+        yield before, after
+    for pair in PERCENT_CONTROLS:
+        yield pair
+        yield pair[::-1]
     for before, after, _ in literal_next_to_instruction():
         yield before, after
     for before, after, _ in COMMAND_DIRECTIONS:
@@ -356,6 +422,35 @@ class LinkTest(unittest.TestCase):
             with self.subTest(key=key):
                 r = cf.compare(before, after)
                 self.assertEqual((r["errors"], r["checks"], r["service"]), ([], [], []))
+
+    def test_scale_counts_and_independent_limit(self):
+        for before, after, value in SCALE_REPEATS:
+            with self.subTest(before=before, after=after):
+                signal = self.one_check(before, after)
+                self.assertEqual(signal, {"kind": "fewer", "what": "число",
+                                          "detail": value + " встречается реже (2 → 1)"})
+        report = cf.compare(*INDEPENDENT_LIMIT)
+        self.assertEqual(report["errors"], [])
+        self.assertCountEqual([item["what"] for item in report["checks"]], ["изменение или итог", "оговорка"])
+
+    def test_percent_meaning(self):
+        for before, after, kind, src, dst in percent_pairs():
+            with self.subTest(before=before, after=after):
+                if kind == "unit":
+                    report = cf.compare(before, after)
+                    self.assertEqual(report["checks"], [])
+                    self.assertEqual(report["service"], [])
+                    self.assertEqual(len(report["errors"]), 1, report)
+                    self.assert_evidence(report["errors"][0], "unit", (src, "→", dst))
+                else:
+                    signal = self.one_check(before, after)
+                    self.assertEqual(signal["what"], "изменение или итог")
+                    self.assert_evidence(signal, "hedge", (src, "→", dst))
+        for pair in PERCENT_CONTROLS:
+            for before, after in (pair, pair[::-1]):
+                with self.subTest(before=before, after=after):
+                    r = cf.compare(before, after)
+                    self.assertEqual((r["errors"], r["checks"], r["service"]), ([], [], []))
 
     def test_command_direction(self):
         for before, after, label in COMMAND_DIRECTIONS:

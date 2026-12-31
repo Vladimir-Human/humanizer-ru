@@ -1,7 +1,7 @@
 /* START_MODULE_CONTRACT
  * PURPOSE: A line-by-line port of skills/humanizer-ru/scripts/check_facts.py: compare an original
  *          Russian text with its edit (including exact decimals, grouped accounts, dates, times,
- *          quote punctuation, action/object modality, scope, direction, full names, date and tax ID
+ *          quote punctuation, action/object modality, scope, percent roles and units, direction, full names, date and tax ID
  *          bindings) and render the same fact report, checked by
  *          scripts/check_site_facts.py (compare results and Russian report text).
  * SCOPE: deterministic, offline, no dependencies, no network; module.exports in Node,
@@ -25,7 +25,7 @@
  * clause_spans / list_clauses / clause_span / is_list: comma/semicolon and unambiguous «и»-joined clauses.
  * _pair_dot_decimals: pair a dot time with the other text's decimal, by count and context.
  * TextIndex: one text read once (words by their first three letters, sentence ends).
- * _link_changes / _local_checks: cancel intact links before comparing clauses, including repeated actions.
+ * _link_changes / _local_checks / _percent_links: match repeated clauses and explicit percent roles.
  * _person_groups / _binding_checks: explicit personal identities, calendar dates and labelled organisation IDs.
  * _service_regions / _service_spans: removed wrappers, tail notes and offer spans shared by both modality passes.
  * compare: (before, after) -> {errors, checks, service, counts}, including service prices by currency and name-number bindings.
@@ -484,7 +484,9 @@
     // START_BLOCK_LEXICON
     const SEP = " \u00a0\u202f";
     const UNIT_SYNONYMS = [
-        [["%", "процент", "процента", "процентов", "процентам", "процентами"], "%"],
+        [["%", "процент", "процента", "процентов", "процентам", "процентами", "процентах"], "%"],
+        [["п.п.", "п. п.", "процентный пункт", "процентного пункта", "процентных пункта", "процентных пунктов", "процентных пунктах"], "п.п."],
+        [["балл", "балла", "баллов", "баллу", "баллам", "баллами", "баллах"], "балл"],
         [["₽", "р.", "руб.", "руб", "rub", "rur", "рубль", "рубля", "рублей", "рублю", "рублями", "рублях"], "₽"],
         [["$", "usd", "долл.", "долл", "доллар", "доллара", "долларов", "доллару", "долларом", "долларами", "долларах"], "$"],
         [["€", "eur", "евро"], "€"],
@@ -1564,6 +1566,9 @@
         const um = UNIT_RX.match(text, pos);
         if (!um) return null;
         const raw_u = um.group(1);
+        // In «ст. 2 п.п. 1–3» the abbreviation introduces a legal reference.
+        if (lower(raw_u).startsWith("п.") && search(r`\b(?:(?:ст|ч|п|гл)\.|стать[яиею])\s*\d[\d.]*[*_]*$`,
+                slice(text, Math.max(0, pos - 40), pos), "i")) return null;
         if (lower(raw_u) === "с") {
             if (raw_u !== "с") return null;
             if (CLOCK_AFTER_FROM_RX.match(text, um.end()) &&
@@ -2216,6 +2221,21 @@
             }
             return [value, unit, end];
         }
+        function quantity(pos, end, value, unit) {
+            if (has_cyr) {
+                if (!unit) {
+                    const label = search(r`\bв[${SEP}](баллах|процентах|процентных[${SEP}]пунктах)` +
+                        r`[${SEP}]*[:—–-]${_HGAP}*$`, slice(text, Math.max(0, pos - 48), pos), "i");
+                    if (label && free(pos - len(label.group()), pos)) {
+                        pos -= len(label.group());
+                        unit = _canon_unit(label.group(1));
+                    }
+                }
+                unit = _hour_unit(text, pos, end, value, unit);
+            }
+            facts.items.push(new Fact("number", value, slice(text, pos, end), sent_of(pos), pos, hedge_before(pos), unit));
+            take(pos, end);
+        }
         for (const m of NUM_RX.finditer(text)) {
             const digits = m.group();
             let num_start = m.start();
@@ -2256,10 +2276,7 @@
                 value = value.startsWith("-") ? value.slice(1) : "-" + value;
             }
             if (!unit && prefix_unit) unit = prefix_unit;
-            if (has_cyr) unit = _hour_unit(text, num_start, end3, value, unit);
-            facts.items.push(new Fact("number", value, slice(text, num_start, end3), sent_of(num_start),
-                                     num_start, hedge_before(num_start), unit));
-            take(num_start, end3);
+            quantity(num_start, end3, value, unit);
         }
         flush_taken();
         for (const m of COMPOUND_NUM_RX.finditer(norm_text)) {
@@ -2292,10 +2309,7 @@
             let unit = "";
             const um = _match_unit(text, end);
             if (um) { unit = upgrade_pound(_canon_unit(um.group(1)), m.start()); end = um.end(); }
-            const value = _fmt(v);
-            unit = _hour_unit(text, m.start(), end, value, unit);
-            facts.items.push(new Fact("number", value, slice(text, m.start(), end), sent_of(m.start()), m.start(), hedge_before(m.start()), unit));
-            take(m.start(), end);
+            quantity(m.start(), end, _fmt(v), unit);
         }
         flush_taken();
         // A single monetary thousand, not «тысячи людей» or an already consumed scale.
@@ -3882,7 +3896,9 @@
     const _ACTION_NOUNS = {"оплата": "оплатить", "возврат": "вернуть", "доставка": "доставить", "обмен": "обменять",
                            "вход": "войти", "проезд": "проехать", "проверка": "проверить", "отправка": "отправить"};
     const _INFINITIVE = compile(r`[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?`);
-    const _LINK_SPLIT = compile(r`[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b`, "i");
+    // A metric label before a colon belongs to the percentage it introduces.
+    const _PERCENT_SPLIT = compile(r`[;!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b`, "i");
+    const _LINK_SPLIT = compile(":|" + _PERCENT_SPLIT.pattern, "i");
     const _LINK_WORDS = compile(r`(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]`);
     const _LINK_LABELS = {mode: "степень обязательности", scope: "ограничение", doubt: "уверенность", polarity: "отрицание",
                           command: "{} повелительной формы", trend: "направление изменения",
@@ -3928,6 +3944,20 @@
         }
         return (verb === place + 1 || (verb === place + 2 && words[place + 1] === "мы")) &&
             (words[place].endsWith("у") || /(?:ыт[аоы]?|ся|сь|ли|ют|ем)$/u.test(words[verb]));
+    }
+
+    // Compare the role of the same percent in a matched trend, not the arithmetic.
+    function* _percent_links(text, group) {
+        for (const f of group) {
+            if (f.unit !== "%") continue;
+            const left = lstrip(slice(text, Math.max(0, f.pos - 64), f.pos).split(_PERCENT_SPLIT.findRx).pop());
+            const words = _LINK_WORDS.findall(_norm(lower(left)));
+            const verb = words[words.length - 2], prep = words[words.length - 1];
+            if (words.length >= 2 && (prep === "на" || (prep === "до" && f.hedge === "до")) &&
+                (_TREND.fullmatch(verb) || ["рост", "снижение", "падение"].includes(verb))) {
+                yield [words.slice(0, -2), prep, rstrip(left, "*_") + f.raw];
+            }
+        }
     }
 
     function* _direction_links(words) {
@@ -4987,6 +5017,7 @@
             return null;
         }
         const money = ["₽", "$", "€", "£", "¥", "JPY", "CNY"];
+        const scales = ["%", "п.п.", "балл"];
         function frames(fs) {
             const rows = [...fs.sentences];
             for (const f of fs.of("number")) {
@@ -5065,7 +5096,10 @@
                         errors.push({kind: "lost", what: label, detail: gone.raw});
                         continue;
                     }
-                    checks.push({kind: "fewer", what: label, detail: `${items[0].raw} встречается реже (${items.length} → ${ba.get(value).length})`});
+                    // The bucket counts the value, not occurrences of its first scale. Preserve digit grouping.
+                    const f = items[0], m = scales.includes(f.unit) ? NUM_RX.search(f.raw) : null;
+                    const raw = m && _canon_num(m.group()) === value ? m.group() : f.raw;
+                    checks.push({kind: "fewer", what: label, detail: `${raw} встречается реже (${items.length} → ${ba.get(value).length})`});
                 }
             }
             for (const [value, items] of ba) {
@@ -5080,13 +5114,13 @@
                     const other = ba.get(value);
                     const currencies = items.length === other.length && items.length > 1 ? money : ["¥", "JPY", "CNY"];
                     let changed = null;
-                    if (["время", ...currencies].some(u => units_b.includes(u) || units_a.includes(u))) {
+                    if (["время", ...currencies, ...scales].some(u => units_b.includes(u) || units_a.includes(u))) {
                         changed = _one_change(items, other, f => f.unit);
                     }
                     if (changed && changed.every(f => ["время", "ч"].includes(unit_of(f)))) {
                         checks.push(..._time_change(before, after, ...changed, items.length === other.length && items.length === 1));
-                    } else if (changed && changed.every(f => currencies.includes(f.unit))) {
-                        const [b, a] = changedFee(fb, items, fa, other, changed);
+                    } else if (changed && (changed.every(f => scales.includes(f.unit)) || changed.every(f => currencies.includes(f.unit)))) {
+                        const [b, a] = scales.includes(changed[0].unit) ? changed : changedFee(fb, items, fa, other, changed);
                         if ([b.unit, a.unit].includes("¥") && _units_match(b.unit, a.unit)) {
                             checks.push({kind: "unit", what: "валюта", detail: `«${b.raw}» → «${a.raw}»: по знаку ¥ неясно, иены это или юани`});
                         } else {
@@ -5101,19 +5135,25 @@
                 // Count every hedge class mention by mention, including singletons («после», «до», «от»).
                 const was = new Counter(items.filter(f => f.hedge).map(f => f.hedge));
                 const now = new Counter(ba.get(value).filter(f => f.hedge).map(f => f.hedge));
-                const gone = Math.max(0, items.length - ba.get(value).length);
-                const lost = new Set();
-                const classes = new Set(Array.from(was.keys()).map(hedge_class));
-                for (const cls of classes) {
-                    const need = Array.from(was).filter(([h]) => hedge_class(h) === cls).reduce((total, [, n]) => total + n, 0);
-                    const have = Array.from(now).filter(([h]) => hedge_class(h) === cls).reduce((total, [, n]) => total + n, 0);
-                    if (have < need && !(have && need - have <= gone)) {
-                        for (const h of was.keys()) if (hedge_class(h) === cls && was.get(h) > now.get(h)) lost.add(h);
+                if (kind === "number" && items.some(f => f.unit === "%") && ba.get(value).some(f => f.unit === "%")) {
+                    const links = _link_changes(_percent_links(before, items), _percent_links(after, ba.get(value)));
+                    for (const [, old, , b, a, n] of links) {
+                        checks.push({kind: "hedge", what: "изменение или итог", detail: `«${b}» → «${a}»`});
+                        // Do not also report this «до» as lost, or let it hide a different lost limit.
+                        const counter = old === "до" ? was : now;
+                        counter.set("до", counter.get("до") - n);
                     }
                 }
+                const gone = Math.max(0, items.length - ba.get(value).length);
                 // A dash conveys both bounds, but there are no literal words «от», «до» to lose.
-                for (const h of sorted(lost)) {
-                    if (!_RANGE_BOUNDS.includes(h)) checks.push({kind: "hedge", what: "оговорка", detail: _hedge_detail(h, items, ba.get(value))});
+                for (const h of sorted(was.keys())) {
+                    if (was.get(h) <= now.get(h) || _RANGE_BOUNDS.includes(h)) continue;
+                    const cls = hedge_class(h);
+                    const [need, have] = [was, now].map(counts => Array.from(counts)
+                        .reduce((total, [k, n]) => total + (hedge_class(k) === cls ? n : 0), 0));
+                    if (have < need && !(have && need - have <= gone)) {
+                        checks.push({kind: "hedge", what: "оговорка", detail: _hedge_detail(h, items, ba.get(value))});
+                    }
                 }
                 // A hedge turned the other way ("не менее 5" → "не более 5") changes the meaning.
                 const dirs_b = new Set(items.filter(f => f.hedge).map(f => hedge_direction(f.hedge)).filter(Boolean));

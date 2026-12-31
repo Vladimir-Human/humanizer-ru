@@ -701,7 +701,8 @@ _MODES["по желанию"] = "allow"
 _ACTION_NOUNS = {"оплата": "оплатить", "возврат": "вернуть", "доставка": "доставить", "обмен": "обменять",
                  "вход": "войти", "проезд": "проехать", "проверка": "проверить", "отправка": "отправить"}
 _INFINITIVE = re.compile(r"[а-я]{2,}(?:ть|ти|чь)(?:ся|сь)?")
-_LINK_SPLIT = re.compile(r"[;:!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
+_PERCENT_SPLIT = re.compile(r"[;!?…\r\n]|[.,](?!\d)|(?<!\d)[.,]|\b(?:и|а|но|или)\b", re.I)
+_LINK_SPLIT = re.compile(":|" + _PERCENT_SPLIT.pattern, re.I)
 _LINK_WORDS = re.compile(r"(?:по желанию|вряд ли)\b|\d+(?:[.,]\d+)*|\w+(?:-\w+)*|[%₽$€+−]")
 _LINK_LABELS = {"mode": "степень обязательности", "scope": "ограничение", "doubt": "уверенность", "polarity": "отрицание",
                 "command": "{} повелительной формы", "trend": "направление изменения",
@@ -746,6 +747,17 @@ def _venue_object(words, verb, place):
         return place == verb + 1 or (place == verb + 2 and words[verb + 1].endswith(("ый", "ий", "ой", "ую", "юю", "ое", "ее")))
     return (verb == place + 1 or (verb == place + 2 and words[place + 1] == "мы")) and (
         words[place].endswith("у") or bool(re.search(r"(?:ыт[аоы]?|ся|сь|ли|ют|ем)$", words[verb])))
+
+
+def _percent_links(text, group):
+    for f in group:
+        if f.unit != "%":
+            continue
+        left = _PERCENT_SPLIT.split(text[max(0, f.pos - 64):f.pos])[-1].lstrip()
+        words = _LINK_WORDS.findall(_norm(left.lower()))
+        if len(words) >= 2 and (words[-1] == "на" or words[-1] == f.hedge == "до") and (
+                _TREND.fullmatch(words[-2]) or words[-2] in ("рост", "снижение", "падение")):
+            yield tuple(words[:-2]), words[-1], left.rstrip("*_") + f.raw
 
 
 def _direction_links(words):
