@@ -253,6 +253,10 @@
     <test file="tests/test_release_bundle.py" title="Protected evidence contract, pending host" checks="Reject missing/failed/skipped/repeated parity or quality steps, the wrong runner group, changed identity, or an old status with no proof run ID. A green public-only run never closes protected quality coverage." />
     <test file="scripts/release_bundle.py" title="Immutable candidate" checks="Verify exact file set, SHA-256 and full commit, plus required Linux and Windows gates. Reject a modified bundle, replaced tag target, skipped job or wrong SHA; never publish from this verifier." />
   </entry>
+  <entry id="V-PUBLIC-RELEASE" module="M-RC-BUNDLE M-PAGES-TRANSPORT" file="scripts/release_bundle.py, scripts/pages_transport.py" requirements="R-PUBLIC-RELEASE">
+    <test file="tests/test_public_release.py" requirements="R-PUBLIC-RELEASE.identity, R-PUBLIC-RELEASE.assets" />
+    <test file="tests/test_pages_transport.py" requirements="R-PUBLIC-RELEASE.pages" />
+  </entry>
   <entry id="V-VOLNA" module="M-VOLNA" file="font/build.py, site/font/index.html" requirements="R-VOLNA.build, R-VOLNA.shaping, R-VOLNA.preview">
     <test file="font/build.py --check" requirements="R-VOLNA.build" />
     <test file="font/test_shaping.py" requirements="R-VOLNA.build, R-VOLNA.shaping" />

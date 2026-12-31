@@ -11,27 +11,30 @@ Python SDK MCP v1. Он не слушает сетевой порт, не выз
 
 Нужен Python 3.10 или новее. При первой установке и при обновлении берите оба файла из [одного выпуска](https://github.com/Vladimir-Human/humanizer-ru/releases/latest). Если обновить только команду для терминала, версия перестанет совпадать с той, которую требует сервер.
 
-Пример для 4.6.1: скачайте в одну папку [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl). [Активируйте виртуальное окружение](../README.md#команда-из-локального-wheel) и выполните в этой папке:
+В примерах ниже — [основной пакет](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.7.0/humanizer_ru_tools-4.7.0-py3-none-any.whl) и [сервер MCP](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.7.0/humanizer_ru_tools_mcp-4.7.0-py3-none-any.whl) версии 4.7.0. Для другого выпуска замените `4.7.0` его номером во всех командах.
+
+Сохраните оба файла в одной папке, откройте в ней терминал и [активируйте виртуальное окружение](../README.md#команда-из-локального-wheel).
 
 ```sh
-python -m pip install ./humanizer_ru_tools-4.6.1-py3-none-any.whl ./humanizer_ru_tools_mcp-4.6.1-py3-none-any.whl
+python -m pip install ./humanizer_ru_tools-4.7.0-py3-none-any.whl ./humanizer_ru_tools_mcp-4.7.0-py3-none-any.whl
+humanizer-ru-tools --version
 humanizer-ru-tools-mcp --version
 ```
 
-Для загрузки зависимостей может понадобиться интернет. Если команда вывела `4.6.1`, [подключите клиент](#подключение-клиента).
+Для загрузки зависимостей может понадобиться интернет. Если обе команды `--version` показали номер выбранного выпуска, [подключите клиент](#подключение-клиента).
 
 ## Установка без сети
 
-Нужны Python 3.10+ и каталог `wheelhouse` с обоими wheel версии 4.6.1 и
+Нужны Python 3.10+ и каталог `wheelhouse` с обоими пакетами одной версии и
 совместимыми зависимостями для вашей платформы (включая `mcp>=1.12,<2`).
 В новом виртуальном окружении:
 
 ```console
-python -m pip install --no-index --find-links ./wheelhouse humanizer-ru-tools-mcp==4.6.1
+python -m pip install --no-index --find-links ./wheelhouse humanizer-ru-tools-mcp==4.7.0
 humanizer-ru-tools-mcp --version
 ```
 
-Ожидаемый вывод второй команды: `4.6.1`. Если зависимостей не хватает,
+В этом примере вторая команда выведет `4.7.0`. Если зависимостей не хватает,
 дополните локальный каталог. Запускать сервер можно командой
 `humanizer-ru-tools-mcp` или через `python -m humanizer_ru_mcp` из того же
 окружения. Сам по себе запуск без аргументов ждёт инициализации от клиента:
@@ -83,6 +86,10 @@ claude mcp add --transport stdio humanizer-ru -- /opt/hr/.venv/bin/humanizer-ru-
 Откройте список инструментов в своём клиенте и вызовите `check_facts` с
 `{"before":"Было 26 мест.","after":"Было 27 мест."}`. Должна отобразиться
 сверка числа. Примеры настроек не заменяют проверку конкретной версии клиента.
+
+В версии 4.7.0 попробуйте передать `check_facts` ещё одну пару: `{"before":"Доля выросла на 10%.","after":"Доля выросла до 10%."}`.
+В `checks` появится вопрос для ручной проверки: «изменение или итог». А замена «80 баллов» на «80%»
+попадёт в `errors`. [Другие примеры с числами](../docs/cli.md#что-искать-в-отчётах).
 
 ## Контракт
 

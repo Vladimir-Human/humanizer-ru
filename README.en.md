@@ -5,8 +5,6 @@ one draft for stock phrases and hidden characters, or compare an edit with the o
 
 [Check style](https://vladimir-human.github.io/humanizer-ru/check/) · [Compare drafts](https://vladimir-human.github.io/humanizer-ru/sverka/) · [Get the chat prompt](https://vladimir-human.github.io/humanizer-ru/sverka/#step1) · [Install the skill](#install) · [Русский](README.md)
 
-> **GitHub Pages 4.6.2: ARCHIVE QUALITY NOT VERIFIED.** The one-time site update is authorized on public evidence only, without a verified protected-archive result. [Exception scope](docs/pages-v462-public-once.md).
-
 ## Example
 
 > Before: “Если бюджет согласуют, осуществят оптимизацию маршрутов.”
@@ -37,12 +35,9 @@ npx skills add Vladimir-Human/humanizer-ru
   such as «около» (about) and «не менее» (at least). Check what was set aside as notes after `---`.
   You can send the edit back to the style check.
 - [Humanizer Volna](font/) is an experimental proofreading font. Type «Это не просто кофе, это ритуал»
-  and a wave appears under «Это не просто». It recognizes 80 Russian phrases without changing the text.
-  [Download the TTF](https://github.com/Vladimir-Human/humanizer-ru/raw/refs/heads/main/site/font/HumanizerVolna.ttf)
-  for editors with OpenType contextual alternates, or [try the local demo](font/#проба-в-браузере).
-
-**Comparing prices?** The website updates separately. If the [site version](https://vladimir-human.github.io/humanizer-ru/llms.txt) is 4.5.0, the page has no «До / После» (before/after) view and can miss a second service at the same price.
-For [these examples](docs/facts.md#одинаковые-цены), run the [script from the repository](#directly-from-the-repository).
+  and a wave appears under «Это не просто». It marks 80 Russian phrases without changing the text.
+  The [site source](site/font/) includes a [TTF for editors](https://github.com/Vladimir-Human/humanizer-ru/raw/refs/heads/main/site/font/HumanizerVolna.ttf)
+  with OpenType contextual alternates and a WOFF2 file for browsers. [Try the local demo](font/#проба-в-браузере).
 
 Try the **After** sentence above as the new source and compare it with each of these edits:
 
@@ -53,6 +48,19 @@ Try the **After** sentence above as the new source and compare it with each of t
 | Если бюджет согласуют, мы оптимизируем маршруты. | The writer now says “we” will do it. The checker can miss this new commitment. |
 
 The tool compares drafts, not claims against outside sources. [How to read the report (Russian)](docs/facts.md).
+
+### Percentages and scores in 4.7.0
+
+«Доля выросла **на** 10%» says the share rose **by** 10%. «Доля выросла **до** 10%» says it rose **to** 10%.
+The checker flags this edit for manual review. If you replace «80 баллов» (80 points) with «80%»
+or «2 процента» (2 percent) with «2 процентных пункта» (2 percentage points), the checker reports
+a [change of unit (Russian)](docs/facts.md#что-делать-с-процентами) as an error.
+
+For an optional exercise, open «Проверить себя: изменился ли вывод?» at [step 02](https://vladimir-human.github.io/humanizer-ru/sverka/#step2).
+Did the store meet its target? Decide once using the original, then again using the edit.
+Select «Показать разбор» (Show explanation) to compare your answers. Your drafts stay in place.
+
+If the [site version](https://vladimir-human.github.io/humanizer-ru/llms.txt) is older than 4.7.0, you can [compare your drafts with the repository script](#directly-from-the-repository).
 
 ## Why Russian needs its own humanizer
 
@@ -177,21 +185,23 @@ access runs the skill scripts itself. For manual checks, choose one of the two r
 
 ### CLI from a local wheel
 
-Download [humanizer-ru-tools 4.6.1](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.6.1/humanizer_ru_tools-4.6.1-py3-none-any.whl). If you also use MCP, [update both packages together](mcp/README.md#установка-из-готовых-пакетов).
+Download `humanizer_ru_tools-…-py3-none-any.whl` from the [latest release](https://github.com/Vladimir-Human/humanizer-ru/releases/latest).
+If you also use MCP, [get both packages from the same release](mcp/README.md#установка-из-готовых-пакетов).
 
 Open a terminal in the download folder. If you don't have a Python virtual environment yet, create and activate one:
 
 - Windows (PowerShell): `py -m venv .venv`, then `.\.venv\Scripts\Activate.ps1`.
 - macOS and Linux: `python3 -m venv .venv`, then `. .venv/bin/activate`.
 
-Install without contacting PyPI. For a different version, substitute the filename you downloaded:
+Install without contacting PyPI. This example uses [4.7.0](https://github.com/Vladimir-Human/humanizer-ru/releases/download/v4.7.0/humanizer_ru_tools-4.7.0-py3-none-any.whl).
+For another release, use the exact filename you downloaded:
 
 ```sh
-python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.6.1-py3-none-any.whl
+python -m pip install --no-index --no-deps ./humanizer_ru_tools-4.7.0-py3-none-any.whl
 humanizer-ru-tools --self-test
 ```
 
-Check `humanizer-ru-tools --version` (`4.6.1` in this example). Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
+Check that `humanizer-ru-tools --version` matches the version in the filename. Once the self-test passes, switch to the folder containing your drafts and substitute your filenames:
 
 ```sh
 humanizer-ru-tools lint text.txt --max-score 5.0
@@ -207,7 +217,7 @@ python skills/humanizer-ru/scripts/clean_paste.py text.txt --check
 python skills/humanizer-ru/scripts/check_facts.py before.txt after.txt --json
 ```
 
-Both routes use the same rules. None of the examples above change your files.
+Both routes use the same rules for a given version. None of the examples above change your files.
 
 - `lint` finds stock phrases outside quotes and code. It exits `1` only above an explicit `--max-score N` threshold.
 - `clean --check` exits `1` if it finds paste artifacts. Use `--in-place` to write changes.

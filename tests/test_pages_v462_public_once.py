@@ -3,6 +3,7 @@ import copy
 import hashlib
 import io
 import os
+import subprocess
 import tarfile
 import importlib.util
 from pathlib import Path
@@ -304,9 +305,17 @@ class PublicOneOffTest(unittest.TestCase):
 class TransportTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Normal checkout uses the adjacent stock script. Standalone delivery
-        # can point to the same byte-pinned public file without a full checkout.
-        p = Path(os.environ.get("HUMANIZER_PAGES_STOCK", P.with_name("release_bundle.py")))
+        # The retired release keeps its original verifier, not the next release’s code.
+        supplied = os.environ.get("HUMANIZER_PAGES_STOCK")
+        if supplied:
+            p = Path(supplied)
+        else:
+            frozen = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(frozen.cleanup)
+            p = Path(frozen.name) / "release_bundle.py"
+            p.write_bytes(subprocess.check_output([
+                "git", "cat-file", "blob", gate.COMMIT + ":scripts/release_bundle.py",
+            ], cwd=P.parent))
         if hashlib.sha256(p.read_bytes()).hexdigest() != gate.STOCK_SHA:
             raise AssertionError("wrong stock verifier")
         spec = importlib.util.spec_from_file_location("pages_stock", p)
@@ -407,4 +416,3 @@ class TransportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

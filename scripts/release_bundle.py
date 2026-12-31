@@ -1,11 +1,12 @@
-"""Build, check and admit the *same* public package. No publishing commands.
+"""Build or verify the *same* public package. No publishing commands.
 
-START_MODULE_CONTRACT: M-RC-BUNDLE / R-RC-DISTRIBUTION.artifacts / R-ADMISSION-V2.attestation
-PURPOSE: verify one public bundle and independently attested protected dispatch.
+START_MODULE_CONTRACT: M-RC-BUNDLE / R-RC-DISTRIBUTION.artifacts / R-PUBLIC-RELEASE / R-ADMISSION-V2.attestation
+PURPOSE: admit a protected main push publicly or additionally verify a private receipt.
 SCOPE: build, verify, installed smoke and admission; no writes to release services.
 DEPENDS: stdlib, declared build tools, read-only gh for admission.
+KEYWORDS: release, immutable, Pages, public, receipt, withdrawal.
 END_MODULE_CONTRACT
-START_MODULE_MAP: build/verify (bytes); check_run/check_protected_run (CI); admit (identity).
+START_MODULE_MAP: build/verify (bytes); check_run (matrix); public_admit (public); admit (strict).
 END_MODULE_MAP
 """
 import argparse
@@ -26,7 +27,7 @@ from io import BytesIO
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "4.6.2"
+VERSION = "4.7.0"
 TAG = "v" + VERSION
 SKILL = "humanizer-ru-skill.zip"
 DIRECTORY = "humanizer-ru-directory.zip"
@@ -265,7 +266,7 @@ def installed(p, manifest_sha=None, source_commit=None):
                        cwd=t,check=True)
         subprocess.run([str(python),"-I","-c",
                         "from importlib.metadata import version; import sys; "
-                        "sys.exit(any(version(n) != '4.6.2' for n in ('humanizer-ru-tools','humanizer-ru-tools-mcp')))"],
+                        f"sys.exit(any(version(n) != {VERSION!r} for n in ('humanizer-ru-tools','humanizer-ru-tools-mcp')))"],
                        cwd=t,check=True)
 
 def check_run(run, jobs, repo, identity):
@@ -400,40 +401,127 @@ def external_status(api, env, identity, manifest, aid, run_data):
     return receipt, meta["digest"]
 
 
+def api(repo, route):
+    raw = subprocess.check_output(["gh", "api", f"repos/{repo}/{route}"], timeout=60)
+    return json.loads(raw)
+
+
+def download(repo, aid, dest):
+    with dest.open("xb") as out:
+        subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{aid}/zip"],
+                       stdout=out, timeout=180, check=True)
+
+
+def _single(result, field):
+    rows = result[field]
+    need(isinstance(rows, list) and result["total_count"] == len(rows) == 1,
+         "Ожидается одна запись: " + field)
+    return rows[0]
+
+
+# START_BLOCK_PUBLIC_RELEASE
+# START_CONTRACT: _public_inputs
+# PURPOSE: Derive the release pins from the protected branch and public Actions metadata.
+# INPUTS: repository, checkout revision and release phase. No archive or mutable local build.
+# OUTPUTS: snapshot compared again after checking the actual downloaded bytes.
+# SIDE_EFFECTS: read-only GitHub API requests.
+# END_CONTRACT: _public_inputs
+def _public_inputs(repo, commit, phase):
+    def get(route):
+        return api(repo, route)
+
+    branch = get("branches/main")
+    need(branch["protected"] is True and branch["commit"]["sha"] == commit,
+         "Нужна текущая защищённая main")
+    activity = [x for x in get("activity?ref=refs/heads/main&per_page=100")
+                if x["ref"] == "refs/heads/main" and x["after"] == commit]
+    need(len(activity) == 1 and activity[0]["activity_type"] in ("pr_merge", "push"),
+         "Не удалось однозначно установить базу push")
+    # Optional evaluation is not a license to ignore a rejection or withdrawal.
+    statuses = get(f"commits/{commit}/statuses?per_page=100")
+    need(isinstance(statuses, list) and len(statuses) < 100, "Неполный список статусов")
+    for context in ("humanizer/isolated-archive-v2", "humanizer/external-v2"):
+        current = next((s for s in statuses if s["context"].casefold() == context), None)
+        need(current is None or current["state"] == "success", "Проверка не завершена или отозвана: " + context)
+
+    runs = get(f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={commit}&per_page=100")
+    run = _single(runs, "workflow_runs")
+    run_id = valid(str(run["id"]), r"[1-9][0-9]*", "run")
+    rid = run["repository"]["id"]
+    need(type(rid) is int and rid > 0 and run["head_repository"]["id"] == rid, "Другой репозиторий")
+    data = get(f"actions/runs/{run_id}/artifacts?per_page=100")
+    asset = _single(data, "artifacts")
+    # freeze includes the digest in the immutable Actions name, outside the zip.
+    prefix = f"humanizer-{run_id}-1-{commit}-"
+    need(asset["name"].startswith(prefix), "Не тот комплект freeze")
+    result = {"GITHUB_REPOSITORY": repo, "ACCEPT_RUN": run_id, "ACCEPT_SHA": commit,
+              "ACCEPT_BASE": activity[0]["before"], "ACCEPT_ARTIFACT": str(asset["id"]),
+              "ACCEPT_MANIFEST": asset["name"][len(prefix):],
+              "repository_id": rid, "artifact_digest": asset["digest"]}
+    if phase == "draft":
+        drafts = [r for r in get("releases?per_page=100") if r["tag_name"] == TAG and r["draft"] is True]
+        need(len(drafts) == 1, "Нужен единственный черновик с тегом " + TAG)
+        result["ACCEPT_RELEASE"] = str(drafts[0]["id"])
+    elif phase == "published":
+        latest = get("releases/latest")
+        need(latest["tag_name"] == TAG, "Опубликована другая версия")
+        result["ACCEPT_RELEASE"] = str(latest["id"])
+    return result
+
+
+def public_admit(p, phase):
+    need(phase in ("candidate", "draft", "published"), "Неизвестная стадия")
+    repo = valid(os.environ.get("GITHUB_REPOSITORY", "Vladimir-Human/humanizer-ru"),
+                 r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", "репозиторий")
+    commit = os.environ.get("GITHUB_SHA") or git("rev-parse", "HEAD").decode().strip()
+    valid(commit, r"[0-9a-f]{40}", "git SHA")
+    return _admit(p, phase, _public_inputs(repo, commit, phase), public_only=True)
+# END_BLOCK_PUBLIC_RELEASE
+
+
 def admit(p, phase):
-    e = os.environ
+    return _admit(p, phase, os.environ, public_only=False)
+
+
+def _admit(p, phase, e, *, public_only):
     repo = valid(e["GITHUB_REPOSITORY"],r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+","репозиторий")
     run, aid = (valid(e[k],r"[1-9][0-9]*",k) for k in ("ACCEPT_RUN","ACCEPT_ARTIFACT"))
     identity = ident(e["ACCEPT_SHA"],run,"1",e["ACCEPT_BASE"])
     digest = valid(e["ACCEPT_MANIFEST"],r"[0-9a-f]{64}","манифест")
-    prefix = f"repos/{repo}/"
-    def api(route):
-        raw = subprocess.check_output(["gh","api",prefix+route],timeout=60)
-        return json.loads(raw)
+    def get(route):
+        return api(repo, route)
+
     def run_gate():
-        public = api("actions/runs/"+run)
-        check_run(public,api(f"actions/runs/{run}/attempts/1/jobs?per_page=100"),repo,identity)
+        public = get("actions/runs/" + run)
+        check_run(public, get(f"actions/runs/{run}/attempts/1/jobs?per_page=100"), repo, identity)
+        if public_only:
+            need(public["repository"]["id"] == public["head_repository"]["id"] == e["repository_id"],
+                 "Запуск из другого репозитория")
+            return None
         route = e.get("ARCHIVE_ROUTE", "")
         if route == "external-v2":
-            return external_status(api, e, identity, digest, aid, public)
+            return external_status(get, e, identity, digest, aid, public)
         need(route in ("", "protected")
              and not e.get("ARCHIVE_POLICY_SHA256"), "Неполная настройка допуска")
-        proof = check_archive_status(api("commits/"+identity["commit"]+"/statuses?per_page=100"),
+        proof = check_archive_status(get("commits/"+identity["commit"]+"/statuses?per_page=100"),
                                      e["ARCHIVE_ATTESTOR_ID"],run,digest)
-        check_protected_run(api("actions/runs/"+proof),api(f"actions/runs/{proof}/attempts/1/jobs?per_page=100"),
+        check_protected_run(get("actions/runs/"+proof),get(f"actions/runs/{proof}/attempts/1/jobs?per_page=100"),
                             repo,identity,digest,proof)
         return proof
     def rel_gate(local):
         rid = valid(e["ACCEPT_RELEASE"],r"[1-9][0-9]*","релиз")
-        need(tag_target(api) == identity["commit"], "Тег указывает на другой SHA")
-        check_release(api("releases/"+rid),rid,phase,local,api(f"releases/{rid}/assets?per_page=100"),
+        need(tag_target(get) == identity["commit"], "Тег указывает на другой SHA")
+        check_release(get("releases/"+rid),rid,phase,local,get(f"releases/{rid}/assets?per_page=100"),
                       commit=identity["commit"])
     proof = run_gate()
-    meta = api("actions/artifacts/"+aid)
-    if e.get("ARCHIVE_ROUTE") == "external-v2":
-        need(proof[1] == meta["digest"], "Подменён архив между проверкой и загрузкой")
+    meta = get("actions/artifacts/" + aid)
     wr = meta["workflow_run"]
-    need(meta["id"] == int(aid) and meta["name"] == f"humanizer-462-{run}-1-{identity['commit']}"
+    if public_only:
+        need(wr["repository_id"] == wr["head_repository_id"] == e["repository_id"]
+             and meta["digest"] == e["artifact_digest"], "Не совпали репозиторий и артефакт")
+    elif e.get("ARCHIVE_ROUTE") == "external-v2":
+        need(proof[1] == meta["digest"], "Подменён архив между проверкой и загрузкой")
+    need(meta["id"] == int(aid) and meta["name"] == f"humanizer-{run}-1-{identity['commit']}-{digest}"
          and meta["expired"] is False and wr["id"] == int(run) and wr["head_sha"] == identity["commit"]
          and wr["head_branch"] == "main" and 0 < meta["size_in_bytes"] <= LIMIT,
          "Чужой или просроченный артефакт")
@@ -442,9 +530,8 @@ def admit(p, phase):
     with tempfile.TemporaryDirectory() as td:
         archive = Path(td)/"download.zip"
         staged = Path(td)/"staged"
-        with archive.open("xb") as out:
-            subprocess.run(["gh","api",prefix+f"actions/artifacts/{aid}/zip"],stdout=out,timeout=180,check=True)
-        need(archive.stat().st_size <= LIMIT and "sha256:"+sha(archive.read_bytes()) == meta["digest"],
+        download(repo, aid, archive)
+        need(archive.stat().st_size == meta["size_in_bytes"] and "sha256:"+sha(archive.read_bytes()) == meta["digest"],
              "Байты загрузки не совпадают с дайджестом GitHub")
         with zipfile.ZipFile(archive) as z:
             listed = z.namelist()
@@ -457,7 +544,9 @@ def admit(p, phase):
         verify(staged,identity,digest)
         if phase != "candidate":
             rel_gate(staged)
-        need(run_gate() == proof, "Закрытая аттестация изменилась во время приёмки")
+        need(run_gate() == proof, "Аттестация изменилась во время приёмки")
+        if public_only:
+            need(_public_inputs(repo, identity["commit"], phase) == e, "Выпуск изменился во время проверки")
         need(not p.exists() and not p.is_symlink(), "Нужен новый каталог назначения")
         p.mkdir()
         try:
@@ -467,16 +556,24 @@ def admit(p, phase):
         except BaseException:
             shutil.rmtree(p, ignore_errors=True)
             raise
-    evidence = ({"external_receipt": proof[0]} if e.get("ARCHIVE_ROUTE") == "external-v2"
-                else {"protected_run": proof})
-    print(json.dumps(dict(status="verified", phase=phase, **identity, artifact=aid,
-                          repository=repo, manifest=digest, **evidence, admission="humanizer-release-v2"),sort_keys=True))
+    if public_only:
+        evidence = {"archive": "not-evaluated", "admission": "humanizer-public-v1"}
+        if phase != "candidate":
+            evidence["release"] = e["ACCEPT_RELEASE"]
+    else:
+        evidence = ({"external_receipt": proof[0]} if e.get("ARCHIVE_ROUTE") == "external-v2"
+                    else {"protected_run": proof})
+        evidence["admission"] = "humanizer-release-v2"
+    result = dict(status="verified", phase=phase, **identity, artifact=aid,
+                  repository=repo, manifest=digest, **evidence)
+    print(json.dumps(result, sort_keys=True))
+    return result
 
 
 def main():
     ap = argparse.ArgumentParser(description="Собрать комплект или сверить его происхождение.")
     sub = ap.add_subparsers(dest="cmd",required=True)
-    for n in ("build","installed-smoke","verify","admit","compare-local"):
+    for n in ("build","installed-smoke","verify","admit","public","compare-local"):
         s = sub.add_parser(n)
         s.add_argument("folder", type=Path)
         if n == "installed-smoke":
@@ -485,7 +582,7 @@ def main():
         if n == "verify":
             for field in ("commit","run","attempt","base","digest"):
                 s.add_argument(field)
-        if n == "admit":
+        if n in ("admit", "public"):
             s.add_argument("phase",choices=("candidate","draft","published"))
         if n == "compare-local":
             s.add_argument("skill",type=Path)
@@ -499,6 +596,8 @@ def main():
         compare(a.folder,a.skill,a.directory)
     elif a.cmd == "verify":
         verify(a.folder,ident(a.commit,a.run,a.attempt,a.base),a.digest)
+    elif a.cmd == "public":
+        public_admit(a.folder, a.phase)
     else:
         admit(a.folder,a.phase)
 
